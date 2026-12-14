@@ -63,6 +63,9 @@ jobs:
 
       - name: Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # O pacote legado "tools" sumiu do sdkmanager novo (padrão da action) e quebrava o passo.
+          packages: platform-tools
 
       - name: Aceitar licenças SDK
         run: yes | sdkmanager --licenses >/dev/null || true
