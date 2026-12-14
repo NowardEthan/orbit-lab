@@ -9,7 +9,7 @@
 ## O que é
 
 Cliente mobile da Luna (`com.ethan.orbitlab`): chat, planos/billing, finanças, galeria,
-perfil e auto-update. Backend = **luna-core** (Railway). Canal de update =
+perfil e auto-update. Backend = **luna-core** (Google Cloud Run, `southamerica-east1`). Canal de update =
 `updates-lab.json` no repo público `orbit-releases`.
 
 | | |

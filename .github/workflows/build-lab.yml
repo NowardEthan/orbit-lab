@@ -99,6 +99,7 @@ jobs:
         env:
           UPDATE_MANIFEST_REPO: ${{ inputs.release_channel == 'debug' && 'NowardEthan/orbit-lab-debug-releases' || 'NowardEthan/orbit-lab-releases' }}
           UPDATE_MANIFEST_FILE: updates-lab.json
+          LUNA_API_URL: ${{ vars.LUNA_API_URL }}
         run: |
           chmod +x gradlew
           ./gradlew :app:assembleLabRelease --no-daemon \

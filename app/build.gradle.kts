@@ -48,6 +48,12 @@ fun loadLunaApiUrl(): String {
         return it.trimEnd('/')
     }
 
+    // CI: variável de repositório LUNA_API_URL (GitHub → Settings → Variables) troca o
+    // servidor sem mexer no código.
+    System.getenv("LUNA_API_URL")?.trim()?.takeIf { it.isNotEmpty() }?.let {
+        return it.trimEnd('/')
+    }
+
     val mobileEnv = rootProject.file("../orbit-mobile/.env")
     if (mobileEnv.exists()) {
         mobileEnv.readLines().forEach { line ->
@@ -60,7 +66,8 @@ fun loadLunaApiUrl(): String {
             }
         }
     }
-    return "https://luna-core-production-330b.up.railway.app"
+    // luna-core no Google Cloud Run (projeto luna-8787d, São Paulo). Railway desativado.
+    return "https://luna-core-1068126871324.southamerica-east1.run.app"
 }
 
 val lunaApiUrl = loadLunaApiUrl()
