@@ -169,6 +169,8 @@ private fun formatTimer(totalSegundos: Int): String {
 fun ChatScreen(
     conversaId: String,
     onBack: () -> Unit,
+    onAbrirGaveta: () -> Unit = {},
+    onNovaConversa: () -> Unit = onBack,
     mensagemInicial: String? = null,
     onMensagemInicialConsumida: () -> Unit = {},
 ) {
@@ -192,6 +194,11 @@ fun ChatScreen(
     var composerSeed by remember(conversaId) { mutableStateOf<ComposerSeed?>(null) }
     var exportAberto by remember { mutableStateOf(false) }
     var buscaAberta by remember { mutableStateOf(false) }
+    // Opções do chat: texto aberto em «Selecionar texto», confirmação de apagar, leitura em voz.
+    var textoSelecionavel by remember { mutableStateOf<String?>(null) }
+    var confirmarApagar by remember { mutableStateOf(false) }
+    val leitor = rememberLeitorVoz()
+    val versoesMapa by ChatRepository.versoes.collectAsState()
     // Documentos desta conversa (a estante) — escutados do Firestore, desenhados como cartões no
     // fio. `docReader` guarda o documento aberto no leitor.
     var documentos by remember(conversaId) { mutableStateOf<List<DocumentoUi>>(emptyList()) }
@@ -227,6 +234,12 @@ fun ChatScreen(
     }
     val clipboard = LocalClipboardManager.current
     val haptics = LocalHapticFeedback.current
+    val copiarTexto: (String) -> Unit = { texto ->
+        if (texto.isNotBlank()) {
+            clipboard.setText(AnnotatedString(texto))
+            avisarCopiado(context)
+        }
+    }
     val onSend = turno.onSend
     val onRetry = turno.onRetry
 
@@ -262,11 +275,14 @@ fun ChatScreen(
                 .navigationBarsPadding()
                 .imePadding(),
         ) {
-            ChatHeader(
-                onBack = onBack,
+            ChatTopo(
                 titulo = conversaAtual.titulo,
+                onAbrirGaveta = onAbrirGaveta,
+                onNovaConversa = onNovaConversa,
+                onRenomear = { novo -> ChatRepository.renomearConversa(conversaId, novo, manual = true) },
                 onBuscar = { buscaAberta = true },
-                onExport = { exportAberto = true },
+                onExportar = { exportAberto = true },
+                onApagar = { confirmarApagar = true },
             )
 
             Box(modifier = Modifier.weight(1f)) {
@@ -307,6 +323,83 @@ fun ChatScreen(
                     },
                     onRegerarAspecto = { msg, aspectoLabel, aspectoRatio ->
                         turno.regerarAspecto(msg, historico, aspectoLabel, aspectoRatio)
+                    },
+                    menuMensagem = { m ->
+                        val margem = with(LocalDensity.current) { 8.dp.roundToPx() }
+                        Popup(
+                            popupPositionProvider = remember(m.isLuna, margem) {
+                                PosicaoMenuMensagem(alinharDireita = !m.isLuna, margem = margem)
+                            },
+                            onDismissRequest = { actionSheetMsg = null },
+                            properties = PopupProperties(focusable = true),
+                        ) {
+                            EntradaPop(origem = TransformOrigin(if (m.isLuna) 0f else 1f, 0f)) {
+                                MenuFlutuante(
+                                    itens = itensMenuMensagem(
+                                        m = m,
+                                        ehUltima = m.id == historico.lastOrNull()?.id,
+                                        lendo = leitor.lendoId == m.id,
+                                        onCopiar = { copiarTexto(m.texto) },
+                                        onSelecionar = { textoSelecionavel = m.texto },
+                                        onRefazer = { turno.reenviarDesde(m) },
+                                        onContinuar = { turno.continuarResposta() },
+                                        onOuvir = { leitor.alternar(m.id, m.texto) },
+                                        onReferenciar = {
+                                            val ref = buildMessageReference(m, historico)
+                                            if (ref != null) {
+                                                messageReference = ref
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                        },
+                                        onReferenciarMidia = { att ->
+                                            val ref = buildImageReference(m, historico, att)
+                                            if (ref != null) {
+                                                messageReference = ref
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                        },
+                                        onEditarReenviar = {
+                                            val rascunho = turno.prepararEdicaoParaReenviar(m)
+                                            if (rascunho != null) {
+                                                messageReference = rascunho.reference
+                                                composerSeed = ComposerSeed(
+                                                    token = System.currentTimeMillis(),
+                                                    texto = rascunho.texto,
+                                                    anexos = rascunho.anexos,
+                                                )
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                        },
+                                        onReenviar = { turno.reenviarDesde(m) },
+                                    ),
+                                    onEscolher = { actionSheetMsg = null },
+                                )
+                            }
+                        }
+                    },
+                    acoesResposta = { m, ultima ->
+                        val ancoraId = remember(historico, m.id) {
+                            val idx = historico.indexOfFirst { it.id == m.id }
+                            if (idx < 0) null else historico.take(idx).lastOrNull { !it.isLuna }?.id
+                        }
+                        val versoes = ancoraId?.let { versoesMapa[ChatRepository.chaveVersoes(conversaId, it)] }
+                        LinhaAcoesResposta(
+                            podeRefazer = ultima,
+                            podeContinuar = ultima,
+                            lendo = leitor.lendoId == m.id,
+                            versoes = versoes,
+                            onCopiar = { copiarTexto(m.texto) },
+                            onRefazer = { turno.reenviarDesde(m) },
+                            onContinuar = { turno.continuarResposta() },
+                            onOuvir = { leitor.alternar(m.id, m.texto) },
+                            onMais = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                actionSheetMsg = m
+                            },
+                            onVersao = { i ->
+                                if (ancoraId != null) ChatRepository.escolherVersao(conversaId, ancoraId, m.id, i)
+                            },
+                        )
                     },
                 )
 
@@ -395,40 +488,37 @@ fun ChatScreen(
             )
         }
 
-        val sheetMsg = actionSheetMsg
-        if (sheetMsg != null) {
-            MessageActionSheet(
-                mensagem = sheetMsg,
-                onDismiss = { actionSheetMsg = null },
-                onReferenciarMensagem = {
-                    val ref = buildMessageReference(sheetMsg, historico)
-                    if (ref != null) {
-                        messageReference = ref
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    }
-                },
-                onReferenciarImagem = { att ->
-                    val ref = buildImageReference(sheetMsg, historico, att)
-                    if (ref != null) {
-                        messageReference = ref
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    }
-                },
-                onCopiar = {
-                    if (sheetMsg.texto.isNotBlank()) {
-                        clipboard.setText(AnnotatedString(sheetMsg.texto))
-                    }
-                },
-                onReenviar = { turno.reenviarDesde(sheetMsg) },
-                onEditarReenviar = {
-                    val rascunho = turno.prepararEdicaoParaReenviar(sheetMsg) ?: return@MessageActionSheet
-                    messageReference = rascunho.reference
-                    composerSeed = ComposerSeed(
-                        token = System.currentTimeMillis(),
-                        texto = rascunho.texto,
-                        anexos = rascunho.anexos,
+        textoSelecionavel?.let { texto ->
+            SelecionarTextoTela(
+                texto = texto,
+                onCopiarTudo = { copiarTexto(texto); textoSelecionavel = null },
+                onFechar = { textoSelecionavel = null },
+            )
+        }
+
+        if (confirmarApagar) {
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { confirmarApagar = false },
+                containerColor = OrbitTokens.graphiteRaised,
+                title = { Text("Apagar conversa?", color = OrbitTokens.textHiN) },
+                text = {
+                    Text(
+                        "Ela some de todos os seus aparelhos. Não dá pra desfazer.",
+                        color = OrbitTokens.textMidN,
                     )
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = {
+                        confirmarApagar = false
+                        leitor.parar()
+                        onBack()
+                        ChatRepository.deletarConversas(listOf(conversaId))
+                    }) { Text("Apagar", color = Color(0xFFE8968A)) }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(onClick = { confirmarApagar = false }) {
+                        Text("Cancelar", color = OrbitTokens.textHiN)
+                    }
                 },
             )
         }
@@ -598,8 +688,13 @@ fun ChatTimeline(
     onRegerarAspecto: (Mensagem, String, String) -> Unit = { _, _, _ -> },
     pergunta: PerguntaLuna? = null,
     onResponderPergunta: (String) -> Unit = {},
+    // Chat em tela inteira: menu flutuante colado na mensagem selecionada (em vez da folha
+    // de baixo) e a fileira de ações embaixo das respostas. A bolha não passa e segue com a folha.
+    menuMensagem: (@Composable (Mensagem) -> Unit)? = null,
+    acoesResposta: (@Composable (Mensagem, Boolean) -> Unit)? = null,
 ) {
     val streamEstado = streamState.value
+    val usaFolha = menuMensagem == null
     // Uma posição de rolagem por conversa: trocar de conversa não herda o lugar da anterior.
     val listState = rememberSaveable(conversaId, saver = LazyListState.Saver) { LazyListState() }
     val streamAtivo = streamEstado !is LunaStreamEstado.Idle
@@ -683,6 +778,8 @@ fun ChatTimeline(
     // uma mensagem que ele não vê.
     LaunchedEffect(selecionadoId) {
         val alvo = selecionadoId ?: return@LaunchedEffect
+        // Menu flutuante fica colado na mensagem: não precisa abrir vão nem rolar.
+        if (!usaFolha) return@LaunchedEffect
         val idx = listaAgora.indexOfFirst { it.id == alvo }
         if (idx < 0) return@LaunchedEffect
         // Um quadro pro vão de baixo entrar em vigor antes de medirmos.
@@ -723,7 +820,7 @@ fun ChatTimeline(
             top = 16.dp,
             // Com uma mensagem selecionada abrimos um vão embaixo: sem esse espaço a lista
             // não teria pra onde rolar e a última bolha ficaria presa atrás da folha de ações.
-            bottom = 28.dp + if (selecionadoId != null) 300.dp else 0.dp,
+            bottom = 28.dp + if (selecionadoId != null && usaFolha) 300.dp else 0.dp,
         ),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -795,6 +892,15 @@ fun ChatTimeline(
                                 onRegerarAspecto(msg, aspectoLabel, aspectoRatio)
                             },
                         )
+                    }
+                    if (selecionada && menuMensagem != null) menuMensagem(msg)
+                }
+                if (
+                    acoesResposta != null && msg.isLuna && !msg.erro &&
+                    msg.texto.isNotBlank() && !respostaEhErro(msg.texto)
+                ) {
+                    Box(Modifier.graphicsLayer { alpha = brilho }) {
+                        acoesResposta(msg, index == mensagensVisiveis.lastIndex && !streamAtivo)
                     }
                 }
             }

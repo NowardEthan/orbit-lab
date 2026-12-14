@@ -436,8 +436,9 @@ fun OrbitShell() {
                     nome = (profile.displayName.ifBlank { session?.displayName.orEmpty() })
                         .substringBefore(' ').ifBlank { "você" },
                     avatarUrl = profile.avatarUrl,
-                    onAba = { tab -> onAba(tab); fecharGaveta() },
-                    onPerfil = { onAbrirPerfil(); fecharGaveta() },
+                    // A gaveta agora abre de dentro do chat (☰ do topo): ir pra outra aba fecha a conversa.
+                    onAba = { tab -> chatAberto = false; onAba(tab); fecharGaveta() },
+                    onPerfil = { chatAberto = false; onAbrirPerfil(); fecharGaveta() },
                     onAbrirConversa = { id -> onOpenChat(id); fecharGaveta() },
                     onNovaConversa = { onNovaConversa(); fecharGaveta() },
                 )
@@ -628,6 +629,8 @@ private fun ShellConteudo(
                 ChatScreen(
                     conversaId = id,
                     onBack = onFecharChat,
+                    onAbrirGaveta = onAbrirMenu,
+                    onNovaConversa = onNovaConversa,
                     mensagemInicial = mensagemInicial,
                     onMensagemInicialConsumida = onMensagemInicialConsumida,
                 )

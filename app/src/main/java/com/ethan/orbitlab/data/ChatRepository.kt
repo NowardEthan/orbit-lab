@@ -431,19 +431,73 @@ object ChatRepository {
         return msg.texto.takeIf { it.isNotBlank() }
     }
 
-    /** Renomeia a conversa (título gerado pela Luna) — otimista na UI + grava na nuvem. */
-    fun renomearConversa(conversaId: String, titulo: String) {
+    /**
+     * Renomeia a conversa — otimista na UI + grava na nuvem. [manual] = o usuário escolheu o
+     * nome: a partir daí a Luna não revisa mais o título dessa conversa.
+     */
+    fun renomearConversa(conversaId: String, titulo: String, manual: Boolean = false) {
         val limpo = titulo.trim()
         if (limpo.isBlank()) return
+        if (manual) titulosManuais.add(conversaId)
         _conversas.update { lista ->
             lista.map { c -> if (c.id == conversaId) c.copy(titulo = limpo) else c }
         }
         val uid = currentUid ?: return
         scope.launch {
             runCatching {
-                com.ethan.orbitlab.data.firebase.FirestoreChat.renomearConversa(uid, conversaId, limpo)
+                com.ethan.orbitlab.data.firebase.FirestoreChat.renomearConversa(uid, conversaId, limpo, manual)
             }
         }
+    }
+
+    /** Conversas que o usuário batizou à mão nesta sessão (a nuvem guarda `titleManual`). */
+    private val titulosManuais: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    private fun tituloEhManual(conversaId: String): Boolean =
+        conversaId in titulosManuais || metaById[conversaId]?.tituloManual == true
+
+    /**
+     * Versões de uma resposta refeita, por conversa + fala do usuário que ela responde.
+     * Só em memória: fechar o app esquece as anteriores (a atual fica salva normalmente).
+     */
+    data class VersoesResposta(val textos: List<String>, val atual: Int)
+
+    private val _versoes = MutableStateFlow<Map<String, VersoesResposta>>(emptyMap())
+    val versoes: StateFlow<Map<String, VersoesResposta>> = _versoes
+
+    fun chaveVersoes(conversaId: String, ancoraUsuarioId: String): String = "$conversaId|$ancoraUsuarioId"
+
+    /** Antes de refazer: guarda a resposta que vai sair (se ainda não estava guardada). */
+    fun guardarVersaoAtual(conversaId: String, ancoraUsuarioId: String, textoAtual: String) {
+        if (textoAtual.isBlank()) return
+        val chave = chaveVersoes(conversaId, ancoraUsuarioId)
+        _versoes.update { mapa ->
+            val atual = mapa[chave]
+            val textos = atual?.textos ?: listOf(textoAtual)
+            mapa + (chave to VersoesResposta(textos, atual?.atual ?: 0))
+        }
+    }
+
+    /** A resposta refeita chegou: vira a versão mais nova e a escolhida. */
+    fun adicionarVersao(conversaId: String, ancoraUsuarioId: String, texto: String) {
+        if (texto.isBlank()) return
+        val chave = chaveVersoes(conversaId, ancoraUsuarioId)
+        _versoes.update { mapa ->
+            val textos = (mapa[chave]?.textos ?: emptyList()) + texto
+            mapa + (chave to VersoesResposta(textos, textos.lastIndex))
+        }
+    }
+
+    /**
+     * Troca a versão mostrada. Grava o texto escolhido na própria mensagem (local + nuvem),
+     * pra a Luna continuar a conversa a partir do que está na tela.
+     */
+    fun escolherVersao(conversaId: String, ancoraUsuarioId: String, lunaMsgId: String, indice: Int) {
+        val chave = chaveVersoes(conversaId, ancoraUsuarioId)
+        val v = _versoes.value[chave] ?: return
+        val texto = v.textos.getOrNull(indice) ?: return
+        _versoes.update { it + (chave to v.copy(atual = indice)) }
+        enviarMensagem(conversaId = conversaId, texto = texto, isLuna = true, messageId = lunaMsgId)
     }
 
     /**
@@ -455,6 +509,8 @@ object ChatRepository {
     fun talvezRenomearPelaLuna(conversaId: String) {
         // Módulo Finanças: o título é identidade do lugar — não vira assunto do 1º turno.
         if (ehConversaFinancas(conversaId)) return
+        // Ele deu o nome à mão: a Luna respeita e não revisa mais.
+        if (tituloEhManual(conversaId)) return
         val conv = getConversa(conversaId) ?: return
         val turnosUsuario = conv.mensagens.count { !it.isLuna && !it.erro }
         if (!momentoDeRever(turnosUsuario)) return
@@ -466,6 +522,8 @@ object ChatRepository {
                 ?: return@launch
             // Não repinta se saiu igual — evita flicker do header à toa.
             if (novo.equals(getConversa(conversaId)?.titulo, ignoreCase = true)) return@launch
+            // Ele pode ter renomeado enquanto a Luna pensava no nome.
+            if (tituloEhManual(conversaId)) return@launch
             renomearConversa(conversaId, novo)
         }
     }

@@ -30,6 +30,10 @@ class ChatTurno(
     private val setStreamLunaMsgId: (String?) -> Unit,
     private val onAposRespostaOk: (() -> Unit)? = null,
 ) {
+    /** Refazer em curso: (fala do usuário, id da resposta nova) — vira versão quando chegar. */
+    @Volatile
+    private var refazendo: Pair<String, String>? = null
+
     val dispararResposta: (
         textoEnvio: String,
         historicoAntes: List<Mensagem>,
@@ -84,6 +88,10 @@ class ChatTurno(
                         erro = resultado.erro,
                     )
                     perguntaAtiva.value = if (resultado.erro) null else resultado.pergunta
+                    val emRefazer = refazendo
+                    if (!resultado.erro && emRefazer != null && emRefazer.second == lunaMsgId) {
+                        ChatRepository.adicionarVersao(conversaId, emRefazer.first, resultado.resposta)
+                    }
                     if (!resultado.erro) {
                         ChatRepository.talvezRenomearPelaLuna(conversaId)
                         onAposRespostaOk?.invoke()
@@ -101,6 +109,7 @@ class ChatTurno(
                     erro = true,
                 )
             } finally {
+                if (refazendo?.second == lunaMsgId) refazendo = null
                 streamState.value = LunaStreamEstado.Idle
                 setStreamLunaMsgId(null)
             }
@@ -212,10 +221,16 @@ class ChatTurno(
         if (streamState.value !is LunaStreamEstado.Idle) return
         val ancora = ancoraUsuarioPara(sheetMsg) ?: return
         val msgs = ChatRepository.getConversa(conversaId)?.mensagens.orEmpty()
-        val historicoAntes = msgs.take(msgs.indexOfFirst { it.id == ancora.id })
+        val idxAncora = msgs.indexOfFirst { it.id == ancora.id }
+        val historicoAntes = msgs.take(idxAncora)
+        // A resposta que vai sair fica guardada como versão — dá pra voltar nela depois.
+        msgs.getOrNull(idxAncora + 1)
+            ?.takeIf { it.isLuna && !it.erro && !respostaEhErro(it.texto) }
+            ?.let { ChatRepository.guardarVersaoAtual(conversaId, ancora.id, it.texto) }
         ChatRepository.truncarApos(conversaId, ancora.id)
         val userMsgId = ancora.id
         val lunaMsgId = newLunaMessageId()
+        refazendo = ancora.id to lunaMsgId
         dispararResposta(
             ancora.texto,
             historicoAntes,
@@ -225,6 +240,36 @@ class ChatTurno(
             lunaMsgId,
             true,
             null,
+        )
+    }
+
+    /**
+     * «Continuar»: a Luna segue de onde a última resposta parou. Vai como uma fala curta sua
+     * («Continua») — o servidor grava a troca como qualquer outra — com a instrução real só
+     * pro modelo.
+     */
+    fun continuarResposta() {
+        if (streamState.value !is LunaStreamEstado.Idle) return
+        if (ChatRepository.turnoEmAndamento(conversaId)) return
+        val historicoAntes = ChatRepository.getConversa(conversaId)?.mensagens.orEmpty()
+        if (historicoAntes.lastOrNull()?.isLuna != true) return
+        val userMsgId = newUserMessageId()
+        val lunaMsgId = lunaMessageIdForUser(userMsgId)
+        ChatRepository.enviarMensagem(
+            conversaId = conversaId,
+            texto = TEXTO_CONTINUAR,
+            isLuna = false,
+            messageId = userMsgId,
+        )
+        dispararResposta(
+            TEXTO_CONTINUAR,
+            historicoAntes,
+            emptyList(),
+            null,
+            userMsgId,
+            lunaMsgId,
+            false,
+            INSTRUCAO_CONTINUAR,
         )
     }
 
@@ -253,6 +298,11 @@ class ChatTurno(
         }
     }
 }
+
+private const val TEXTO_CONTINUAR = "Continua"
+private const val INSTRUCAO_CONTINUAR =
+    "Continua exatamente de onde a sua última resposta parou. Não repita nada do que já " +
+        "escreveu, não resuma e não comente que está continuando — só siga o texto."
 
 /** Rascunho que volta ao composer ao «Editar e reenviar». */
 data class RascunhoEdicaoMensagem(

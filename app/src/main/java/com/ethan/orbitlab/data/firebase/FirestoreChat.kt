@@ -87,6 +87,7 @@ object FirestoreChat {
                             ?.toSet()
                             .orEmpty(),
                         legacyMessages = parseLegacyMessages(doc),
+                        tituloManual = doc.getBoolean("titleManual") == true,
                     )
                 }
                 onChange(list)
@@ -172,17 +173,22 @@ object FirestoreChat {
      * (`titleLocked`) pra o palpite ingênuo da 1ª mensagem não brigar com ele — a própria
      * Luna pode reescrever depois, que este método sempre grava por cima.
      */
-    suspend fun renomearConversa(uid: String, conversationId: String, title: String) {
+    suspend fun renomearConversa(
+        uid: String,
+        conversationId: String,
+        title: String,
+        /** Nome dado à mão: grava `titleManual` e a Luna para de revisar o título. */
+        manual: Boolean = false,
+    ) {
         val limpo = title.trim().take(48)
         if (limpo.isBlank()) return
-        conversationDoc(uid, conversationId).set(
-            mapOf(
-                "title" to limpo,
-                "titleLocked" to true,
-                "updatedAt" to FieldValue.serverTimestamp(),
-            ),
-            SetOptions.merge(),
-        ).await()
+        val patch = mutableMapOf<String, Any>(
+            "title" to limpo,
+            "titleLocked" to true,
+            "updatedAt" to FieldValue.serverTimestamp(),
+        )
+        if (manual) patch["titleManual"] = true
+        conversationDoc(uid, conversationId).set(patch, SetOptions.merge()).await()
     }
 
     suspend fun softDeleteConversation(uid: String, conversationId: String) {
@@ -651,6 +657,8 @@ data class ConversaMeta(
     val messageCount: Int = 0,
     val deletedMessageIds: Set<String> = emptySet(),
     val legacyMessages: List<Mensagem> = emptyList(),
+    /** O usuário renomeou à mão — a Luna não revisa mais o título. */
+    val tituloManual: Boolean = false,
 )
 
 fun ConversaMeta.toConversa(mensagens: List<Mensagem> = emptyList()): Conversa {
