@@ -527,6 +527,13 @@ private fun ShellConteudo(
 ) {
     // Barra de baixo some só com o teclado aberto (senão fica espremida em cima dele).
     val mostrarBarra = !WindowInsets.isImeVisible
+    // A conversa entra por cima do Início com um fade: o Início continua desenhado embaixo
+    // até ela assentar, pra não piscar o fundo vazio (o «teleporte» ao mandar do Início).
+    val chatVisivel = remember { androidx.compose.animation.core.MutableTransitionState(false) }
+    val alvoChat = chatAberto && conversaAtivaId != null
+    LaunchedEffect(alvoChat) { chatVisivel.targetState = alvoChat }
+    val chatCobrindo = chatVisivel.currentState && chatVisivel.isIdle
+    val abasVisiveis = !temOverlay || (!novidadesAberto && !chatCobrindo)
     Column(Modifier.fillMaxSize().background(OrbitTokens.graphiteBg)) {
     Box(
         Modifier
@@ -549,7 +556,7 @@ private fun ShellConteudo(
                     .navigationBarsPadding()
                     .orbitTabReveal(abaAtual.name),
             ) {
-                if (!temOverlay) {
+                if (abasVisiveis) {
                     abaStateHolder.SaveableStateProvider(abaAtual.name) {
                         when (abaAtual) {
                             OrbitTab.INICIO -> InicioScreen(
@@ -620,9 +627,9 @@ private fun ShellConteudo(
         }
 
         androidx.compose.animation.AnimatedVisibility(
-            visible = chatAberto && conversaAtivaId != null,
-            enter = OrbitMotion.overlayEnter(),
-            exit = OrbitMotion.overlayExit(),
+            visibleState = chatVisivel,
+            enter = OrbitMotion.chatEnter(),
+            exit = OrbitMotion.chatExit(),
             modifier = Modifier.fillMaxSize(),
         ) {
             conversaAtivaId?.let { id ->

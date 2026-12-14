@@ -442,6 +442,10 @@ fun ChatScreen(
                         onSend(texto, anexos, ref)
                         messageReference = null
                     },
+                    // Mesma margem do composer do Início: ao abrir a conversa ele fica no lugar.
+                    modifier = Modifier
+                        .padding(horizontal = OrbitMetrics.pagePadding)
+                        .padding(top = 6.dp, bottom = 16.dp),
                 )
             }
         }
@@ -857,7 +861,7 @@ fun ChatTimeline(
             )
             Column(
                 modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Box(
                     modifier = Modifier
@@ -871,8 +875,9 @@ fun ChatTimeline(
                                 pivotFractionY = 0.5f,
                             )
                         }
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(corPulso)
+                        // Fundo com forma, sem clip: o clip cortava a bolha deslizando na
+                        // chegada e o brilho do texto da Luna.
+                        .background(corPulso, RoundedCornerShape(16.dp))
                         .padding(vertical = 2.dp),
                 ) {
                     // Puxar-pra-referenciar (WhatsApp): arrasta a bolha e ela vira a referência.

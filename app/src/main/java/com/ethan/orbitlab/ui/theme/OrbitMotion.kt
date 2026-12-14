@@ -6,6 +6,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -91,6 +92,11 @@ object OrbitMotion {
     fun overlayEnter(): EnterTransition = fadeIn(tweenFast)
 
     fun overlayExit(): ExitTransition = fadeOut(tweenInstant)
+
+    /** Conversa abrindo sobre o Início: fade calmo, sem deslizar (o composer fica no lugar). */
+    fun chatEnter(): EnterTransition = fadeIn(tween(240, easing = FastOutSlowInEasing))
+
+    fun chatExit(): ExitTransition = fadeOut(tween(180, easing = FastOutSlowInEasing))
 
     /** Painéis colapsáveis (reasoning / research). */
     fun expandEnter(): EnterTransition =

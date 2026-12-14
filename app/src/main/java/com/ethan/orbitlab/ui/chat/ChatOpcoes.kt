@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -596,7 +597,8 @@ internal fun LinhaAcoesResposta(
 ) {
     Row(
         Modifier
-            .padding(start = 2.dp)
+            // Puxa pra esquerda o respiro do botão: o 1º ícone alinha com o texto da Luna.
+            .offset(x = (-9).dp)
             .semantics { contentDescription = "Ações da resposta" },
         verticalAlignment = Alignment.CenterVertically,
     ) {
