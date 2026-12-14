@@ -353,6 +353,9 @@ object LunaApiChat {
             // Profundidade por turno (A3) ainda não existe — default medium; core sobe se precisar.
             put("reasoningEffort", "medium")
             put("pesquisaProfunda", PrefsRepository.pesquisaProfunda.value)
+            // Respostas rápidas: papo simples vai com uma chamada ao modelo no luna-core.
+            // O servidor ignora em turno com anexo/ferramenta/módulo (cai no caminho completo).
+            put("modoRapido", PrefsRepository.chatRapido.value)
             put("modoTecnico", false)
             put("modoAgentico", forcarAgenticoModulo)
             // Conversa dedicada do módulo Finanças: o core injeta briefing + pré-carga

@@ -23,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.Info
@@ -125,6 +126,7 @@ fun AjustesScreen(
 
     val vibracao by PrefsRepository.vibracao.collectAsState()
     val pesquisaProfunda by PrefsRepository.pesquisaProfunda.collectAsState()
+    val chatRapido by PrefsRepository.chatRapido.collectAsState()
     val localizacaoAtiva by PrefsRepository.localizacaoAtiva.collectAsState()
     val permLocalizacao = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -339,6 +341,14 @@ fun AjustesScreen(
                 subtitulo = "Luna cruza fontes na web para respostas mais precisas",
                 checado = pesquisaProfunda,
                 onCheck = { PrefsRepository.setPesquisaProfunda(it) },
+            )
+            Divisoria()
+            LinhaSwitch(
+                icone = Icons.Rounded.Bolt,
+                titulo = "Respostas rápidas",
+                subtitulo = "Papo simples sai na hora; pedidos com ação usam o modo completo",
+                checado = chatRapido,
+                onCheck = { PrefsRepository.setChatRapido(it) },
             )
             Divisoria()
             LinhaSwitch(
