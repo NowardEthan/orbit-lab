@@ -163,8 +163,8 @@ android {
         create("lab") {
             dimension = "canal"
             applicationId = "com.ethan.orbitlab"
-            versionCode = (findProperty("labVersionCode") as String?)?.toIntOrNull() ?: 142
-            versionName = (findProperty("labVersionName") as String?) ?: "0.36.8"
+            versionCode = (findProperty("labVersionCode") as String?)?.toIntOrNull() ?: 143
+            versionName = (findProperty("labVersionName") as String?) ?: "0.36.9"
             val updateRepo = (findProperty("labUpdateRepo") as String?) ?: "NowardEthan/orbit-lab-releases"
             val updateManifest = (findProperty("labUpdateManifest") as String?) ?: "updates-lab.json"
             buildConfigField("String", "UPDATE_MANIFEST_REPO", "\"${updateRepo.replace("\"", "\\\"")}\"")
