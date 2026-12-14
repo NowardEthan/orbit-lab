@@ -1,27 +1,36 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Foreground do launcher — símbolo Orbit centrado pelo bbox real.
-  Paths em coords 1024: bbox ≈ (161,153)–(947,754), centro (554,454).
-  Safe zone ~72dp; scale 0.078 ≈ 61dp (um pouco menor que o máximo).
+  Lua do ícone (Crescente · Luz cinérea), em coords 108 do adaptive icon.
+  Disco inteiro apagado (r30, dentro da safe zone de r33) + crescente pérola por cima.
+  Crescente = disco (54,54 r30) menos a sombra (42,44 r26), já resolvido em arcos.
 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <group
-        android:translateX="10.79"
-        android:translateY="18.59"
-        android:scaleX="0.078"
-        android:scaleY="0.078">
-        <path
-            android:fillColor="#F8F7F4"
-            android:pathData="M161,564 C207,683 373,754 562,746 C641,743 711,725 770,694 L722,646 L789,614 L797,661 C865,624 918,579 947,534 C981,458 968,394 909,355 C875,333 840,327 807,332 C853,362 861,408 838,457 C794,551 675,621 531,647 C378,675 235,642 161,564 Z" />
-        <path
-            android:fillColor="#F8F7F4"
-            android:pathData="M274,596 C238,526 227,439 251,356 C289,226 402,153 527,160 C679,169 790,277 809,429 L810,452 C665,557 480,616 274,596 Z" />
-        <path
-            android:fillColor="#4D6FF7"
-            android:pathData="M742,646 L789,623 L794,661 L761,680 Z" />
-    </group>
+    <path android:pathData="M24,54a30,30 0,1 0,60 0a30,30 0,1 0,-60 0z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="43.2"
+                android:centerY="41"
+                android:gradientRadius="42"
+                android:startColor="#FF3A3A3D"
+                android:endColor="#FF262628" />
+        </aapt:attr>
+    </path>
+    <path android:pathData="M59.132,24.442A30,30 0,1 1,25.852 64.378A26,26 0,1 0,59.132 24.442Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="36"
+                android:startY="24"
+                android:endX="72"
+                android:endY="84"
+                android:startColor="#FFF6F2E8"
+                android:endColor="#FFD9D3C5" />
+        </aapt:attr>
+    </path>
 </vector>
