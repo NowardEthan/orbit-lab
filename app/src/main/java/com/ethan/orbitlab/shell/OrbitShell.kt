@@ -14,6 +14,11 @@ import androidx.compose.foundation.layout.Arrangement
 import com.ethan.orbitlab.BuildConfig
 import com.ethan.orbitlab.data.updates.isNewer
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -261,6 +266,8 @@ fun OrbitShell() {
     // Texto digitado no composer do Início: abre uma conversa nova JÁ mandando esta 1ª mensagem.
     var mensagemInicial by remember { mutableStateOf<String?>(null) }
     var novidadesAberto by remember { mutableStateOf(false) }
+    // Saiu de uma conversa pela barra de baixo: ao voltar pra aba Chat, reabre ela.
+    var chatSuspenso by remember { mutableStateOf(false) }
 
     // Bolha flutuante → "abrir no app": mesma conversa principal, overlay de chat.
     LaunchedEffect(Unit) {
@@ -368,6 +375,39 @@ fun OrbitShell() {
         }
     }
 
+    val destinoBarra = when {
+        chatAberto -> DestinoBarra.CHAT
+        abaAtual.ehFinancas() -> DestinoBarra.FINANCAS
+        abaAtual == OrbitTab.ESTANTE -> DestinoBarra.GALERIA
+        abaAtual == OrbitTab.PERFIL || abaAtual == OrbitTab.AJUSTES || abaAtual == OrbitTab.PLANO ->
+            DestinoBarra.PERFIL
+        else -> DestinoBarra.CHAT
+    }
+    val onDestinoBarra = { destino: DestinoBarra ->
+        novidadesAberto = false
+        financasWidgetAberto = false
+        if (destino == DestinoBarra.CHAT) {
+            if (chatAberto) {
+                // Tocar em Chat dentro da conversa volta pro Início (a lua).
+                chatAberto = false
+            } else {
+                abaAtual = OrbitTab.INICIO
+                if (chatSuspenso && conversaAtivaId != null) chatAberto = true
+            }
+            chatSuspenso = false
+        } else {
+            if (chatAberto) {
+                chatSuspenso = true
+                chatAberto = false
+            }
+            abaAtual = when (destino) {
+                DestinoBarra.FINANCAS -> OrbitTab.FINANCAS
+                DestinoBarra.GALERIA -> OrbitTab.ESTANTE
+                else -> OrbitTab.PERFIL
+            }
+        }
+    }
+
     val temOverlay = chatAberto || novidadesAberto
     val temModalFinancas = financasChatAberto
 
@@ -406,6 +446,8 @@ fun OrbitShell() {
     ) {
         ShellConteudo(
             abaAtual = abaAtual,
+            destinoBarra = destinoBarra,
+            onDestinoBarra = onDestinoBarra,
             temOverlay = temOverlay,
             abaStateHolder = abaStateHolder,
             notificacoesCount = notificacoesCount,
@@ -448,9 +490,12 @@ fun OrbitShell() {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ShellConteudo(
     abaAtual: OrbitTab,
+    destinoBarra: DestinoBarra,
+    onDestinoBarra: (DestinoBarra) -> Unit,
     temOverlay: Boolean,
     abaStateHolder: androidx.compose.runtime.saveable.SaveableStateHolder,
     notificacoesCount: Int,
@@ -479,7 +524,17 @@ private fun ShellConteudo(
     onFecharFinancasChat: () -> Unit,
     onExpandirFinancasChat: () -> Unit,
 ) {
-    Box(Modifier.fillMaxSize().background(OrbitTokens.graphiteBg)) {
+    // Barra de baixo some só com o teclado aberto (senão fica espremida em cima dele).
+    val mostrarBarra = !WindowInsets.isImeVisible
+    Column(Modifier.fillMaxSize().background(OrbitTokens.graphiteBg)) {
+    Box(
+        Modifier
+            .weight(1f)
+            .fillMaxWidth()
+            .then(
+                if (mostrarBarra) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier,
+            ),
+    ) {
         Column(Modifier.fillMaxSize()) {
             OrbitTopBar(
                 onAbrirMenu = onAbrirMenu,
@@ -587,6 +642,10 @@ private fun ShellConteudo(
         ) {
             NovidadesScreen(onBack = onFecharNovidades)
         }
+    }
+    if (mostrarBarra) {
+        OrbitBottomBar(atual = destinoBarra, onSelecionar = onDestinoBarra)
+    }
     }
 }
 

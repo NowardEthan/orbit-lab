@@ -139,39 +139,6 @@ fun LunaReasoningPensando(
     modifier: Modifier = Modifier,
     label: String = "Pensando…",
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp, horizontal = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        // Três bolinhas pulsando em onda (typing indicator) — não mais estático.
-        val transicao = rememberInfiniteTransition(label = "pensando")
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            repeat(3) { i ->
-                val alpha by transicao.animateFloat(
-                    initialValue = 0.25f,
-                    targetValue = 1f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(durationMillis = 620, delayMillis = i * 160),
-                        repeatMode = RepeatMode.Reverse,
-                    ),
-                    label = "dot$i",
-                )
-                Box(
-                    Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(OrbitTokens.bluePastel.copy(alpha = alpha)),
-                )
-            }
-        }
-        LunaTextoVivo(
-            text = label,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-        )
-    }
+    // Lua em fases + feixe de luar no texto (identidade da Luna), no lugar das três bolinhas.
+    LunaFasesPensando(label = label, modifier = modifier)
 }
