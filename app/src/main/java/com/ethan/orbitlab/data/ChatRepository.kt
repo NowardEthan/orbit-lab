@@ -447,24 +447,34 @@ object ChatRepository {
     }
 
     /**
-     * Deixa a Luna batizar a conversa conforme o assunto — UMA vez, no 1º par.
-     * Chama `POST /v1/conversa/titulo` no luna-core (barato). Se falhar, fica o
-     * palpite truncado da 1ª fala e não tenta de novo. Finanças: título fixo do módulo.
+     * A Luna decide o nome da conversa e revisa de tempos em tempos conforme o assunto anda:
+     * na 1ª, 3ª e 6ª fala do usuário e depois a cada 6. Nas revisões ela recebe o título atual
+     * e pode mantê-lo se ainda servir. Chama `POST /v1/conversa/titulo` no luna-core (barato);
+     * se falhar, fica o título que já estava. Finanças: título fixo do módulo.
      */
     fun talvezRenomearPelaLuna(conversaId: String) {
         // Módulo Finanças: o título é identidade do lugar — não vira assunto do 1º turno.
         if (ehConversaFinancas(conversaId)) return
         val conv = getConversa(conversaId) ?: return
         val turnosUsuario = conv.mensagens.count { !it.isLuna && !it.erro }
-        val deveRenomear = turnosUsuario == 1
-        if (!deveRenomear) return
+        if (!momentoDeRever(turnosUsuario)) return
+        // No 1º turno o título é só o palpite truncado da fala: não vale como "atual".
+        val tituloAtual = conv.titulo.takeIf { turnosUsuario > 1 }
         scope.launch {
             val msgs = getConversa(conversaId)?.mensagens ?: return@launch
-            val novo = com.ethan.orbitlab.data.openrouter.LunaTitler.gerarTitulo(msgs) ?: return@launch
+            val novo = com.ethan.orbitlab.data.openrouter.LunaTitler.gerarTitulo(msgs, tituloAtual)
+                ?: return@launch
             // Não repinta se saiu igual — evita flicker do header à toa.
             if (novo.equals(getConversa(conversaId)?.titulo, ignoreCase = true)) return@launch
             renomearConversa(conversaId, novo)
         }
+    }
+
+    /** 1, 3, 6, 12, 18, 24… — cedo enquanto o assunto se define, depois espaçado. */
+    internal fun momentoDeRever(turnosUsuario: Int): Boolean = when {
+        turnosUsuario <= 0 -> false
+        turnosUsuario == 1 || turnosUsuario == 3 || turnosUsuario == 6 -> true
+        else -> turnosUsuario % 6 == 0
     }
 
     /** Observa só a conversa [id] — liga listener de mensagens sob demanda. */

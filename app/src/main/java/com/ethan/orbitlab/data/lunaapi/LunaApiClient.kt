@@ -281,6 +281,7 @@ object LunaApiClient {
     suspend fun gerarTitulo(
         idToken: String?,
         mensagens: List<MensagemBusca>,
+        tituloAtual: String? = null,
     ): String? = withContext(Dispatchers.IO) {
         if (!LunaApiConfig.isConfigured()) return@withContext null
         val enxutas = mensagens.takeLast(10).map { m ->
@@ -297,6 +298,7 @@ object LunaApiClient {
             arr.put(JSONObject().put("papel", papel).put("texto", m.texto))
         }
         val body = JSONObject().put("mensagens", arr)
+        tituloAtual?.trim()?.takeIf { it.isNotEmpty() }?.let { body.put("tituloAtual", it.take(120)) }
         val request = Request.Builder()
             .url(LunaApiConfig.tituloUrl)
             .header("Content-Type", "application/json")
