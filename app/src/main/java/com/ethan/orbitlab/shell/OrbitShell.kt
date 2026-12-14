@@ -618,7 +618,7 @@ private fun ShellConteudo(
             )
         }
 
-        AnimatedVisibility(
+        androidx.compose.animation.AnimatedVisibility(
             visible = chatAberto && conversaAtivaId != null,
             enter = OrbitMotion.overlayEnter(),
             exit = OrbitMotion.overlayExit(),
@@ -634,7 +634,7 @@ private fun ShellConteudo(
             }
         }
 
-        AnimatedVisibility(
+        androidx.compose.animation.AnimatedVisibility(
             visible = novidadesAberto,
             enter = OrbitMotion.overlayEnter(),
             exit = OrbitMotion.overlayExit(),

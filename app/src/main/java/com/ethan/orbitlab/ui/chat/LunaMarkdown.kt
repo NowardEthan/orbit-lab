@@ -26,6 +26,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.key
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -165,6 +173,11 @@ fun LunaMarkdown(
      * pra o índice conseguir rolar até a seção certa. Nulo = ninguém observa (o caso do chat).
      */
     onTituloPosicionado: ((texto: String, coords: LayoutCoordinates) -> Unit)? = null,
+    /**
+     * Resposta chegando (stream): o parágrafo do fim revela cada palavra nova com fade e um
+     * brilho de luar que se apaga, em vez de ela aparecer seca. Desligado = texto estático.
+     */
+    aoVivo: Boolean = false,
 ) {
     val cache = remember { MdIncrementalCache() }
     val blocos = remember(content) { cache.update(content) }
@@ -199,7 +212,8 @@ fun LunaMarkdown(
                                 Modifier
                             },
                         )
-                        is BlocoMd.Paragrafo -> MdTexto(bloco.texto)
+                        is BlocoMd.Paragrafo ->
+                            if (aoVivo && isTail) MdTextoVivo(bloco.texto) else MdTexto(bloco.texto)
                         is BlocoMd.Quote -> MdQuote(bloco.texto)
                         is BlocoMd.Callout -> MdCallout(bloco.sabor, bloco.texto)
                         is BlocoMd.Lista -> MdLista(bloco)
@@ -278,6 +292,84 @@ private fun MdTexto(texto: String, italico: Boolean = false) {
         fontSize = if (doc) MdDoc.body else Md.body,
         lineHeight = if (doc) MdDoc.bodyLine else Md.bodyLine,
         fontStyle = if (italico) FontStyle.Italic else FontStyle.Normal,
+    )
+}
+
+/** Quanto dura a entrada de uma palavra: fade até a cor normal e o brilho se apagando. */
+private const val ENTRADA_PALAVRA_NS = 520_000_000L
+private val BrilhoLuar = Color(0xFFFFF8E8)
+
+/**
+ * Parágrafo que está sendo escrito agora: cada palavra nova entra com fade (transparente → cor
+ * do texto) e nasce com um halo de luar que some em ~0,5 s. As que já assentaram ficam normais.
+ * O relógio só roda enquanto há palavra entrando.
+ */
+@Composable
+private fun MdTextoVivo(texto: String) {
+    val doc = LocalMdVariante.current == LunaMarkdownVariante.Documento
+    val styled = remember(texto) { estiloInline(texto) }
+    // Início (índice no texto visível) → instante em que a palavra apareceu.
+    val nascimentos = remember { LinkedHashMap<Int, Long>() }
+    // Quanto do texto já foi visto (holder simples: não é estado, não dispara recomposição).
+    val visto = remember { intArrayOf(0) }
+    var agora by remember { mutableLongStateOf(System.nanoTime()) }
+
+    val visivel = styled.text
+    if (visivel.length < visto[0]) {
+        // Texto encolheu (novo stream, correção): recomeça a contagem.
+        nascimentos.clear()
+        visto[0] = 0
+    }
+    if (visivel.length > visto[0]) {
+        val t = System.nanoTime()
+        for (i in visto[0] until visivel.length) {
+            if (!visivel[i].isWhitespace() && (i == 0 || visivel[i - 1].isWhitespace())) {
+                nascimentos.putIfAbsent(i, t)
+            }
+        }
+        visto[0] = visivel.length
+    }
+
+    val algumEntrando = nascimentos.values.any { agora - it < ENTRADA_PALAVRA_NS }
+    LaunchedEffect(visivel.length, algumEntrando) {
+        while (nascimentos.values.any { System.nanoTime() - it < ENTRADA_PALAVRA_NS }) {
+            withFrameNanos { agora = System.nanoTime() }
+        }
+        agora = System.nanoTime()
+    }
+
+    val base = OrbitTokens.textHigh
+    val anotado = remember(styled, agora) {
+        AnnotatedString.Builder(styled).apply {
+            nascimentos.forEach { (ini, nasceu) ->
+                val idade = (agora - nasceu).coerceAtLeast(0L)
+                if (idade >= ENTRADA_PALAVRA_NS) return@forEach
+                val t = idade.toFloat() / ENTRADA_PALAVRA_NS
+                var fim = ini
+                while (fim < visivel.length && !visivel[fim].isWhitespace()) fim++
+                val entra = FastOutSlowInEasing.transform((t / 0.7f).coerceAtMost(1f))
+                val brilho = 1f - FastOutSlowInEasing.transform(t)
+                addStyle(
+                    SpanStyle(
+                        color = lerp(BrilhoLuar, base, entra).copy(alpha = entra),
+                        shadow = Shadow(
+                            color = BrilhoLuar.copy(alpha = 0.55f * brilho),
+                            blurRadius = 2f + 12f * brilho,
+                        ),
+                    ),
+                    ini,
+                    fim,
+                )
+            }
+            // Só guarda quem ainda está entrando.
+            nascimentos.entries.removeAll { agora - it.value >= ENTRADA_PALAVRA_NS * 2 }
+        }.toAnnotatedString()
+    }
+    Text(
+        text = anotado,
+        color = base,
+        fontSize = if (doc) MdDoc.body else Md.body,
+        lineHeight = if (doc) MdDoc.bodyLine else Md.bodyLine,
     )
 }
 

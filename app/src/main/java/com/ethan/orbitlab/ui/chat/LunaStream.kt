@@ -367,11 +367,8 @@ private fun StreamRespostaDraft(
                 // pra não haver pulo visual quando a resposta assenta no histórico.
                 Box(modifier = Modifier.fillMaxWidth()) {
                     Column {
-                        LunaMarkdown(content = respostaParcial)
-                        Spacer(Modifier.height(4.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            StreamCaret()
-                        }
+                        // Palavras entram com fade + brilho de luar (sem cursor piscando).
+                        LunaMarkdown(content = respostaParcial, aoVivo = true)
                     }
                 }
             }
