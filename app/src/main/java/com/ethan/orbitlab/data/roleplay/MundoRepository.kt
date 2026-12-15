@@ -658,7 +658,7 @@ object MundoRepository {
         val aqui = lugarCurto(novo.local)
         if (aqui.length in 2..60 && lugares.none { it.equals(aqui, ignoreCase = true) }) lugares = (lugares + aqui).takeLast(40)
         val novas = novo.conquistas
-            .map { it.trim().trimStart('🏆', ' ').trimEnd('.') }
+            .map { it.trim().removePrefix("🏆").trim().trimEnd('.') }
             .filter { t -> t.length in 2..80 && p.conquistas.none { it.titulo.equals(t, ignoreCase = true) } }
             .take(2)
         if (novas.isNotEmpty()) _aviso.value = "🏆 " + novas.joinToString(" · ")
