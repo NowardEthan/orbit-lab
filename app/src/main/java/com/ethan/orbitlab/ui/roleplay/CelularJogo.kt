@@ -1297,6 +1297,8 @@ private fun AppBanco(
 ) {
     val ap = celular.aparencia
     val esconder = ap.esconderSaldo
+    val buscando by MundoRepository.buscandoSaldo.collectAsState()
+    LaunchedEffect(Unit) { MundoRepository.atualizarBancoPelaHistoria(mundoId) }
     fun valor(c: Long) = if (esconder) "R$ ••••" else MundoRepository.emReais(c)
     LazyColumn(Modifier.fillMaxSize()) {
         item {
@@ -1346,7 +1348,13 @@ private fun AppBanco(
         item {
             Column(Modifier.padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 TituloSecao("Contas")
-                if (celular.contas.isEmpty()) {
+                if (celular.contas.isEmpty() && mundoId in buscando) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(color = Perola, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Text("Conferindo seu saldo na história…", color = OrbitTokens.textMidN, fontSize = 13.sp)
+                    }
+                } else if (celular.contas.isEmpty()) {
                     Text(
                         if (justo) "Nenhuma conta ainda. Ela aparece quando a história mostrar seu dinheiro."
                         else "Nenhuma conta ainda. Toque em «Ajustar» pra criar e definir o saldo exato.",

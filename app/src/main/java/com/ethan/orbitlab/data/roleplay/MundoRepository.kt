@@ -950,17 +950,7 @@ object MundoRepository {
                 .distinctBy { it.nome.lowercase() }
             if (nascidas.isEmpty() || nascidas.all { it.centavos == 0L }) return e
             contas = nascidas
-            // Se no mesmo turno já houve gasto/entrada, aplica também.
-            novo.movimentos.forEach { linha ->
-                val valor = centavosDe(linha) ?: return@forEach
-                val t = linha.trim()
-                val entrada = t.startsWith("+")
-                val alvo = contas.firstOrNull { it.nome != "Carteira" } ?: contas.first()
-                contas = contas.map { if (it.nome == alvo.nome) it.copy(centavos = it.centavos + if (entrada) valor else -valor) else it }
-                extrato += Movimento(novaId(), alvo.nome, if (entrada) valor else -valor,
-                    t.trimStart('+', '-', '−', ' ').replace(Regex("^R\\$\\s*"), "").replace(Regex("^[\\d.,]+\\s*"), "").ifBlank { "Movimento" },
-                    novo.hora.ifBlank { e.hora })
-            }
+            // «dinheiro» já é o saldo final: movimentos do mesmo turno não entram de novo.
         } else {
             novo.movimentos.forEach { linha ->
                 val valor = centavosDe(linha) ?: return@forEach
@@ -1771,7 +1761,7 @@ object MundoRepository {
                     "frequency_penalty" to 0.05,
                     "presence_penalty" to 0.1,
                     "min_p" to 0.05,
-                    "max_tokens" to 1400,
+                    "max_tokens" to 2200,
                     "reasoning" to RoleplayRepository.semRaciocinio(),
                 ),
             ).collect { ev ->
@@ -1808,7 +1798,89 @@ object MundoRepository {
     private fun anexar(mundoId: String, texto: String) {
         val t = RoleplayRepository.semOutrosAlfabetos(texto).trim()
         if (t.isEmpty()) return
-        lerEstado(t)?.let { novo ->
+        val novo = lerEstado(t)
+        if (novo != null) aplicarEstado(mundoId, novo)
+        else if (_mundos.value.firstOrNull { it.id == mundoId }?.jogo == true) completarEstado(mundoId, t)
+        _sessoes.update { s -> s + (mundoId to s[mundoId].orEmpty() + Fala(novaId(), false, t)) }
+        gravar()
+        val total = _sessoes.value[mundoId].orEmpty().size
+        val lembradas = _memorias.value[mundoId]?.lembradas ?: 0
+        if (total - lembradas >= INTERVALO_MEMORIA) atualizarMemoria(mundoId)
+    }
+
+    /**
+     * O narrador às vezes não escreve o bloco <estado> (narração longa, corte por tamanho). Sem ele, o
+     * celular, o banco e a agenda não andam. Aí um modelo lê a narração e escreve só o bloco.
+     */
+    private fun completarEstado(mundoId: String, narracao: String, depois: () -> Unit = {}) {
+        val chave = PrefsRepository.roleplayChave()
+        val modelo = PrefsRepository.roleplayModeloMemoria.value.ifBlank { PrefsRepository.roleplayModelo.value }
+        if (chave.isBlank() || modelo.isBlank()) { depois(); return }
+        val antes = _estados.value[mundoId] ?: Estado()
+        val cel = celular(mundoId)
+        val pedido = buildString {
+            append("Leia a narração de um jogo e escreva SÓ o bloco de estado atualizado, nada mais. Copie o que não ")
+            append("mudou do estado anterior. Valores de dinheiro sempre exatos, com números.")
+            append("\n\nEstado anterior:")
+            append("\nlocal: ").append(antes.local).append("\nhora: ").append(antes.hora).append("\nclima: ").append(antes.clima)
+            append("\ndinheiro: ").append(if (saldoDefinido(cel)) textoDinheiro(cel.contas) else antes.dinheiro)
+            append("\nenergia: ").append(antes.energia?.toString().orEmpty()).append("\nhumor: ").append(antes.humor)
+            append("\ninventario: ").append(antes.inventario.joinToString("; "))
+            append("\nrelacoes: ").append(antes.relacoes.joinToString("; "))
+            append("\nobjetivos: ").append(antes.objetivos.joinToString("; "))
+            append("\nagenda: ").append(antes.compromissos.joinToString("; ").ifBlank { "-" })
+            append("\n\nNarração:\n").append(semEstado(narracao).takeLast(6000))
+            append("\n\nRegras: se o saldo ainda não tinha número e a narração mostra quanto ele tem, escreva em «dinheiro» ")
+            append("os valores exatos por conta (ex.: R$ 10.134,00 (Conta principal)). Se o saldo já tinha número, copie e ")
+            append("liste em «movimentos» só gastos/entradas que ACONTECERAM nesta narração (ex.: -38,00 Lanche). ")
+            append("«mensagens» só se alguém mandou mensagem de celular nesta narração (Nome: texto). «contatos» só se ")
+            append("trocaram número. Use - quando não houver.")
+            append("\n\nFormato:\n<estado>\nlocal:\nhora:\nclima:\ndinheiro:\nmovimentos:\nfotos:\ncontatos:\nenergia:\nhumor:")
+            append("\ninventario:\nrelacoes:\nobjetivos:\nagenda:\nmensagens:\n</estado>")
+        }
+        scope.launch {
+            val resposta = runCatching {
+                kotlinx.coroutines.withTimeoutOrNull(45_000) {
+                    OpenRouterClient.chatComChave(
+                        chave, modelo, listOf(ChatMessage("user", pedido)), temperatura = 0.2,
+                        extras = mapOf("max_tokens" to 900, "reasoning" to RoleplayRepository.semRaciocinio()),
+                    )
+                }
+            }.getOrNull().orEmpty()
+            val bloco = if (resposta.contains("<estado", ignoreCase = true)) resposta else "<estado>\n$resposta\n</estado>"
+            lerEstado(RoleplayRepository.semOutrosAlfabetos(bloco))?.let {
+                aplicarEstado(mundoId, it)
+                gravar()
+            }
+            depois()
+        }
+    }
+
+    private val _buscandoSaldo = MutableStateFlow<Set<String>>(emptySet())
+    /** Mundos em que o app está lendo a história pra descobrir o saldo. */
+    val buscandoSaldo: StateFlow<Set<String>> = _buscandoSaldo.asStateFlow()
+
+    /** Banco vazio: lê a última narração pra achar quanto ele tem (e cai no estado, se nada). */
+    fun atualizarBancoPelaHistoria(mundoId: String) {
+        if (saldoDefinido(celular(mundoId)) || mundoId in _buscandoSaldo.value) return
+        val ultima = _sessoes.value[mundoId].orEmpty().lastOrNull { !it.doUsuario }?.texto
+        if (ultima == null) {
+            _estados.value[mundoId]?.let { e -> _estados.update { it + (mundoId to sincronizarDinheiro(mundoId, Estado(), e)) } }
+            gravar()
+            return
+        }
+        _buscandoSaldo.update { it + mundoId }
+        completarEstado(mundoId, ultima) {
+            _buscandoSaldo.update { it - mundoId }
+            if (!saldoDefinido(celular(mundoId))) {
+                _estados.value[mundoId]?.let { e -> _estados.update { it + (mundoId to sincronizarDinheiro(mundoId, Estado(), e)) } }
+                gravar()
+            }
+        }
+    }
+
+    private fun aplicarEstado(mundoId: String, novo: Estado) {
+        run {
             val junto = novo.sobre(_estados.value[mundoId] ?: Estado())
             _estados.update { it + (mundoId to sincronizarDinheiro(mundoId, novo, atualizarBaterias(mundoId, junto))) }
             novo.contatos.forEach { salvarContato(mundoId, it) }
@@ -1829,11 +1901,6 @@ object MundoRepository {
             }
             registrarProgresso(mundoId, novo)
         }
-        _sessoes.update { s -> s + (mundoId to s[mundoId].orEmpty() + Fala(novaId(), false, t)) }
-        gravar()
-        val total = _sessoes.value[mundoId].orEmpty().size
-        val lembradas = _memorias.value[mundoId]?.lembradas ?: 0
-        if (total - lembradas >= INTERVALO_MEMORIA) atualizarMemoria(mundoId)
     }
 
     // ───────────── Estado do jogo ─────────────
@@ -2135,6 +2202,7 @@ object MundoRepository {
                 if (saldoDefinido(cel)) {
                     append("\n\nSaldo EXATO do usuário agora (o app controla; se ele conferir o saldo, olhar o banco ou ")
                     append("perguntar quanto tem, use exatamente estes valores): ").append(textoDinheiro(cel.contas))
+                    append(". Não invente extrato nem transações antigas: o extrato de verdade fica no app do banco.")
                 } else {
                     append("\n\nSaldo do usuário: AINDA NÃO DEFINIDO. Defina já neste turno em «dinheiro», com números ")
                     append("exatos (nada de «uns» ou «cerca de»), coerente com a história, com quem ele é e com o que já foi dito ")
