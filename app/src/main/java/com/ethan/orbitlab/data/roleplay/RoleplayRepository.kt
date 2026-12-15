@@ -929,6 +929,78 @@ object RoleplayRepository {
 
     private fun novaId(): String = UUID.randomUUID().toString()
 
+    /**
+     * Pede um texto em formato fixo, tentando primeiro o modelo da memória (segue formato melhor)
+     * e depois o principal. [ler] devolve null quando a resposta não serve.
+     */
+    internal suspend fun <T> pedirComFormato(
+        sistema: String,
+        usuario: String,
+        maxTokens: Int,
+        ler: (String) -> T?,
+    ): Result<T> {
+        val chave = PrefsRepository.roleplayChave()
+        val modelos = listOf(PrefsRepository.roleplayModeloMemoria.value, PrefsRepository.roleplayModelo.value)
+            .filter { it.isNotBlank() }.distinct()
+        if (chave.isBlank() || modelos.isEmpty()) {
+            return Result.failure(IllegalStateException("Cola a chave do OpenRouter e o modelo em Configurar."))
+        }
+        var falha: Throwable? = null
+        for (m in modelos) {
+            val r = runCatching {
+                OpenRouterClient.chatComChave(
+                    chave,
+                    m,
+                    listOf(ChatMessage("system", sistema), ChatMessage("user", usuario)),
+                    temperatura = 0.3,
+                    extras = mapOf("max_tokens" to maxTokens, "reasoning" to semRaciocinio()),
+                )
+            }
+            r.exceptionOrNull()?.let { falha = it }
+            r.getOrNull()?.let(ler)?.let { return Result.success(it) }
+        }
+        return Result.failure(falha ?: IllegalStateException("O modelo não devolveu no formato certo. Tenta de novo."))
+    }
+
+    /** Ajuste pontual na ficha: muda só o que foi pedido e mantém o resto. */
+    suspend fun ajustarFicha(atual: Rascunho, pedido: String): Result<Rascunho> {
+        val sistema = """
+            Você edita a ficha de um personagem de roleplay. Faça SOMENTE as mudanças pedidas pelo
+            usuário (mudar, acrescentar ou remover trechos) e mantenha todo o resto exatamente como
+            está, palavra por palavra. Não resuma nem reescreva o que não foi pedido.
+            Responda SOMENTE com a ficha completa, neste formato, sem nada antes nem depois:
+            <personagem>
+            NOME: (só o nome)
+            PERSONA:
+            (texto)
+            SAUDAÇÃO:
+            (texto)
+            </personagem>
+            Escreva em português do Brasil.
+        """.trimIndent()
+        val usuario = "FICHA ATUAL\n" + fichaEmTexto(atual) + "\n\nO QUE MUDAR\n" + pedido.trim()
+        return pedirComFormato(sistema, usuario, 3000) { r ->
+            extrairRascunho(r)?.let { novo ->
+                // Campo que voltou vazio sem ter sido pedido fica como estava.
+                Rascunho(
+                    nome = novo.nome.ifBlank { atual.nome },
+                    persona = novo.persona.ifBlank { atual.persona },
+                    saudacao = if (novo.saudacao.isBlank() && !pedido.contains("sauda", true)) atual.saudacao else novo.saudacao,
+                )
+            }
+        }
+    }
+
+    /** Troca o texto de uma fala (edição à mão). */
+    fun editarFala(cenaId: String, falaId: String, texto: String) {
+        val t = texto.trim()
+        if (t.isEmpty()) return
+        _conversas.update { mapa ->
+            mapa + (cenaId to mapa[cenaId].orEmpty().map { if (it.id == falaId) it.copy(texto = t) else it })
+        }
+        gravar()
+    }
+
     /** Modelos chineses às vezes soltam ideogramas no meio do português: some com eles. */
     internal fun semOutrosAlfabetos(texto: String): String =
         texto.replace(Regex("[\\p{IsHan}\\p{IsHiragana}\\p{IsKatakana}\\p{IsHangul}]+"), "")

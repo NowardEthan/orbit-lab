@@ -1,6 +1,20 @@
 package com.ethan.orbitlab.ui.roleplay
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.font.FontWeight
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -52,11 +66,41 @@ internal fun textoParaOuvir(md: String): String =
         .replace(Regex("\n{3,}"), "\n\n")
         .trim()
 
-/** Toque longo numa fala: copiar (pra ouvir em outro app) ou apagar. */
+/** Toque longo numa fala: copiar (pra ouvir em outro app), editar à mão ou apagar. */
 @Composable
-internal fun DialogoFala(texto: String, rotuloApagar: String, onApagar: () -> Unit, onFechar: () -> Unit) {
+internal fun DialogoFala(
+    texto: String,
+    rotuloApagar: String,
+    onApagar: () -> Unit,
+    onFechar: () -> Unit,
+    onEditar: ((String) -> Unit)? = null,
+) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
+    var editando by remember { mutableStateOf(false) }
+    var rascunho by remember(texto) { mutableStateOf(texto) }
+    if (editando && onEditar != null) {
+        AlertDialog(
+            onDismissRequest = onFechar,
+            containerColor = OrbitTokens.graphiteRaised,
+            title = { Text("Editar", color = OrbitTokens.textHiN) },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                    Campo("Texto", rascunho, { rascunho = it }, "", linhas = 6)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (rascunho.isNotBlank()) onEditar(rascunho)
+                    onFechar()
+                }) { Text("Salvar", color = Perola) }
+            },
+            dismissButton = {
+                TextButton(onClick = onFechar) { Text("Cancelar", color = OrbitTokens.textHiN) }
+            },
+        )
+        return
+    }
     AlertDialog(
         onDismissRequest = onFechar,
         containerColor = OrbitTokens.graphiteRaised,
@@ -68,6 +112,9 @@ internal fun DialogoFala(texto: String, rotuloApagar: String, onApagar: () -> Un
                     avisarCopiado(context)
                     onFechar()
                 }
+                if (onEditar != null) {
+                    OpcaoFala(Icons.Rounded.Edit, "Editar texto", OrbitTokens.textHiN) { editando = true }
+                }
                 OpcaoFala(Icons.Rounded.Delete, rotuloApagar, Color(0xFFE8968A)) {
                     onApagar()
                     onFechar()
@@ -78,6 +125,63 @@ internal fun DialogoFala(texto: String, rotuloApagar: String, onApagar: () -> Un
             TextButton(onClick = onFechar) { Text("Cancelar", color = OrbitTokens.textHiN) }
         },
     )
+}
+
+/**
+ * Ajuste pontual com a IA: você diz o que mudar e ela mexe só nisso. [aplicar] devolve null
+ * quando deu certo, ou a mensagem de erro.
+ */
+@Composable
+internal fun CartaoAjuste(
+    titulo: String,
+    dica: String,
+    exemplo: String,
+    podeDesfazer: Boolean,
+    onDesfazer: () -> Unit,
+    aplicar: suspend (String) -> String?,
+) {
+    var pedido by remember { mutableStateOf("") }
+    var trabalhando by remember { mutableStateOf(false) }
+    var aviso by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val forma = RoundedCornerShape(18.dp)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(forma)
+            .background(OrbitTokens.graphiteSurf)
+            .border(1.dp, OrbitTokens.graphiteHair, forma)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(titulo, color = OrbitTokens.textHiN, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Text(dica, color = OrbitTokens.textMidN, fontSize = 13.sp)
+        Campo("O que mudar", pedido, { pedido = it }, exemplo, linhas = 2)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.weight(1f)) {
+                BotaoPilula(if (trabalhando) "Ajustando…" else "Aplicar", cheio = false) {
+                    if (trabalhando || pedido.isBlank()) return@BotaoPilula
+                    trabalhando = true
+                    aviso = null
+                    scope.launch {
+                        val erro = aplicar(pedido)
+                        aviso = erro ?: "Pronto. Confira os campos e salve."
+                        if (erro == null) pedido = ""
+                        trabalhando = false
+                    }
+                }
+            }
+            if (podeDesfazer && !trabalhando) {
+                Box(Modifier.weight(1f)) {
+                    BotaoPilula("Desfazer", cheio = false) {
+                        onDesfazer()
+                        aviso = "Voltou como estava."
+                    }
+                }
+            }
+        }
+        aviso?.let { Text(it, color = OrbitTokens.textMidN, fontSize = 13.sp) }
+    }
 }
 
 @Composable

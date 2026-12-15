@@ -442,6 +442,7 @@ private fun EditorPersonagem(
     var persona by remember { mutableStateOf(rascunho?.persona?.ifBlank { null } ?: existente?.persona.orEmpty()) }
     var saudacao by remember { mutableStateOf(rascunho?.saudacao?.ifBlank { null } ?: existente?.saudacao.orEmpty()) }
     var confirmarApagar by remember { mutableStateOf(false) }
+    var antesDoAjuste by remember { mutableStateOf<RoleplayRepository.Rascunho?>(null) }
     Column(
         Modifier
             .fillMaxSize()
@@ -455,7 +456,7 @@ private fun EditorPersonagem(
         ) {
             Cartao(onClick = onCriarConversando) {
                 Text(
-                    if (existente == null) "Criar conversando com a IA" else "Refazer conversando com a IA",
+                    if (existente == null) "Criar conversando com a IA" else "Refazer do zero conversando com a IA",
                     color = OrbitTokens.textHiN,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium,
@@ -468,6 +469,30 @@ private fun EditorPersonagem(
             }
             if (rascunho != null) {
                 Text("Ficha preenchida pela conversa. Ajuste o que quiser e salve.", color = OrbitTokens.textLowN, fontSize = 12.sp)
+            }
+            if (nome.isNotBlank() || persona.isNotBlank()) {
+                CartaoAjuste(
+                    titulo = "Ajustar com a IA",
+                    dica = "Diz só o que mudar — o resto da ficha fica como está.",
+                    exemplo = "Ex.: deixa ela mais tímida e tira a parte da irmã",
+                    podeDesfazer = antesDoAjuste != null,
+                    onDesfazer = {
+                        antesDoAjuste?.let { nome = it.nome; persona = it.persona; saudacao = it.saudacao }
+                        antesDoAjuste = null
+                    },
+                ) { pedido ->
+                    val antes = RoleplayRepository.Rascunho(nome, persona, saudacao)
+                    RoleplayRepository.ajustarFicha(antes, pedido).fold(
+                        onSuccess = { r ->
+                            antesDoAjuste = antes
+                            nome = r.nome
+                            persona = r.persona
+                            saudacao = r.saudacao
+                            null
+                        },
+                        onFailure = { it.message ?: "Não deu certo. Tenta de novo." },
+                    )
+                }
             }
             Campo("Nome", nome, { nome = it }, "Como o personagem se chama")
             Campo(
@@ -674,6 +699,7 @@ private fun ConversaRoleplay(id: String, onBack: () -> Unit, onEditar: () -> Uni
         DialogoFala(
             texto = f.texto,
             rotuloApagar = "Apagar esta fala",
+            onEditar = { novo -> RoleplayRepository.editarFala(id, f.id, novo) },
             onApagar = { RoleplayRepository.apagarFala(id, f.id) },
             onFechar = { falaApagar = null },
         )

@@ -882,5 +882,58 @@ object MundoRepository {
         return r.takeIf { it.premissa.isNotBlank() }
     }
 
+    /** Ajuste pontual no mundo: muda só o que foi pedido e mantém o resto. */
+    suspend fun ajustar(atual: Rascunho, pedido: String): Result<Rascunho> {
+        val sistema = """
+            Você edita a descrição de um mundo de roleplay. Faça SOMENTE as mudanças pedidas pelo usuário
+            (mudar, acrescentar ou remover trechos) e mantenha todo o resto exatamente como está, palavra
+            por palavra. Não resuma nem reescreva o que não foi pedido.
+            Responda SOMENTE com o mundo completo, neste formato, sem nada antes nem depois:
+            <mundo>
+            TÍTULO: (curto)
+            PREMISSA:
+            (texto)
+            VOCÊ:
+            (texto)
+            ABERTURA:
+            (texto)
+            </mundo>
+            Escreva em português do Brasil.
+        """.trimIndent()
+        val usuario = buildString {
+            append("MUNDO ATUAL\n<mundo>\nTÍTULO: ").append(atual.titulo)
+            append("\nPREMISSA:\n").append(atual.premissa)
+            append("\nVOCÊ:\n").append(atual.voce)
+            append("\nABERTURA:\n").append(atual.abertura)
+            append("\n</mundo>\n\nO QUE MUDAR\n").append(pedido.trim())
+        }
+        return RoleplayRepository.pedirComFormato(sistema, usuario, 3500) { r ->
+            lerRascunho(r)?.let { n ->
+                Rascunho(
+                    titulo = n.titulo.ifBlank { atual.titulo },
+                    premissa = n.premissa.ifBlank { atual.premissa },
+                    voce = n.voce.ifBlank { atual.voce },
+                    abertura = if (n.abertura.isBlank() && !pedido.contains("abertura", true)) atual.abertura else n.abertura,
+                )
+            }
+        }
+    }
+
+    /** Troca o texto de um trecho (edição à mão), guardando o bloco de estado que ele tinha. */
+    fun editarFala(mundoId: String, falaId: String, texto: String) {
+        val t = texto.trim()
+        if (t.isEmpty()) return
+        _sessoes.update { s ->
+            s + (
+                mundoId to s[mundoId].orEmpty().map { f ->
+                    if (f.id != falaId) return@map f
+                    val i = f.texto.indexOf("<estado", ignoreCase = true)
+                    f.copy(texto = if (i >= 0 && !f.doUsuario) t + "\n\n" + f.texto.substring(i) else t)
+                }
+                )
+        }
+        gravar()
+    }
+
     private fun novaId(): String = UUID.randomUUID().toString()
 }

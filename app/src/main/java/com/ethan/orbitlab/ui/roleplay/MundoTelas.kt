@@ -152,6 +152,7 @@ internal fun EditorMundo(id: String?, onBack: () -> Unit, onSalvo: (String) -> U
     var desenvolvendo by remember { mutableStateOf(false) }
     var aviso by remember { mutableStateOf<String?>(null) }
     var confirmarApagar by remember { mutableStateOf(false) }
+    var antesDoAjuste by remember { mutableStateOf<MundoRepository.Rascunho?>(null) }
     val scope = rememberCoroutineScope()
     BackHandler(onBack = onBack)
 
@@ -201,6 +202,31 @@ internal fun EditorMundo(id: String?, onBack: () -> Unit, onSalvo: (String) -> U
                     }
                 }
                 aviso?.let { Text(it, color = OrbitTokens.textMidN, fontSize = 13.sp) }
+            }
+            if (premissa.isNotBlank()) {
+                CartaoAjuste(
+                    titulo = "Ajustar com a IA",
+                    dica = "Diz só o que mudar — o resto do mundo fica como está.",
+                    exemplo = "Ex.: muda a cidade pra Curitiba e adiciona uma colega de quarto",
+                    podeDesfazer = antesDoAjuste != null,
+                    onDesfazer = {
+                        antesDoAjuste?.let { titulo = it.titulo; premissa = it.premissa; voce = it.voce; abertura = it.abertura }
+                        antesDoAjuste = null
+                    },
+                ) { pedido ->
+                    val antes = MundoRepository.Rascunho(titulo, premissa, voce, abertura)
+                    MundoRepository.ajustar(antes, pedido).fold(
+                        onSuccess = { r ->
+                            antesDoAjuste = antes
+                            titulo = r.titulo
+                            premissa = r.premissa
+                            voce = r.voce
+                            abertura = r.abertura
+                            null
+                        },
+                        onFailure = { it.message ?: "Não deu certo. Tenta de novo." },
+                    )
+                }
             }
             Campo("Nome do mundo", titulo, { titulo = it }, "Ex.: Rua Augusta, 2026")
             Campo(
@@ -491,6 +517,7 @@ internal fun SessaoMundo(
         DialogoFala(
             texto = MundoRepository.semEstado(f.texto),
             rotuloApagar = "Apagar este trecho",
+            onEditar = { novo -> MundoRepository.editarFala(id, f.id, novo) },
             onApagar = { MundoRepository.apagarFala(id, f.id) },
             onFechar = { falaApagar = null },
         )
