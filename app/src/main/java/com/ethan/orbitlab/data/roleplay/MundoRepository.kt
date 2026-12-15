@@ -547,10 +547,9 @@ object MundoRepository {
             depois.inventario.filter { norm(it) !in a }.forEach { saida += "+ $it" }
             antes.inventario.filter { norm(it) !in d }.forEach { saida += "− $it" }
         }
-        fun numero(x: String) = Regex("-?\\d+(?:[.,]\\d+)?").find(x.replace(" ", ""))?.value?.replace(',', '.')?.toDoubleOrNull()
-        val da = numero(antes.dinheiro)
-        val dd = numero(depois.dinheiro)
-        if (da != null && dd != null && da != dd) saida += "Dinheiro ${antes.dinheiro} → ${depois.dinheiro}"
+        val da = antes.dinheiro.filter { it.isDigit() }
+        val dd = depois.dinheiro.filter { it.isDigit() }
+        if (da.isNotEmpty() && dd.isNotEmpty() && da != dd) saida += "Dinheiro ${antes.dinheiro} → ${depois.dinheiro}"
         val ea = antes.energia
         val ed = depois.energia
         if (ea != null && ed != null && kotlin.math.abs(ed - ea) >= 5) saida += "Energia " + (if (ed > ea) "↑" else "↓") + kotlin.math.abs(ed - ea)
@@ -643,6 +642,12 @@ object MundoRepository {
                 append("\n- Ao FINAL de cada narração, escreva o bloco de estado abaixo, completo e atualizado. Só ")
                 append("mude o que mudou de verdade na cena (gastou dinheiro, pegou ou perdeu algo, a hora andou, ")
                 append("alguém passou a gostar mais ou menos do usuário, um objetivo surgiu ou foi cumprido).")
+                append("\n- O que o usuário diz que fez com dinheiro ou itens É CANON e entra no estado na hora, com o ")
+                append("valor exato: transferiu, sacou, recebeu, pagou, fez Pix, comprou, vendeu, ganhou, guardou. Ex.: ")
+                append("«transferi R$100 da poupança pra conta principal» → a conta principal sobe R$100 e a poupança cai R$100. ")
+                append("Se ele tiver mais de um lugar com dinheiro, liste cada um em «dinheiro» (ex.: R$34 na carteira; ")
+                append("R$1.250 na conta principal; R$400 na poupança). Faça a conta certa; nunca repita o saldo antigo ")
+                append("quando houve movimentação. Se ele não tiver o valor, a operação falha e a narração mostra isso.")
                 append("\n- Energia cai com esforço, sono e fome e sobe com descanso e comida. Relações vão de 0 a 100.")
                 append("\n- Em «acoes», sugira de 2 a 4 próximos passos curtos e concretos que fazem sentido agora ")
                 append("(em primeira pessoa do usuário, ex.: «Perguntar pra Isabella sobre a aula»). Varie; inclua ")
@@ -650,7 +655,7 @@ object MundoRepository {
                 append("\n- «teste» só quando o usuário tentou algo com chance real de dar errado; senão, «-».")
                 append("\n\nFormato do bloco (sempre no fim, depois da narração):")
                 append("\n<estado>\nlocal: lugar exato\nhora: dia da semana e hora (ex.: terça, 14:52)")
-                append("\nclima: tempo e temperatura\ndinheiro: quanto o usuário tem\nenergia: 0-100")
+                append("\nclima: tempo e temperatura\ndinheiro: quanto o usuário tem (cada conta/lugar separado por ;)\nenergia: 0-100")
                 append("\nhumor: uma palavra ou duas\ninventario: item; item; item")
                 append("\nrelacoes: Nome 0-100 como está; Nome 0-100 como está")
                 append("\nobjetivos: objetivo; objetivo\nteste: Habilidade — N/20 — resultado (ou -)")
@@ -747,6 +752,11 @@ object MundoRepository {
         "Deixe o tempo andar um pouco: mostre a hora, o movimento, o lugar mudando.",
     )
 
+    private val MEXE_DINHEIRO = Regex(
+        "r\\$|\\breais\\b|\\bpix\\b|transfer|saqu|sacar|saquei|deposit|paguei|pagar|pago\\b|compr|vend|" +
+            "\\bconta\\b|poupan|cart[aã]o|troco|dinheiro|grana|sal[aá]rio|empr[eé]st",
+    )
+
     private fun direcao(mundoId: String, falas: List<Fala>, mem: Memoria, dado: Int?, jogo: Boolean): String? {
         val partes = mutableListOf<String>()
         val minhas = falas.filter { !it.doUsuario }.takeLast(8).map { semEstado(it.texto) }
@@ -760,7 +770,14 @@ object MundoRepository {
                 "resultado é esse: 1-5 dá errado feio, 6-10 não dá certo, 11-15 dá certo com um custo, 16-19 dá " +
                 "certo, 20 dá muito certo. Narre a consequência e registre em «teste». Se não houver risco, ignore."
         }
-        if (jogo) partes += "Termine com o bloco <estado> completo."
+        if (jogo) {
+            val ultima = falas.lastOrNull()?.takeIf { it.doUsuario }?.texto.orEmpty().lowercase()
+            if (MEXE_DINHEIRO.containsMatchIn(ultima)) {
+                partes += "O usuário mexeu em dinheiro nesta jogada. Faça a conta com o valor exato que ele disse e " +
+                    "atualize «dinheiro» no estado (cada conta/lugar separado), mostrando o saldo novo. Não repita o saldo de antes."
+            }
+            partes += "Termine com o bloco <estado> completo."
+        }
         val batidas = RoleplayRepository.expressoesBatidas(minhas)
         if (batidas.isNotEmpty()) {
             partes += "Você anda repetindo estas expressões; NÃO use nenhuma delas: " + batidas.joinToString("; ") { "«$it»" } + "."
