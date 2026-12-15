@@ -732,6 +732,7 @@ internal fun SessaoMundo(
             onAcao = if (ocupado) null else { acao -> painelAberto = false; MundoRepository.enviar(id, acao) },
             onAtributo = { nome, delta -> MundoRepository.ajustarAtributo(id, nome, delta) },
             onEsperar = if (ocupado) null else { c -> painelAberto = false; MundoRepository.esperarAte(id, c) },
+            onMensagem = { nome -> painelAberto = false; celularAberto = nome },
         )
     }
     if (confirmarRecomecar) {
@@ -1047,7 +1048,7 @@ internal fun MemoriaMundoTela(id: String, onBack: () -> Unit) {
 // ───────────── Jogo: barra, painel, cena ─────────────
 
 /** Cor de ambiente pela hora da história (madrugada azulada, manhã dourada, fim de tarde âmbar). */
-private fun corDaHora(hora: String): Color {
+internal fun corDaHora(hora: String): Color {
     val h = Regex("(\\d{1,2})\\s*(?:[:h]|horas?)").find(hora)?.groupValues?.get(1)?.toIntOrNull()
         ?: when {
             hora.contains("madrugada", true) -> 3
@@ -1145,7 +1146,7 @@ private fun BarraEstado(e: MundoRepository.Estado, onClick: () -> Unit) {
 }
 
 @Composable
-private fun BarrinhaEnergia(valor: Int, modifier: Modifier = Modifier) {
+internal fun BarrinhaEnergia(valor: Int, modifier: Modifier = Modifier) {
     val fracao by androidx.compose.animation.core.animateFloatAsState(
         valor.coerceIn(0, 100) / 100f,
         androidx.compose.animation.core.tween(700),
@@ -1164,291 +1165,6 @@ private fun BarrinhaEnergia(valor: Int, modifier: Modifier = Modifier) {
                 .clip(RoundedCornerShape(99.dp))
                 .background(if (valor < 25) Color(0xFFE8968A) else Perola),
         )
-    }
-}
-
-/** Painel com tudo do jogo: status, inventário, relações e objetivos. */
-@OptIn(ExperimentalLayoutApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
-@Composable
-private fun PainelEstado(
-    mundoId: String,
-    e: MundoRepository.Estado,
-    jogador: MundoRepository.Jogador,
-    progresso: MundoRepository.Progresso,
-    baterias: Map<String, MundoRepository.Bateria>,
-    justo: Boolean,
-    onFechar: () -> Unit,
-    onAcao: ((String) -> Unit)?,
-    onAtributo: (String, Int) -> Unit,
-    onEsperar: ((String) -> Unit)?,
-) {
-    androidx.compose.material3.ModalBottomSheet(
-        onDismissRequest = onFechar,
-        containerColor = OrbitTokens.graphiteRaised,
-    ) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = OrbitMetrics.pagePadding)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            var aba by remember { mutableStateOf(0) }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Você agora", color = OrbitTokens.textHiN, fontSize = 20.sp, fontFamily = FontFamily.Serif, modifier = Modifier.weight(1f))
-                if (justo) Text("modo justo", color = OrbitTokens.textLowN, fontSize = 11.sp)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Você", "Vida", "Mapa", "Pessoas").forEachIndexed { i, nome ->
-                    ChipEscolha(nome, marcado = aba == i) { aba = i }
-                }
-            }
-            if (aba == 0) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                LinhaEstado(Icons.Rounded.Place, e.local)
-                LinhaEstado(Icons.Rounded.Schedule, e.hora)
-                LinhaEstado(Icons.Rounded.Cloud, e.clima)
-                LinhaEstado(Icons.Rounded.Mood, e.humor)
-            }
-            e.energia?.let { v ->
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TituloSecao("Energia · $v/100")
-                    BarrinhaEnergia(v, Modifier.fillMaxWidth())
-                }
-            }
-            if (e.compromissos.isNotEmpty()) {
-                val atrasados = MundoRepository.situacaoAgenda(e).first
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TituloSecao("Agenda")
-                    e.compromissos.forEach { c ->
-                        val atrasado = c in atrasados
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                Icons.Rounded.Alarm,
-                                contentDescription = null,
-                                tint = if (atrasado) Color(0xFFE8968A) else OrbitTokens.textMidN,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(c, color = OrbitTokens.textHiN, fontSize = 14.sp, lineHeight = 19.sp)
-                                if (atrasado) Text("já passou da hora", color = Color(0xFFE8968A), fontSize = 11.sp)
-                            }
-                            if (onEsperar != null && !atrasado) {
-                                TextButton(onClick = { onEsperar(c) }) { Text("Esperar até", color = Perola, fontSize = 12.sp) }
-                            }
-                        }
-                    }
-                }
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                TituloSecao(if (jogador.pontos > 0) "Atributos · ${jogador.pontos} pontos pra distribuir" else "Atributos")
-                MundoRepository.ATRIBUTOS.forEach { (nome, dica) ->
-                    LinhaAtributo(
-                        nome = nome,
-                        dica = dica,
-                        valor = jogador.valor(nome),
-                        xp = jogador.xp[nome] ?: 0,
-                        podeSubir = jogador.pontos > 0 && jogador.valor(nome) < MundoRepository.ATRIBUTO_MAX,
-                        podeDescer = jogador.pontos > 0 || jogador.valor(nome) > 0,
-                        mostrarBotoes = jogador.pontos > 0,
-                        onMudar = { onAtributo(nome, it) },
-                    )
-                }
-                Text(
-                    "Somam no dado quando a ação usa aquele atributo. Acertos dão experiência: a cada " +
-                        "${MundoRepository.XP_POR_NIVEL}, o atributo sobe.",
-                    color = OrbitTokens.textLowN,
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp,
-                )
-            }
-            if (e.relacoes.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TituloSecao("Relações")
-                    e.relacoes.forEach { r -> LinhaRelacao(r) }
-                }
-            }
-            if (e.objetivos.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TituloSecao("Objetivos")
-                    e.objetivos.forEach { o ->
-                        Row {
-                            Text("○", color = Perola, fontSize = 14.sp)
-                            Spacer(Modifier.width(10.dp))
-                            Text(o, color = OrbitTokens.textHiN, fontSize = 14.sp, lineHeight = 20.sp)
-                        }
-                    }
-                }
-            }
-            }
-            if (aba == 1) {
-            if (e.dinheiro.isNotBlank()) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TituloSecao("Dinheiro")
-                    e.dinheiro.split(';').forEach { LinhaEstado(Icons.Rounded.Payments, it.trim()) }
-                }
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                TituloSecao("Trabalho")
-                if (e.trabalho.isNotBlank()) {
-                    LinhaEstado(Icons.Rounded.Work, e.trabalho)
-                    if (onAcao != null) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Chip("Ir trabalhar") { onAcao("*Vou trabalhar no meu turno (${e.trabalho.substringBefore(" — ")}).*") }
-                            Chip("Pedir mais horas") { onAcao("*Peço pra pegar mais horas no trabalho.*") }
-                        }
-                    }
-                } else {
-                    Text("Sem trabalho por enquanto.", color = OrbitTokens.textMidN, fontSize = 13.sp)
-                    if (onAcao != null) {
-                        Chip("Procurar trabalho") { onAcao("*Procuro um trabalho de meio período: olho anúncios, pergunto por aí e mando currículo.*") }
-                    }
-                }
-            }
-            if (e.bens.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TituloSecao("Seus lugares e coisas")
-                    e.bens.forEach { b -> CartaoPosse(b, onAcao) }
-                }
-            }
-            if (e.inventario.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TituloSecao("Com você · ${e.inventario.size}")
-                    // Grade de itens: toque num item pra examinar, usar, mostrar ou deixar de lado.
-                    e.inventario.chunked(3).forEach { linha ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            linha.forEach { item ->
-                                Box(Modifier.weight(1f)) {
-                                    CartaoItem(item, baterias[MundoRepository.nomeDoItem(item).lowercase()], onAcao)
-                                }
-                            }
-                            repeat(3 - linha.size) { Spacer(Modifier.weight(1f)) }
-                        }
-                    }
-                    if (onAcao != null) {
-                        Text("Toque num item para usar.", color = OrbitTokens.textLowN, fontSize = 12.sp)
-                    }
-                }
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                TituloSecao(if (progresso.conquistas.isEmpty()) "Conquistas" else "Conquistas · ${progresso.conquistas.size}")
-                if (progresso.conquistas.isEmpty()) {
-                    Text("Nenhuma ainda. Elas chegam quando algo marcante acontece.", color = OrbitTokens.textMidN, fontSize = 13.sp)
-                }
-                progresso.conquistas.asReversed().forEach { c ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.EmojiEvents, contentDescription = null, tint = Perola, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(c.titulo, color = OrbitTokens.textHiN, fontSize = 14.sp)
-                            if (c.quando.isNotBlank()) Text(c.quando, color = OrbitTokens.textLowN, fontSize = 11.sp)
-                        }
-                    }
-                }
-            }
-            }
-            if (aba == 2) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TituloSecao("Você está em")
-                    LinhaEstado(Icons.Rounded.Place, e.local.ifBlank { "—" })
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TituloSecao("Lugares que você conhece")
-                    val aqui = MundoRepository.lugarCurto(e.local)
-                    val lugares = progresso.lugares.filterNot { it.equals(aqui, ignoreCase = true) }.asReversed()
-                    if (lugares.isEmpty()) {
-                        Text("Conforme você anda pelo mundo, os lugares ficam aqui.", color = OrbitTokens.textMidN, fontSize = 13.sp)
-                    }
-                    lugares.forEach { l ->
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .orbitPressable(onClick = { onAcao?.invoke("*Vou até $l.*") })
-                                .padding(vertical = 10.dp, horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Rounded.Place, contentDescription = null, tint = OrbitTokens.textMidN, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(12.dp))
-                            Text(l, color = OrbitTokens.textHiN, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                            if (onAcao != null) Text("Ir", color = Perola, fontSize = 13.sp)
-                        }
-                    }
-                }
-            }
-            if (aba == 3) {
-                val todas by MundoRepository.pessoas.collectAsState()
-                val celulares by MundoRepository.celulares.collectAsState()
-                val gente = todas[mundoId].orEmpty().sortedByDescending { it.momentos.size + it.fatos.size }
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TituloSecao("Quem você conhece · ${gente.size}")
-                    if (gente.isEmpty()) {
-                        Text(
-                            "Cada pessoa que aparece na história ganha uma ficha aqui, sozinha: quem é, jeito, relação com você, fatos e momentos.",
-                            color = OrbitTokens.textMidN, fontSize = 13.sp,
-                        )
-                    }
-                    gente.forEach { p ->
-                        val msgs = celulares[mundoId]?.conversas?.entries
-                            ?.firstOrNull { it.key.substringBefore(' ').equals(p.primeiro, ignoreCase = true) }?.value.orEmpty()
-                        CartaoPessoa(p, msgs)
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** Ficha viva de um personagem: abre pra ver tudo que a história sabe dele. */
-@Composable
-private fun CartaoPessoa(p: MundoRepository.Pessoa, msgs: List<MundoRepository.MsgCel>) {
-    var aberto by remember { mutableStateOf(false) }
-    val forma = RoundedCornerShape(16.dp)
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(forma)
-            .background(OrbitTokens.graphiteSurf)
-            .border(1.dp, OrbitTokens.graphiteHair, forma)
-            .orbitPressable(onClick = { aberto = !aberto })
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.size(36.dp).clip(CircleShape).background(OrbitTokens.graphiteRaised),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(p.nome.take(1).uppercase(), color = Perola, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(p.nome, color = OrbitTokens.textHiN, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                val sub = p.quem.ifBlank { p.relacao }
-                if (sub.isNotBlank()) Text(sub, color = OrbitTokens.textMidN, fontSize = 12.sp, lineHeight = 17.sp, maxLines = if (aberto) 4 else 1)
-            }
-            if (msgs.isNotEmpty()) Text("${msgs.size} msg", color = OrbitTokens.textLowN, fontSize = 11.sp)
-        }
-        if (aberto) {
-            @Composable
-            fun bloco(titulo: String, texto: String) {
-                if (texto.isBlank()) return
-                Text(titulo, color = OrbitTokens.textLowN, fontSize = 11.sp)
-                Text(texto, color = OrbitTokens.textHiN, fontSize = 13.sp, lineHeight = 18.sp)
-            }
-            bloco("Aparência", p.aparencia)
-            bloco("Jeito", p.jeito)
-            bloco("Com você", p.relacao)
-            bloco("Fatos", p.fatos.takeLast(12).asReversed().joinToString("\n") { "• $it" })
-            bloco("Momentos", p.momentos.takeLast(10).asReversed().joinToString("\n") { "• $it" })
-            bloco(
-                "Últimas mensagens",
-                msgs.takeLast(4).joinToString("\n") { (if (it.deMim) "Você: " else p.primeiro + ": ") + it.texto.take(120) },
-            )
-            if (p.primeiraVez.isNotBlank()) Text("Conheceu: ${p.primeiraVez}", color = OrbitTokens.textLowN, fontSize = 11.sp)
-        }
     }
 }
 
@@ -1516,7 +1232,7 @@ private fun RegistroCelular(texto: String, onAbrir: (String) -> Unit, onLongClic
 
 /** Uma posse (apartamento, carro, bicicleta…) com ações que viram jogada. */
 @Composable
-private fun CartaoPosse(posse: String, onAcao: ((String) -> Unit)?) {
+internal fun CartaoPosse(posse: String, onAcao: ((String) -> Unit)?) {
     var menu by remember { mutableStateOf(false) }
     val forma = RoundedCornerShape(16.dp)
     val nome = posse.substringBefore(" — ").trim()
@@ -1611,37 +1327,6 @@ internal fun LinhaSwitch(titulo: String, dica: String, marcado: Boolean, onMudar
     }
 }
 
-@Composable
-private fun LinhaEstado(icone: androidx.compose.ui.graphics.vector.ImageVector, texto: String) {
-    if (texto.isBlank()) return
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(icone, contentDescription = null, tint = OrbitTokens.textMidN, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(12.dp))
-        Text(texto, color = OrbitTokens.textHiN, fontSize = 15.sp)
-    }
-}
-
-/** «Derek 70 amigo de sempre» → monograma, nome, barra e o resto. */
-@Composable
-private fun LinhaRelacao(r: String) {
-    val m = Regex("^(.+?)\\s*[:—–-]?\\s*(\\d{1,3})\\b\\s*[:—–-]?\\s*(.*)$").find(r.trim())
-    val nome = m?.groupValues?.get(1)?.trim()?.trimEnd(':', '-', '—') ?: r
-    val valor = m?.groupValues?.get(2)?.toIntOrNull()?.coerceIn(0, 100)
-    val nota = m?.groupValues?.get(3).orEmpty().trim().trimStart('(', '—', '-', ' ').trimEnd(')')
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        MonogramaPersonagem(nome, tamanho = 30)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(nome, color = OrbitTokens.textHiN, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-                if (valor != null) Text("$valor", color = OrbitTokens.textMidN, fontSize = 12.sp)
-            }
-            if (valor != null) BarrinhaEnergia(valor, Modifier.fillMaxWidth())
-            if (nota.isNotBlank()) Text(nota, color = OrbitTokens.textMidN, fontSize = 12.sp)
-        }
-    }
-}
-
 /** Marca de troca de cena: o novo lugar e a hora, como um corte de filme. */
 @Composable
 private fun TrocaDeCena(local: String, hora: String) {
@@ -1710,7 +1395,7 @@ private fun AcaoSugerida(texto: String, onClick: () -> Unit) {
 
 /** Um item do inventário: ícone pelo tipo, nome, e um menu de ações que viram sua jogada. */
 @Composable
-private fun CartaoItem(item: String, bateria: MundoRepository.Bateria?, onAcao: ((String) -> Unit)?) {
+internal fun CartaoItem(item: String, bateria: MundoRepository.Bateria?, onAcao: ((String) -> Unit)?) {
     var menu by remember { mutableStateOf(false) }
     val forma = RoundedCornerShape(16.dp)
     Box {
@@ -1912,55 +1597,6 @@ private fun BannerJogo(icone: androidx.compose.ui.graphics.vector.ImageVector, t
         Column(Modifier.weight(1f)) {
             if (titulo != null) Text(titulo, color = OrbitTokens.textHiN, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
             Text(texto, color = if (titulo != null) OrbitTokens.textMidN else OrbitTokens.textHiN, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        }
-    }
-}
-
-/** Um atributo: nome, pra que serve, valor e os pontinhos de experiência. */
-@Composable
-private fun LinhaAtributo(
-    nome: String,
-    dica: String,
-    valor: Int,
-    xp: Int,
-    podeSubir: Boolean,
-    podeDescer: Boolean,
-    mostrarBotoes: Boolean,
-    onMudar: (Int) -> Unit,
-) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(nome, color = OrbitTokens.textHiN, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                Spacer(Modifier.width(8.dp))
-                repeat(MundoRepository.XP_POR_NIVEL) { i ->
-                    Box(
-                        Modifier
-                            .padding(end = 3.dp)
-                            .size(5.dp)
-                            .clip(CircleShape)
-                            .background(if (i < xp) Perola else OrbitTokens.graphiteHair),
-                    )
-                }
-            }
-            Text(dica, color = OrbitTokens.textLowN, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        if (mostrarBotoes) {
-            IconButton(onClick = { onMudar(-1) }, enabled = podeDescer && valor > 0) {
-                Icon(Icons.Rounded.Remove, contentDescription = "Tirar ponto de $nome", tint = OrbitTokens.textMidN, modifier = Modifier.size(18.dp))
-            }
-        }
-        Text(
-            if (valor >= 0) "+$valor" else "$valor",
-            color = if (valor > 0) Perola else OrbitTokens.textMidN,
-            fontSize = 17.sp,
-            fontFamily = FontFamily.Serif,
-            modifier = Modifier.widthIn(min = 28.dp),
-        )
-        if (mostrarBotoes) {
-            IconButton(onClick = { onMudar(1) }, enabled = podeSubir) {
-                Icon(Icons.Rounded.Add, contentDescription = "Pôr ponto em $nome", tint = if (podeSubir) Perola else OrbitTokens.textLowN, modifier = Modifier.size(18.dp))
-            }
         }
     }
 }
