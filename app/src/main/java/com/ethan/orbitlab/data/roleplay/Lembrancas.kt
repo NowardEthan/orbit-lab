@@ -44,6 +44,10 @@ object Lembrancas {
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** Muda a cada gravação (pra tela de memória se atualizar). */
+    private val _versao = kotlinx.coroutines.flow.MutableStateFlow(0)
+    val versao: kotlinx.coroutines.flow.StateFlow<Int> = _versao
     private var pasta: File? = null
     private val cache = HashMap<String, MutableList<Lembranca>>()
 
@@ -86,6 +90,13 @@ object Lembrancas {
             )
         }
         runCatching { f.writeText(arr.toString()) }
+        _versao.value++
+    }
+
+    /** Esquece o que veio da história (cenas e capítulos), mantendo as trocas pelo celular. */
+    fun limparHistoria(mundoId: String) {
+        synchronized(this) { lista(mundoId).removeAll { it.tipo != "celular" } }
+        scope.launch { gravar(mundoId) }
     }
 
     fun apagarMundo(mundoId: String) {
@@ -165,7 +176,7 @@ object Lembrancas {
     }
 
     fun nova(texto: String, quem: List<String>, hora: String, importancia: Int, ordem: Int, tipo: String = "cena") =
-        Lembranca(UUID.randomUUID().toString(), texto.trim().take(400), quem.map { it.trim() }.filter { it.isNotBlank() }.distinct(),
+        Lembranca(UUID.randomUUID().toString(), texto.trim().take(if (tipo == "capitulo") 2500 else 400), quem.map { it.trim() }.filter { it.isNotBlank() }.distinct(),
             hora, importancia.coerceIn(1, 5), ordem, tipo)
 
     private fun sabe(l: Lembranca, pessoa: String): Boolean {
@@ -186,8 +197,12 @@ object Lembrancas {
         antesDe: Int = Int.MAX_VALUE,
         emCena: List<String> = emptyList(),
         soDe: String? = null,
+        tipos: Set<String> = setOf("cena", "celular"),
+        fora: Set<String> = emptySet(),
     ): List<Lembranca> {
-        val todas = de(mundoId).filter { (it.ordem < antesDe || it.tipo == "celular") && (soDe == null || sabe(it, soDe)) }
+        val todas = de(mundoId).filter {
+            it.tipo in tipos && it.texto !in fora && (it.ordem < antesDe || it.tipo == "celular") && (soDe == null || sabe(it, soDe))
+        }
         if (todas.isEmpty() || consulta.isBlank()) return emptyList()
         val q = vetores(listOf(consulta.takeLast(1500))).firstOrNull()
         val maxOrdem = todas.maxOf { it.ordem }.coerceAtLeast(1)

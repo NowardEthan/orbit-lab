@@ -994,6 +994,43 @@ internal fun MemoriaMundoTela(id: String, onBack: () -> Unit) {
                     aviso = "Lendo a sessão…"
                 }
             }
+            // Memória de longo prazo (busca): o que o mundo guarda e o botão de reorganizar.
+            val versao by com.ethan.orbitlab.data.roleplay.Lembrancas.versao.collectAsState()
+            val reconstruindo by MundoRepository.reconstruindoMemoria.collectAsState()
+            val pessoas by MundoRepository.pessoas.collectAsState()
+            val guardadas = remember(versao, id) { com.ethan.orbitlab.data.roleplay.Lembrancas.de(id) }
+            val reorganizando = id in reconstruindo
+            var confirmar by remember { mutableStateOf(false) }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                TituloSecao("Memória de longo prazo")
+                Text(
+                    "${guardadas.count { it.tipo == "cena" }} lembranças de cenas · ${guardadas.count { it.tipo == "celular" }} do celular · " +
+                        "${mem.capitulos.size} capítulos · ${pessoas[id].orEmpty().size} pessoas com ficha",
+                    color = OrbitTokens.textMidN, fontSize = 13.sp,
+                )
+                Text(
+                    "A cada turno, o narrador e os personagens buscam aqui só o que tem a ver com o momento. Se começarem a " +
+                        "esquecer coisas, reorganize: a história é relida do começo, sem perder nada do mundo.",
+                    color = OrbitTokens.textLowN, fontSize = 12.sp, lineHeight = 17.sp,
+                )
+            }
+            BotaoPilula(
+                when {
+                    reorganizando -> "Relendo a história…"
+                    confirmar -> "Toque de novo pra confirmar"
+                    else -> "Reorganizar memória da história"
+                },
+                cheio = false,
+            ) {
+                if (reorganizando) return@BotaoPilula
+                if (!confirmar) {
+                    confirmar = true
+                } else {
+                    confirmar = false
+                    MundoRepository.reconstruirMemoria(id)
+                    aviso = "Relendo a história do começo. Pode continuar jogando; leva uns minutos."
+                }
+            }
             if (erro != null) Text(erro.orEmpty(), color = Color(0xFFE8968A), fontSize = 13.sp)
             if (aviso.isNotBlank() && erro == null) Text(aviso, color = OrbitTokens.textMidN, fontSize = 13.sp)
         }

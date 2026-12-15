@@ -1773,9 +1773,10 @@ object MundoRepository {
             kotlinx.coroutines.delay(1200L + random.nextInt(2500))
         val historico = celular(mundoId).conversas[contato].orEmpty().takeLast(24)
         val lembra = runCatching {
-            Lembrancas.texto(
-                Lembrancas.buscar(mundoId, historico.takeLast(4).joinToString("\n") { it.texto }.ifBlank { contato }, 6, soDe = contato),
-            )
+            val achadas = Lembrancas.buscar(mundoId, historico.takeLast(4).joinToString("\n") { it.texto }.ifBlank { contato }, 6, soDe = contato)
+            val falasMundo = _sessoes.value[mundoId].orEmpty()
+            val cena = cenasOriginais(falasMundo, achadas, falasMundo.size, 1, soDe = contato)
+            Lembrancas.texto(achadas) + (if (cena.isNotBlank()) "\n\nComo foi (você estava lá):\n$cena" else "")
         }.getOrDefault("")
         // Iniciativa só se a última mensagem não for dela (nada de mandar mensagem atrás de mensagem).
         if (iniciativa && historico.lastOrNull()?.deMim == false) return@launch
@@ -2321,8 +2322,21 @@ object MundoRepository {
                 val emCena = _pessoas.value[mundoId].orEmpty().map { it.nome }.filter { n ->
                     Regex("\\b" + Regex.escape(n.substringBefore(' ')) + "\\b", RegexOption.IGNORE_CASE).containsMatchIn(consulta)
                 }
-                runCatching { Lembrancas.buscar(mundoId, consulta, 10, antesDe = inicio, emCena = emCena) }.getOrDefault(emptyList())
-                    .let { Lembrancas.texto(it) }
+                val achadas = runCatching { Lembrancas.buscar(mundoId, consulta, 10, antesDe = inicio, emCena = emCena) }.getOrDefault(emptyList())
+                // Lembranças longas: capítulos antigos que voltaram à tona (os 6 últimos já vão inteiros).
+                val recentes = _memorias.value[mundoId]?.capitulos.orEmpty().takeLast(6).toSet()
+                val capitulos = runCatching {
+                    Lembrancas.buscar(mundoId, consulta, 2, tipos = setOf("capitulo"), fora = recentes)
+                }.getOrDefault(emptyList())
+                buildString {
+                    append(Lembrancas.texto(achadas))
+                    val cenas = cenasOriginais(falas, achadas, inicio, 2)
+                    if (cenas.isNotBlank()) append("\n\nComo foi de verdade (trechos originais das lembranças mais importantes):\n").append(cenas)
+                    if (capitulos.isNotEmpty()) {
+                        append("\n\nCapítulos antigos que têm a ver com agora (completos):\n")
+                        append(capitulos.joinToString("\n\n") { it.texto })
+                    }
+                }
             } else ""
             val mensagens = montarPrompt(mundo, falas, pedido, dado, orcamento, recordacoes)
             val texto = StringBuilder()
@@ -2708,6 +2722,27 @@ object MundoRepository {
     }
 
     // ───────────── Prompt do narrador ─────────────
+
+    /**
+     * O trecho original da cena de cada lembrança importante (4-5), centrado em quem estava lá.
+     * É a lembrança «longa»: as falas e detalhes de verdade, não só o resumo.
+     */
+    private fun cenasOriginais(falas: List<Fala>, ls: List<Lembrancas.Lembranca>, antesDe: Int, quantas: Int, soDe: String? = null): String =
+        ls.filter { it.tipo == "cena" && it.importancia >= 4 && it.ordem < antesDe }
+            .sortedByDescending { it.importancia }
+            .distinctBy { it.ordem }
+            .take(quantas)
+            .mapNotNull { l ->
+                val f = falas.getOrNull(l.ordem)?.takeIf { !it.doUsuario } ?: falas.getOrNull(l.ordem + 1)?.takeIf { !it.doUsuario }
+                    ?: return@mapNotNull null
+                val t = semEstado(f.texto)
+                val alvo = (listOfNotNull(soDe) + l.quem).map { it.substringBefore(' ') }.firstNotNullOfOrNull { n ->
+                    Regex("\\b" + Regex.escape(n) + "\\b", RegexOption.IGNORE_CASE).find(t)?.range?.first
+                } ?: 0
+                val ini = (alvo - 300).coerceAtLeast(0)
+                "«" + t.substring(ini, (ini + 1000).coerceAtMost(t.length)).trim() + "»"
+            }
+            .joinToString("\n…\n")
 
     /** Índice da primeira fala que vai inteira no histórico, dentro do [orcamento] de caracteres. */
     private fun inicioDoHistorico(falas: List<Fala>, orcamento: Int): Int {
@@ -3132,10 +3167,34 @@ object MundoRepository {
      */
     private val reconstruindo = mutableSetOf<String>()
 
-    private fun reconstruirCapitulos(mundoId: String) {
+    private val _reconstruindoMemoria = MutableStateFlow<Set<String>>(emptySet())
+    val reconstruindoMemoria: StateFlow<Set<String>> = _reconstruindoMemoria.asStateFlow()
+
+    /**
+     * Reorganiza a memória do mundo inteiro relendo a história do começo: capítulos, lembranças e as fichas
+     * de quem apareceu. Pra quando os personagens começam a esquecer — sem precisar recomeçar o mundo.
+     */
+    fun reconstruirMemoria(mundoId: String) {
+        if (mundoId in _reconstruindoMemoria.value) return
+        Lembrancas.limparHistoria(mundoId)
+        _memorias.update { m -> m[mundoId]?.let { m + (mundoId to it.copy(capitulos = emptyList())) } ?: m }
+        gravar()
+        synchronized(reconstruindo) { reconstruindo.remove(mundoId) }
+        reconstruirCapitulos(mundoId, forcar = true)
+    }
+
+    private fun reconstruirCapitulos(mundoId: String, forcar: Boolean = false) {
         val mem = _memorias.value[mundoId] ?: Memoria()
         val falasTodas = _sessoes.value[mundoId].orEmpty()
-        val faltaCap = mem.capitulos.isEmpty() && mem.lembradas >= 12
+        // Capítulos de antes da busca: só indexa (sem IA).
+        if (mem.capitulos.isNotEmpty() && Lembrancas.de(mundoId).none { it.tipo == "capitulo" }) {
+            val n = mem.capitulos.size
+            Lembrancas.guardar(
+                mundoId,
+                mem.capitulos.mapIndexed { i, c -> Lembrancas.nova(c, emptyList(), "", 4, (i + 1) * mem.lembradas / n, tipo = "capitulo") },
+            )
+        }
+        val faltaCap = mem.capitulos.isEmpty() && (mem.lembradas >= 12 || (forcar && falasTodas.size >= 6))
         val faltaLemb = Lembrancas.de(mundoId).none { it.tipo == "cena" } && falasTodas.size >= 6
         if (!faltaCap && !faltaLemb) return
         if (!synchronized(reconstruindo) { reconstruindo.add(mundoId) }) return
@@ -3143,7 +3202,7 @@ object MundoRepository {
         val modelo = PrefsRepository.roleplayModeloMemoria.value.ifBlank { PrefsRepository.roleplayModelo.value }
         if (chave.isBlank() || modelo.isBlank()) return
         // Lê a história em blocos (do começo até a penúltima fala), guardando em que fala cada bloco termina.
-        val ate = if (faltaLemb) falasTodas.size - 1 else mem.lembradas
+        val ate = if (faltaLemb || forcar) falasTodas.size - 1 else mem.lembradas
         val blocos = mutableListOf<Pair<String, Int>>()
         val b = StringBuilder()
         falasTodas.take(ate.coerceAtLeast(0)).forEachIndexed { i, f ->
@@ -3152,27 +3211,50 @@ object MundoRepository {
             if (b.length > 12_000) { blocos += b.toString() to i; b.clear() }
         }
         if (b.isNotBlank()) blocos += b.toString() to (ate - 1).coerceAtLeast(0)
+        _reconstruindoMemoria.update { it + mundoId }
         scope.launch {
-            val caps = mutableListOf<String>()
-            for ((bloco, ordem) in blocos.take(20)) {
+          try {
+            val caps = mutableListOf<Pair<String, Int>>()
+            for ((bloco, ordem) in blocos.take(24)) {
                 val pedido = "Leia este trecho de um roleplay (o usuário é «você») e devolva SÓ um JSON:\n" +
-                    "{\"capitulo\":\"...\",\"lembrancas\":[{\"texto\":\"...\",\"quem\":[\"Nome\"],\"importancia\":3}]}\n" +
+                    "{\"capitulo\":\"...\",\"lembrancas\":[{\"texto\":\"...\",\"quem\":[\"Nome\"],\"importancia\":3}]," +
+                    "\"pessoas\":[{\"nome\":\"Nome Sobrenome\",\"quem\":\"\",\"jeito\":\"\",\"relacao\":\"\",\"fatos\":[]}]}\n" +
+                    "pessoas: quem aparece no trecho (nunca o usuário): quem é, jeito de falar e agir, como está com o usuário no " +
+                    "fim do trecho, fatos concretos sobre a pessoa. " +
                     "capitulo: 4 a 8 frases no passado com os detalhes concretos que não podem se perder (nomes, objetos, " +
                     "descobertas, segredos, quem sabe o quê, combinados, lugares). lembrancas: de 4 a 10 lembranças curtas e " +
                     "autossuficientes (com nomes, no passado, até 2 frases) do que pode importar depois. quem: quem estava lá " +
                     "ou ficou sabendo (sem o usuário). importancia: 1 detalhe, 3 relevante, 5 marcante. Português do Brasil.\n\n" +
-                    (caps.lastOrNull()?.let { "Capítulo anterior (pra continuidade): $it\n\n" } ?: "") + "Trecho:\n" + bloco
+                    (caps.lastOrNull()?.let { "Capítulo anterior (pra continuidade): ${it.first}\n\n" } ?: "") + "Trecho:\n" + bloco
                 val r = runCatching {
                     kotlinx.coroutines.withTimeoutOrNull(90_000) {
                         OpenRouterClient.chatComChave(
                             chave, modelo, listOf(ChatMessage("user", pedido)), temperatura = 0.2,
-                            extras = mapOf("max_tokens" to 1500, "reasoning" to RoleplayRepository.semRaciocinio()),
+                            extras = mapOf("max_tokens" to 2200, "reasoning" to RoleplayRepository.semRaciocinio()),
                         )
                     }
                 }.getOrNull()?.let { RoleplayRepository.semOutrosAlfabetos(it) }.orEmpty()
                 val o = r.substringAfter('{', "").substringBeforeLast('}', "").takeIf { it.isNotBlank() }
                     ?.let { runCatching { JSONObject("{$it}") }.getOrNull() } ?: continue
-                o.optString("capitulo").trim().takeIf { it.length > 20 }?.let { caps += it }
+                o.optString("capitulo").trim().takeIf { it.length > 20 }?.let { caps += it to ordem }
+                // Fichas de quem apareceu (gente de antes das fichas existirem ganha a dela).
+                o.optJSONArray("pessoas")?.let { ps ->
+                    for (i in 0 until ps.length()) {
+                        val x = ps.optJSONObject(i) ?: continue
+                        val nome = x.optString("nome").trim()
+                        if (nome.isBlank() || nome.lowercase() in setOf("você", "voce", "usuário", "usuario")) continue
+                        val fs = lista(x.optJSONArray("fatos"))
+                        mexerPessoa(mundoId, nome) { p ->
+                            p.copy(
+                                quem = p.quem.ifBlank { x.optString("quem").trim() },
+                                jeito = p.jeito.ifBlank { x.optString("jeito").trim() },
+                                relacao = x.optString("relacao").trim().ifBlank { p.relacao },
+                                fatos = (p.fatos + fs.filter { n -> p.fatos.none { it.equals(n, ignoreCase = true) } }).takeLast(40),
+                            )
+                        }
+                    }
+                    gravarPessoas()
+                }
                 if (faltaLemb) {
                     o.optJSONArray("lembrancas")?.let { ls ->
                         Lembrancas.guardar(
@@ -3185,9 +3267,13 @@ object MundoRepository {
                 }
             }
             if (faltaCap && caps.isNotEmpty()) {
-                _memorias.update { m -> m[mundoId]?.let { a -> m + (mundoId to a.copy(capitulos = caps + a.capitulos)) } ?: m }
+                _memorias.update { m -> m[mundoId]?.let { a -> m + (mundoId to a.copy(capitulos = caps.map { it.first } + a.capitulos)) } ?: m }
                 gravar()
+                Lembrancas.guardar(mundoId, caps.map { (c, o) -> Lembrancas.nova(c, emptyList(), "", 4, o, tipo = "capitulo") })
             }
+          } finally {
+            _reconstruindoMemoria.update { it - mundoId }
+          }
         }
     }
 
@@ -3295,6 +3381,9 @@ object MundoRepository {
                 )
                 _memorias.update { it + (mundoId to nova) }
                 gravar()
+                o.optString("capitulo").trim().takeIf { it.length > 20 }?.let { c ->
+                    Lembrancas.guardar(mundoId, listOf(Lembrancas.nova(c, emptyList(), _estados.value[mundoId]?.hora.orEmpty(), 4, total, tipo = "capitulo")))
+                }
             } catch (e: Exception) {
                 _erro.value = "Não deu pra atualizar a memória do mundo: ${e.message?.take(120)}"
             } finally {
