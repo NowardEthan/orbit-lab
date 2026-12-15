@@ -533,6 +533,40 @@ object MundoRepository {
         )
     }
 
+    /**
+     * O que mudou de um estado pro outro, em frases curtas: «+ chave», «− celular»,
+     * «Dinheiro $40 → $28», «Isabella ↑5», «Energia ↓15».
+     */
+    fun mudancas(antes: Estado?, depois: Estado?): List<String> {
+        if (antes == null || depois == null) return emptyList()
+        val saida = mutableListOf<String>()
+        fun norm(x: String) = x.lowercase().trim().trimEnd('.')
+        if (antes.inventario.isNotEmpty() && depois.inventario.isNotEmpty()) {
+            val a = antes.inventario.map(::norm).toSet()
+            val d = depois.inventario.map(::norm).toSet()
+            depois.inventario.filter { norm(it) !in a }.forEach { saida += "+ $it" }
+            antes.inventario.filter { norm(it) !in d }.forEach { saida += "− $it" }
+        }
+        fun numero(x: String) = Regex("-?\\d+(?:[.,]\\d+)?").find(x.replace(" ", ""))?.value?.replace(',', '.')?.toDoubleOrNull()
+        val da = numero(antes.dinheiro)
+        val dd = numero(depois.dinheiro)
+        if (da != null && dd != null && da != dd) saida += "Dinheiro ${antes.dinheiro} → ${depois.dinheiro}"
+        val ea = antes.energia
+        val ed = depois.energia
+        if (ea != null && ed != null && kotlin.math.abs(ed - ea) >= 5) saida += "Energia " + (if (ed > ea) "↑" else "↓") + kotlin.math.abs(ed - ea)
+        val ra = relacoesEmMapa(antes.relacoes)
+        relacoesEmMapa(depois.relacoes).forEach { (nome, v) ->
+            val antesV = ra[nome] ?: return@forEach
+            if (v != antesV) saida += nome.replaceFirstChar { it.uppercase() } + " " + (if (v > antesV) "↑" else "↓") + kotlin.math.abs(v - antesV)
+        }
+        return saida.take(8)
+    }
+
+    private fun relacoesEmMapa(l: List<String>): Map<String, Int> = l.mapNotNull { r ->
+        val m = Regex("^(.+?)\\s*[:—–-]?\\s*(\\d{1,3})\\b").find(r.trim()) ?: return@mapNotNull null
+        m.groupValues[1].trim().trimEnd(':', '-', '—').lowercase() to (m.groupValues[2].toIntOrNull() ?: return@mapNotNull null)
+    }.toMap()
+
     // ───────────── Exportar ─────────────
 
     /** A sessão inteira em Markdown (pra salvar num arquivo). */

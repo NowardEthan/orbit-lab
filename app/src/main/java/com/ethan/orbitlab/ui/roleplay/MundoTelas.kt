@@ -33,7 +33,30 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.Casino
+import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.Umbrella
+import androidx.compose.material.icons.rounded.SmokingRooms
+import androidx.compose.material.icons.rounded.Watch
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.Badge
+import androidx.compose.material.icons.rounded.Checkroom
+import androidx.compose.material.icons.rounded.Medication
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Fastfood
+import androidx.compose.material.icons.rounded.LocalCafe
+import androidx.compose.material.icons.rounded.Backpack
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.CreditCard
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Laptop
+import androidx.compose.material.icons.rounded.PhoneAndroid
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.PanTool
+import androidx.compose.material.icons.rounded.TouchApp
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Mood
 import androidx.compose.material.icons.rounded.Payments
@@ -457,6 +480,11 @@ internal fun SessaoMundo(
                             }
                             if (jogo && est != null && est.teste.isNotBlank()) SeloTeste(est.teste)
                             Narracao(MundoRepository.semEstado(f.texto), onLongClick = { if (!ocupado) falaApagar = f })
+                            if (jogo && est != null) {
+                                val antes = locais.take(i).lastOrNull { it != null }
+                                val mud = remember(antes, est) { MundoRepository.mudancas(antes, est) }
+                                if (mud.isNotEmpty()) LinhaMudancas(mud)
+                            }
                         }
                     }
                 }
@@ -522,7 +550,13 @@ internal fun SessaoMundo(
             onFechar = { falaApagar = null },
         )
     }
-    if (painelAberto) PainelEstado(estado) { painelAberto = false }
+    if (painelAberto) {
+        PainelEstado(
+            e = estado,
+            onFechar = { painelAberto = false },
+            onAcao = if (ocupado) null else { acao -> painelAberto = false; MundoRepository.enviar(id, acao) },
+        )
+    }
     if (confirmarRecomecar) {
         AlertDialog(
             onDismissRequest = { confirmarRecomecar = false },
@@ -826,7 +860,7 @@ private fun BarrinhaEnergia(valor: Int, modifier: Modifier = Modifier) {
 /** Painel com tudo do jogo: status, inventário, relações e objetivos. */
 @OptIn(ExperimentalLayoutApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-private fun PainelEstado(e: MundoRepository.Estado, onFechar: () -> Unit) {
+private fun PainelEstado(e: MundoRepository.Estado, onFechar: () -> Unit, onAcao: ((String) -> Unit)?) {
     androidx.compose.material3.ModalBottomSheet(
         onDismissRequest = onFechar,
         containerColor = OrbitTokens.graphiteRaised,
@@ -854,21 +888,19 @@ private fun PainelEstado(e: MundoRepository.Estado, onFechar: () -> Unit) {
                 }
             }
             if (e.inventario.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TituloSecao("Com você")
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        e.inventario.forEach { item ->
-                            val forma = RoundedCornerShape(99.dp)
-                            Text(
-                                item,
-                                color = OrbitTokens.textHiN,
-                                fontSize = 13.sp,
-                                modifier = Modifier
-                                    .clip(forma)
-                                    .border(1.dp, OrbitTokens.graphiteHair, forma)
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                            )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TituloSecao("Com você · ${e.inventario.size}")
+                    // Grade de itens: toque num item pra examinar, usar, mostrar ou deixar de lado.
+                    e.inventario.chunked(3).forEach { linha ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            linha.forEach { item ->
+                                Box(Modifier.weight(1f)) { CartaoItem(item, onAcao) }
+                            }
+                            repeat(3 - linha.size) { Spacer(Modifier.weight(1f)) }
                         }
+                    }
+                    if (onAcao != null) {
+                        Text("Toque num item para usar.", color = OrbitTokens.textLowN, fontSize = 12.sp)
                     }
                 }
             }
@@ -988,5 +1020,109 @@ private fun AcaoSugerida(texto: String, onClick: () -> Unit) {
         Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, tint = Perola, modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(10.dp))
         Text(texto, color = OrbitTokens.textHiN, fontSize = 14.sp, lineHeight = 19.sp)
+    }
+}
+
+/** Um item do inventário: ícone pelo tipo, nome, e um menu de ações que viram sua jogada. */
+@Composable
+private fun CartaoItem(item: String, onAcao: ((String) -> Unit)?) {
+    var menu by remember { mutableStateOf(false) }
+    val forma = RoundedCornerShape(16.dp)
+    Box {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .height(92.dp)
+                .clip(forma)
+                .background(OrbitTokens.graphiteSurf)
+                .border(1.dp, OrbitTokens.graphiteHair, forma)
+                .orbitPressable(onClick = { if (onAcao != null) menu = true })
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+        ) {
+            Box(
+                Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(OrbitTokens.graphiteRaised),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(iconeDoItem(item), contentDescription = null, tint = Perola, modifier = Modifier.size(18.dp))
+            }
+            Text(
+                item.replaceFirstChar { it.uppercase() },
+                color = OrbitTokens.textHiN,
+                fontSize = 12.sp,
+                lineHeight = 15.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+        }
+        if (onAcao != null) {
+            androidx.compose.material3.DropdownMenu(
+                expanded = menu,
+                onDismissRequest = { menu = false },
+                containerColor = OrbitTokens.graphiteRaised,
+                shape = RoundedCornerShape(18.dp),
+            ) {
+                val coisa = item.replaceFirstChar { it.lowercase() }
+                ItemMenuCena(Icons.Rounded.Search, "Examinar") { menu = false; onAcao("*Examino $coisa com calma.*") }
+                ItemMenuCena(Icons.Rounded.TouchApp, "Usar") { menu = false; onAcao("*Uso $coisa.*") }
+                ItemMenuCena(Icons.Rounded.PanTool, "Mostrar pra alguém") { menu = false; onAcao("*Mostro $coisa pra quem está comigo.*") }
+                ItemMenuCena(Icons.Rounded.Delete, "Deixar de lado") { menu = false; onAcao("*Deixo $coisa de lado.*") }
+            }
+        }
+    }
+}
+
+/** Ícone pelo tipo do item (palavras-chave em português; o resto vira uma caixinha). */
+private fun iconeDoItem(item: String): androidx.compose.ui.graphics.vector.ImageVector {
+    val t = item.lowercase()
+    fun tem(vararg p: String) = p.any { t.contains(it) }
+    return when {
+        tem("celular", "telefone", "smartphone", "iphone") -> Icons.Rounded.PhoneAndroid
+        tem("notebook", "laptop", "computador", "tablet") -> Icons.Rounded.Laptop
+        tem("fone", "headphone", "airpod") -> Icons.Rounded.Headphones
+        tem("caderno", "livro", "apostila", "bloco", "revista", "diário") -> Icons.AutoMirrored.Rounded.MenuBook
+        tem("chave") -> Icons.Rounded.Key
+        tem("cartão", "cartao") -> Icons.Rounded.CreditCard
+        tem("carteira", "dinheiro", "nota", "moeda", "troco", "$") -> Icons.Rounded.AccountBalanceWallet
+        tem("mochila", "bolsa", "sacola", "mala") -> Icons.Rounded.Backpack
+        tem("café", "cafe", "copo", "garrafa", "água", "agua", "yakult", "refri", "suco", "cerveja", "lata", "chá", "bebida") -> Icons.Rounded.LocalCafe
+        tem("sanduíche", "sanduiche", "lanche", "pizza", "chocolate", "comida", "bolacha", "biscoito", "fruta", "maçã", "barra") -> Icons.Rounded.Fastfood
+        tem("caneta", "lápis", "lapis", "marcador") -> Icons.Rounded.Edit
+        tem("remédio", "remedio", "comprimido", "curativo") -> Icons.Rounded.Medication
+        tem("jaqueta", "moletom", "casaco", "camisa", "roupa", "blusa", "boné", "cachecol", "luva") -> Icons.Rounded.Checkroom
+        tem("documento", "carteirinha", "crachá", "cracha", "identidade", "passaporte", "ingresso", "bilhete", "papel", "carta", "bilhetinho") -> Icons.Rounded.Badge
+        tem("câmera", "camera") -> Icons.Rounded.PhotoCamera
+        tem("relógio", "relogio") -> Icons.Rounded.Watch
+        tem("cigarro", "isqueiro") -> Icons.Rounded.SmokingRooms
+        tem("guarda-chuva", "sombrinha") -> Icons.Rounded.Umbrella
+        else -> Icons.Rounded.Inventory2
+    }
+}
+
+/** Depois da narração: o que mudou no jogo (itens, dinheiro, energia, relações). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LinhaMudancas(mudancas: List<String>) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        mudancas.forEach { m ->
+            val perda = m.startsWith("−") || m.contains("↓")
+            val forma = RoundedCornerShape(99.dp)
+            Text(
+                m,
+                color = if (perda) Color(0xFFE8968A) else CoresCena.Perola,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                modifier = Modifier
+                    .clip(forma)
+                    .background(OrbitTokens.graphiteSurf)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+            )
+        }
     }
 }
