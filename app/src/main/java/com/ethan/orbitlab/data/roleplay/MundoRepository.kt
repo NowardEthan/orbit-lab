@@ -803,6 +803,7 @@ object MundoRepository {
 
     private fun registrarMsg(mundoId: String, contato: String, msg: MsgCel, naoLida: Boolean) {
         synchronized(msgsDesdeCena) { msgsDesdeCena.getOrPut(mundoId) { mutableListOf() }.add(contato to msg) }
+        semMensagemDesde = 0
         // Quem te manda mensagem tem seu número e aparece no seu celular.
         if (!msg.deMim) salvarContato(mundoId, contato)
         val c = celular(mundoId)
@@ -2129,12 +2130,12 @@ object MundoRepository {
         }
         // De vez em quando alguém puxa conversa.
         semMensagemDesde += n
-        if (PrefsRepository.roleplayIniciativa.value && semMensagemDesde >= 40 && random.nextInt(100) < 30) {
+        if (PrefsRepository.roleplayIniciativa.value && semMensagemDesde >= 90 && random.nextInt(100) < 20) {
             semMensagemDesde = 0
             val cel = celular(mundoId)
             val ocupados = _digitando.value
             val candidatos = cel.contatos.filter { c ->
-                "$mundoId|$c" !in ocupados && cel.conversas[c].orEmpty().lastOrNull()?.deMim != false &&
+                "$mundoId|$c" !in ocupados && cel.conversas[c].orEmpty().lastOrNull()?.deMim != false && !pertoDeVoce(mundoId, c) &&
                     (cel.conversas[c].orEmpty().isNotEmpty() || e2.relacoes.any { it.contains(c.substringBefore(' '), ignoreCase = true) })
             }
             val celularVivo = (bateriaDoCelular(mundoId)?.inteiro ?: 100) > 0
@@ -2378,14 +2379,45 @@ object MundoRepository {
         }
     }
 
+    /** Em que narração o narrador mandou a última mensagem (por mundo). */
+    private val ultimaMsgDoNarrador = mutableMapOf<String, Int>()
+
+    /**
+     * O narrador só faz mensagem chegar se fizer sentido: quem manda tem o número, não está ali do lado,
+     * não está repetindo o que já foi trocado e não teve outra mensagem do narrador nas últimas cenas.
+     */
+    private fun aceitarMensagemDoNarrador(mundoId: String, nome: String, msg: String): Boolean {
+        val cel = celular(mundoId)
+        val primeiro = nome.substringBefore(' ')
+        val conhecido = (cel.contatos + cel.conversas.keys).any { it.substringBefore(' ').equals(primeiro, ignoreCase = true) }
+        // Gente de serviço (banco, loja, operadora) pode mandar sem estar nos contatos.
+        val servico = Regex("(banco|loja|operadora|universidade|faculdade|app|entrega|delivery|sistema|aviso|n[uú]mero desconhecido)", RegexOption.IGNORE_CASE).containsMatchIn(nome)
+        if (!conhecido && !servico) return false
+        if (pertoDeVoce(mundoId, nome)) return false
+        val conversa = cel.conversas.entries.firstOrNull { it.key.substringBefore(' ').equals(primeiro, ignoreCase = true) }?.value.orEmpty()
+        if (repetida(msg, conversa.takeLast(15).map { it.texto })) return false
+        // Já tem mensagem dela sem resposta? Não manda outra por cima.
+        if (conversa.lastOrNull()?.deMim == false && conversa.takeLast(2).all { !it.deMim }) return false
+        val n = _sessoes.value[mundoId].orEmpty().count { !it.doUsuario }
+        val ult = ultimaMsgDoNarrador[mundoId]
+        if (ult != null && n - ult < 4) return false
+        ultimaMsgDoNarrador[mundoId] = n
+        return true
+    }
+
     private fun aplicarEstado(mundoId: String, novo: Estado) {
         run {
             val junto = novo.sobre(_estados.value[mundoId] ?: Estado())
             _estados.update { it + (mundoId to sincronizarDinheiro(mundoId, novo, atualizarBaterias(mundoId, junto))) }
             novo.contatos.forEach { salvarContato(mundoId, it) }
             novo.fotos.forEach { d -> adicionarFoto(mundoId, Foto(novaId(), d, novo.hora.ifBlank { junto.hora }, lugarCurto(junto.local))) }
-            novo.mensagens.forEach { linha ->
-                lerMensagem(linha)?.let { (nome, msg) -> registrarMsg(mundoId, nome, MsgCel(false, msg, novo.hora), naoLida = true) }
+            // Mensagens que o narrador mandou chegar: com filtro, pra não virar enxurrada nem repetição.
+            novo.mensagens.mapNotNull { lerMensagem(it) }.take(1).forEach { (nome, msg) ->
+                if (aceitarMensagemDoNarrador(mundoId, nome, msg)) {
+                    val c = celular(mundoId)
+                    val chave = (c.conversas.keys + c.contatos).firstOrNull { it.substringBefore(' ').equals(nome.substringBefore(' '), ignoreCase = true) } ?: nome
+                    registrarMsg(mundoId, chave, MsgCel(false, msg, novo.hora), naoLida = true)
+                }
             }
             if (novo.teste.isNotBlank()) ganharXp(mundoId, novo.teste)
             novo.emails.forEach { linha ->
@@ -2588,9 +2620,10 @@ object MundoRepository {
             append("\n- Quando um personagem fala, ponha numa linha própria começando com o nome em negrito: ")
             append("**Nome:** \"fala\" *gesto curto*. Cada personagem com voz e jeito de falar próprios. ")
             append("Gente que o usuário ainda não conhece pode aparecer como «**Moça do caixa:**».")
-            append("\n- Mensagem de celular (texto, áudio, Pix) NUNCA é fala: escreva cada uma numa linha própria começando ")
-            append("com 📱, ex.: «📱 **Isabella:** tá me olhando por quê kkk» ou «📱 **Você:** presta atenção na aula». ")
-            append("Sem aspas. Assim ela aparece como mensagem, separada de quem fala em voz alta.")
+            append("\n- Mensagem de celular NUNCA é fala. Se a narração precisar mostrar o texto de uma mensagem, ponha numa ")
+            append("linha própria começando com 📱, ex.: «📱 **Isabella:** tá me olhando por quê kkk». Sem aspas. Não reescreva ")
+            append("as mensagens que já foram trocadas: elas estão no celular; a cena só reage a elas. Nunca escreva mensagem ")
+            append("que o usuário mandaria: quem digita por ele é ele.")
             append("\n- Seja conciso: de um a quatro parágrafos curtos. Detalhes concretos e sensoriais, nada de ")
             append("enrolação. Termine num ponto em que o usuário possa agir — sem listar opções e sem perguntar ")
             append("«o que você faz?» toda vez.")
@@ -2692,7 +2725,10 @@ object MundoRepository {
                 append("pra ele, escreva em «mensagens» (uma por linha, «Nome: texto», curta e no jeito da pessoa). ")
                 append("Na narração, só diga que o celular vibrou ou apitou; o texto vai no bloco. Quem recebe ")
                 append("mensagem dele responde por aí, no tempo de cada um (às vezes na hora, às vezes demora, às ")
-                append("vezes nem responde). Não invente mensagens toda hora; só quando fizer sentido.")
+                append("vezes nem responde). «mensagens» é quase sempre -: só quando alguém que NÃO está na cena e TEM o número ")
+                append("dele tem um motivo real e novo pra escrever (no máximo uma a cada várias cenas). Nunca coloque ali mensagens ")
+                append("que já foram trocadas (elas já estão no celular), nem respostas às mensagens dele: essas o app gera sozinho. ")
+                append("Quem está na cena com ele fala em voz alta, não manda mensagem.")
                 append("\n\nFormato do bloco (sempre no fim, depois da narração):")
                 append("\n<estado>\nlocal: lugar exato\nhora: dia da semana e hora (ex.: terça, 14:52)")
                 append("\nclima: tempo e temperatura\ndinheiro: valores exatos com números, ex.: R$ 1.250,00 (Conta principal); R$ 40,00 (Carteira); se já existe saldo, copie o do estado\nmovimentos: -38,00 o que foi; +100,00 o que foi (ou -)\nfotos: o que aparece na foto (ou -)\ncontatos: quem trocou número neste turno (ou -)\nenergia: 0-100")
