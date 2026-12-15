@@ -882,12 +882,22 @@ object MundoRepository {
     }
 
     /** Como a mensagem aparece pro modelo: com a citação e a reação, se houver. */
-    private fun msgParaModelo(m: MsgCel): String = buildString {
+    private fun msgParaModelo(m: MsgCel, fotos: List<Foto> = emptyList()): String = buildString {
         if (m.citacao.isNotBlank()) {
             append("(respondendo à mensagem ").append(if (m.citacaoDeMim == m.deMim) "própria" else "sua")
             append(": \"").append(m.citacao.take(100)).append("\") ")
         }
-        append(m.texto)
+        val foto = m.fotoId.takeIf { it.isNotBlank() }?.let { id -> fotos.firstOrNull { it.id == id } }
+        if (m.deMim && (foto != null || m.texto.startsWith("📷"))) {
+            // A pessoa vê a foto: diz com clareza o que aparece nela (não é imagem quebrada).
+            val o = foto?.descricao?.ifBlank { null } ?: m.texto.removePrefix("📷").removePrefix(" Foto:").trim()
+            append("[O usuário te mandou uma FOTO e ela abriu normal no seu celular. Você está vendo nitidamente: ")
+            append(o.ifBlank { "uma foto do lugar onde ele está" })
+            foto?.local?.takeIf { it.isNotBlank() }?.let { append(" (tirada em ").append(it).append(")") }
+            append(". Reaja ao que aparece nela.]")
+        } else {
+            append(m.texto)
+        }
         if (m.reacao.isNotBlank()) {
             append(if (m.deMim) "\n[você reagiu a essa mensagem com " else "\n[o usuário reagiu a essa mensagem com ")
             append(m.reacao).append("]")
@@ -1736,7 +1746,8 @@ object MundoRepository {
         if (!iniciativa && !deNovoAgora && historico.lastOrNull()?.deMim != true) return@launch
         val msgs = buildList {
             add(ChatMessage("system", contextoDoContato(mundo, contato, email = false)))
-            historico.forEach { m -> add(ChatMessage(if (m.deMim) "user" else "assistant", msgParaModelo(m))) }
+            val fotos = celular(mundoId).fotos
+            historico.forEach { m -> add(ChatMessage(if (m.deMim) "user" else "assistant", msgParaModelo(m, fotos))) }
             if (iniciativa) {
                 val hora = _estados.value[mundoId]?.hora.orEmpty()
                 add(
