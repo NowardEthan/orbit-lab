@@ -1,6 +1,7 @@
 package com.ethan.orbitlab.ui.roleplay
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -383,6 +384,7 @@ internal fun EditorMundo(id: String?, onBack: () -> Unit, onSalvo: (String) -> U
 
 // ───────────── Sessão ─────────────
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SessaoMundo(
     id: String,
@@ -415,10 +417,17 @@ internal fun SessaoMundo(
     var celularAberto by remember { mutableStateOf<String?>(null) }
     val celular = celulares[id] ?: MundoRepository.Celular()
     val jogador = jogadores[id] ?: MundoRepository.Jogador()
+    var avisoNaTela by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(aviso) {
         aviso?.let {
-            android.widget.Toast.makeText(context, it, android.widget.Toast.LENGTH_LONG).show()
+            avisoNaTela = it
             MundoRepository.limparAviso()
+        }
+    }
+    LaunchedEffect(avisoNaTela) {
+        if (avisoNaTela != null) {
+            kotlinx.coroutines.delay(3800)
+            avisoNaTela = null
         }
     }
     val salvarArquivo = androidx.activity.compose.rememberLauncherForActivityResult(
@@ -451,6 +460,32 @@ internal fun SessaoMundo(
     }
     LaunchedEffect(id) { MundoRepository.limparErro() }
 
+    // Notificação de mensagem/e-mail novo com o celular fechado.
+    var notificacao by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var naoLidasAntes by remember { mutableStateOf(celular.totalNaoLidas) }
+    LaunchedEffect(celular.totalNaoLidas) {
+        val agora = celular.totalNaoLidas
+        if (agora > naoLidasAntes && celularAberto == null) {
+            val email = celular.emails.lastOrNull { !it.lido }
+            val ultimaMsg = celular.conversas.entries
+                .filter { (k, _) -> (celular.naoLidas[k] ?: 0) > 0 }
+                .maxByOrNull { (_, v) -> v.size }
+            notificacao = when {
+                ultimaMsg != null -> ultimaMsg.key to (ultimaMsg.value.lastOrNull()?.texto.orEmpty())
+                email != null -> ("E-mail · " + email.contato) to email.assunto
+                else -> null
+            }
+        }
+        naoLidasAntes = agora
+    }
+    LaunchedEffect(notificacao) {
+        if (notificacao != null) {
+            kotlinx.coroutines.delay(4200)
+            notificacao = null
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
     Column(
         Modifier
             .fillMaxSize()
@@ -520,6 +555,11 @@ internal fun SessaoMundo(
                         val est = locais.getOrNull(i)
                         val anterior = locais.take(i).lastOrNull { !it?.local.isNullOrBlank() }?.local
                         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                            if (jogo && est != null && est.hora.isNotBlank()) {
+                                val horaAntes = locais.take(i).lastOrNull { !it?.hora.isNullOrBlank() }?.hora
+                                val salto = horaAntes?.let { MundoRepository.minutosEntre(it, est.hora) } ?: 0
+                                if (salto >= 30) SaltoDeTempo(salto)
+                            }
                             if (jogo && est != null && est.local.isNotBlank() && !est.local.equals(anterior, ignoreCase = true)) {
                                 TrocaDeCena(est.local, est.hora)
                             }
@@ -557,12 +597,13 @@ internal fun SessaoMundo(
                 }
                 if (!ocupado && falas.isNotEmpty()) {
                     item(key = "acoes") {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (falas.last().doUsuario) {
                                 Chip("Narrar") { MundoRepository.refazer(id) }
                             } else {
                                 Chip("Refazer") { MundoRepository.refazer(id) }
                                 Chip("Esperar e observar") { MundoRepository.continuar(id) }
+                                if (jogo) BotaoPassarTempo { q -> MundoRepository.passarTempo(id, q) }
                             }
                         }
                     }
@@ -591,6 +632,54 @@ internal fun SessaoMundo(
             onParar = { MundoRepository.parar() },
         )
     }
+        // Banners: aviso do jogo (conquista, atributo, e-mail) e notificação do celular.
+        Column(
+            Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 64.dp, start = 16.dp, end = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            androidx.compose.animation.AnimatedVisibility(
+                visible = avisoNaTela != null,
+                enter = androidx.compose.animation.slideInVertically { -it } + androidx.compose.animation.fadeIn(),
+                exit = androidx.compose.animation.slideOutVertically { -it } + androidx.compose.animation.fadeOut(),
+            ) {
+                BannerJogo(Icons.Rounded.EmojiEvents, avisoNaTela.orEmpty(), null) { avisoNaTela = null }
+            }
+            androidx.compose.animation.AnimatedVisibility(
+                visible = notificacao != null && celularAberto == null,
+                enter = androidx.compose.animation.slideInVertically { -it } + androidx.compose.animation.fadeIn(),
+                exit = androidx.compose.animation.slideOutVertically { -it } + androidx.compose.animation.fadeOut(),
+            ) {
+                val n = notificacao
+                BannerJogo(Icons.Rounded.PhoneAndroid, n?.second.orEmpty(), n?.first) {
+                    val quem = n?.first.orEmpty()
+                    celularAberto = if (quem.startsWith("E-mail")) "" else quem
+                    notificacao = null
+                }
+            }
+        }
+        androidx.compose.animation.AnimatedVisibility(
+            visible = celularAberto != null,
+            enter = androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(280)) { it / 3 } +
+                androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(220)),
+            exit = androidx.compose.animation.slideOutVertically(androidx.compose.animation.core.tween(240)) { it / 3 } +
+                androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(200)),
+        ) {
+            CelularJogo(
+                mundoId = id,
+                estado = estado,
+                celular = celular,
+                contatos = (celular.conversas.keys + MundoRepository.nomesDasRelacoes(estado)).distinctBy { it.lowercase() },
+                lugares = progressos[id]?.lugares.orEmpty(),
+                bateria = MundoRepository.bateriaDoCelular(id),
+                inicial = celularAberto,
+                podeJogar = !ocupado,
+                onIr = { l -> MundoRepository.enviar(id, "*Vou até $l.*") },
+                onFechar = { celularAberto = null },
+            )
+        }
+    }
 
     falaApagar?.let { f ->
         DialogoFala(
@@ -612,20 +701,6 @@ internal fun SessaoMundo(
             onAcao = if (ocupado) null else { acao -> painelAberto = false; MundoRepository.enviar(id, acao) },
             onAtributo = { nome, delta -> MundoRepository.ajustarAtributo(id, nome, delta) },
             onEsperar = if (ocupado) null else { c -> painelAberto = false; MundoRepository.esperarAte(id, c) },
-        )
-    }
-    celularAberto?.let { aberto ->
-        CelularDoJogo(
-            mundoId = id,
-            celular = celular,
-            contatos = (celular.conversas.keys + MundoRepository.nomesDasRelacoes(estado))
-                .distinctBy { it.lowercase() },
-            hora = estado.hora,
-            dinheiro = estado.dinheiro,
-            bateria = bateriasTodas[id]?.itens?.entries?.firstOrNull { MundoRepository.temBateria(it.key) && Regex("celular|telefone|smartphone|iphone", RegexOption.IGNORE_CASE).containsMatchIn(it.key) }?.value,
-            conversaInicial = aberto.ifBlank { null },
-            ocupado = ocupado,
-            onFechar = { celularAberto = null },
         )
     }
     if (confirmarRecomecar) {
@@ -917,19 +992,33 @@ private fun BarraEstado(e: MundoRepository.Estado, onClick: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Icon(Icons.Rounded.Place, contentDescription = null, tint = Perola, modifier = Modifier.size(15.dp))
-        Text(
-            listOf(e.local, e.hora).filter { it.isNotBlank() }.joinToString(" · "),
-            color = OrbitTokens.textHiN,
-            fontSize = 12.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+        androidx.compose.animation.AnimatedContent(
+            targetState = listOf(e.local, e.hora).filter { it.isNotBlank() }.joinToString(" · "),
+            transitionSpec = {
+                (androidx.compose.animation.slideInVertically { it / 2 } + androidx.compose.animation.fadeIn()) togetherWith
+                    (androidx.compose.animation.slideOutVertically { -it / 2 } + androidx.compose.animation.fadeOut())
+            },
             modifier = Modifier.weight(1f),
-        )
+            label = "lugarHora",
+        ) { t ->
+            Text(t, color = OrbitTokens.textHiN, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
         e.energia?.let { BarrinhaEnergia(it, Modifier.width(36.dp)) }
         if (e.dinheiro.isNotBlank()) {
+            // O saldo «pisca» claro quando muda.
+            val dinheiro = e.dinheiro.substringBefore(';')
+            var antes by remember { mutableStateOf(dinheiro) }
+            val brilho = remember { androidx.compose.animation.core.Animatable(0f) }
+            LaunchedEffect(dinheiro) {
+                if (dinheiro != antes) {
+                    antes = dinheiro
+                    brilho.snapTo(1f)
+                    brilho.animateTo(0f, androidx.compose.animation.core.tween(1400))
+                }
+            }
             Text(
-                e.dinheiro.substringBefore(';'),
-                color = OrbitTokens.textMidN,
+                dinheiro,
+                color = androidx.compose.ui.graphics.lerp(OrbitTokens.textMidN, Perola, brilho.value),
                 fontSize = 12.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -965,6 +1054,11 @@ private fun BarraEstado(e: MundoRepository.Estado, onClick: () -> Unit) {
 
 @Composable
 private fun BarrinhaEnergia(valor: Int, modifier: Modifier = Modifier) {
+    val fracao by androidx.compose.animation.core.animateFloatAsState(
+        valor.coerceIn(0, 100) / 100f,
+        androidx.compose.animation.core.tween(700),
+        label = "barra",
+    )
     Box(
         modifier
             .height(5.dp)
@@ -973,7 +1067,7 @@ private fun BarrinhaEnergia(valor: Int, modifier: Modifier = Modifier) {
     ) {
         Box(
             Modifier
-                .fillMaxWidth(valor.coerceIn(0, 100) / 100f)
+                .fillMaxWidth(fracao)
                 .height(5.dp)
                 .clip(RoundedCornerShape(99.dp))
                 .background(if (valor < 25) Color(0xFFE8968A) else Perola),
@@ -1507,6 +1601,12 @@ private fun iconeDoItem(item: String): androidx.compose.ui.graphics.vector.Image
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LinhaMudancas(mudancas: List<String>) {
+    val visivel = remember { androidx.compose.animation.core.MutableTransitionState(false).apply { targetState = true } }
+    androidx.compose.animation.AnimatedVisibility(
+        visibleState = visivel,
+        enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(350, delayMillis = 150)) +
+            androidx.compose.animation.expandVertically(androidx.compose.animation.core.tween(350, delayMillis = 150)),
+    ) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         mudancas.forEach { m ->
             val perda = m.startsWith("−") || m.contains("↓")
@@ -1522,6 +1622,71 @@ private fun LinhaMudancas(mudancas: List<String>) {
                     .background(OrbitTokens.graphiteSurf)
                     .padding(horizontal = 10.dp, vertical = 4.dp),
             )
+        }
+    }
+    }
+}
+
+/** Corte de tempo na história: «+2h 10min». */
+@Composable
+private fun SaltoDeTempo(minutos: Int) {
+    val texto = when {
+        minutos >= 24 * 60 -> "+${minutos / (24 * 60)} dia" + (if (minutos >= 48 * 60) "s" else "")
+        minutos >= 60 -> "+${minutos / 60}h" + (if (minutos % 60 >= 5) " ${minutos % 60}min" else "")
+        else -> "+${minutos}min"
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Rounded.Schedule, contentDescription = null, tint = OrbitTokens.textLowN, modifier = Modifier.size(13.dp))
+        Spacer(Modifier.width(6.dp))
+        Text("o tempo passa · $texto", color = OrbitTokens.textLowN, fontSize = 11.sp, letterSpacing = 0.6.sp)
+    }
+}
+
+/** «Passar o tempo»: quanto deixar a história andar. */
+@Composable
+private fun BotaoPassarTempo(onEscolher: (String) -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Box {
+        Chip("Passar o tempo") { menu = true }
+        androidx.compose.material3.DropdownMenu(
+            expanded = menu,
+            onDismissRequest = { menu = false },
+            containerColor = OrbitTokens.graphiteRaised,
+            shape = RoundedCornerShape(18.dp),
+        ) {
+            listOf(
+                "15 minutos" to "15 minutos",
+                "1 hora" to "1 hora",
+                "3 horas" to "3 horas",
+                "Até a noite" to "até a noite (umas 20h)",
+                "Dormir até amanhã" to "ele vai dormir e acorda amanhã de manhã",
+            ).forEach { (rotulo, pedido) ->
+                ItemMenuCena(Icons.Rounded.Schedule, rotulo) { menu = false; onEscolher(pedido) }
+            }
+        }
+    }
+}
+
+/** Faixa que desce do topo: conquista, aviso, notificação do celular. */
+@Composable
+private fun BannerJogo(icone: androidx.compose.ui.graphics.vector.ImageVector, texto: String, titulo: String?, onClick: () -> Unit) {
+    val forma = RoundedCornerShape(18.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(forma)
+            .background(OrbitTokens.graphiteRaised)
+            .border(1.dp, OrbitTokens.graphiteHair, forma)
+            .orbitPressable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (titulo != null) MonogramaPersonagem(titulo.removePrefix("E-mail · "), tamanho = 34)
+        else Icon(icone, contentDescription = null, tint = Perola, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            if (titulo != null) Text(titulo, color = OrbitTokens.textHiN, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text(texto, color = if (titulo != null) OrbitTokens.textMidN else OrbitTokens.textHiN, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -1598,214 +1763,3 @@ private fun MensagemChegou(nome: String, texto: String, onClick: () -> Unit) {
     }
 }
 
-/** O celular do personagem: conversas, mandar mensagem e Pix. Tudo vira jogada. */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-@Composable
-private fun CelularDoJogo(
-    mundoId: String,
-    celular: MundoRepository.Celular,
-    contatos: List<String>,
-    hora: String,
-    dinheiro: String,
-    bateria: MundoRepository.Bateria?,
-    conversaInicial: String?,
-    ocupado: Boolean,
-    onFechar: () -> Unit,
-) {
-    var aberta by remember { mutableStateOf(conversaInicial) }
-    val semBateria = bateria != null && bateria.inteiro <= 0
-    var novoContato by remember { mutableStateOf("") }
-    androidx.compose.material3.ModalBottomSheet(
-        onDismissRequest = onFechar,
-        containerColor = OrbitTokens.graphiteRaised,
-        sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
-    ) {
-        val contato = aberta
-        if (contato == null) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = OrbitMetrics.pagePadding)
-                    .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Celular", color = OrbitTokens.textHiN, fontSize = 20.sp, fontFamily = FontFamily.Serif, modifier = Modifier.weight(1f))
-                    if (bateria != null) {
-                        if (bateria.carregando) Icon(Icons.Rounded.Bolt, contentDescription = "Carregando", tint = Perola, modifier = Modifier.size(13.dp))
-                        Text(
-                            "${bateria.inteiro}%  ",
-                            color = if (bateria.inteiro <= 15 && !bateria.carregando) Color(0xFFE8968A) else OrbitTokens.textMidN,
-                            fontSize = 12.sp,
-                        )
-                    }
-                    Text(hora, color = OrbitTokens.textLowN, fontSize = 12.sp)
-                }
-                if (semBateria) {
-                    Text(
-                        "O celular está sem bateria. Coloque pra carregar (no painel, toque nele em «Com você») e espere um pouco.",
-                        color = Color(0xFFE8968A),
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp,
-                    )
-                }
-                if (dinheiro.isNotBlank()) {
-                    Text("Saldo: " + dinheiro.replace(";", " ·"), color = OrbitTokens.textMidN, fontSize = 12.sp)
-                }
-                if (contatos.isEmpty()) {
-                    Text(
-                        "Ninguém aqui ainda. Conforme você conhece gente na história, os contatos aparecem.",
-                        color = OrbitTokens.textMidN,
-                        fontSize = 13.sp,
-                    )
-                }
-                LazyColumn(Modifier.heightIn(max = 420.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    items(contatos.sortedByDescending { celular.conversas[it]?.size ?: 0 }, key = { it }) { nome ->
-                        val ultima = celular.conversas[nome]?.lastOrNull()
-                        val nl = celular.naoLidas[nome] ?: 0
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .orbitPressable(onClick = { aberta = nome })
-                                .padding(vertical = 10.dp, horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            MonogramaPersonagem(nome, tamanho = 38)
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(nome, color = OrbitTokens.textHiN, fontSize = 15.sp, fontWeight = if (nl > 0) FontWeight.SemiBold else FontWeight.Normal)
-                                Text(
-                                    ultima?.let { (if (it.deMim) "Você: " else "") + it.texto } ?: "Sem mensagens",
-                                    color = if (nl > 0) OrbitTokens.textHiN else OrbitTokens.textLowN,
-                                    fontSize = 13.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            if (nl > 0) {
-                                Box(
-                                    Modifier
-                                        .size(20.dp)
-                                        .clip(CircleShape)
-                                        .background(Perola),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text("$nl", color = OrbitTokens.graphiteBg, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) {
-                        Campo("Outra pessoa", novoContato, { novoContato = it }, "Nome de quem você quer chamar")
-                    }
-                    IconButton(onClick = { if (novoContato.isNotBlank()) aberta = novoContato.trim() }) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = "Abrir conversa", tint = Perola)
-                    }
-                }
-            }
-        } else {
-            ConversaCelular(mundoId, contato, celular.conversas[contato].orEmpty(), ocupado || semBateria, onVoltar = { aberta = null }, onEnviado = onFechar)
-        }
-    }
-}
-
-@Composable
-private fun ConversaCelular(
-    mundoId: String,
-    contato: String,
-    msgs: List<MundoRepository.MsgCel>,
-    ocupado: Boolean,
-    onVoltar: () -> Unit,
-    onEnviado: () -> Unit,
-) {
-    var texto by remember { mutableStateOf("") }
-    var pix by remember { mutableStateOf(false) }
-    var valor by remember { mutableStateOf("") }
-    LaunchedEffect(contato, msgs.size) { MundoRepository.marcarLidas(mundoId, contato) }
-    val lista = rememberLazyListState()
-    LaunchedEffect(msgs.size) { if (msgs.isNotEmpty()) lista.scrollToItem(msgs.size - 1) }
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .imePadding()
-            .padding(horizontal = OrbitMetrics.pagePadding)
-            .padding(bottom = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onVoltar) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Voltar", tint = OrbitTokens.textHiN)
-            }
-            MonogramaPersonagem(contato, tamanho = 32)
-            Spacer(Modifier.width(10.dp))
-            Text(contato, color = OrbitTokens.textHiN, fontSize = 17.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            TextButton(onClick = { pix = true }, enabled = !ocupado) { Text("Pix", color = Perola) }
-        }
-        LazyColumn(
-            state = lista,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 160.dp, max = 380.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            if (msgs.isEmpty()) {
-                item { Text("Nenhuma mensagem ainda.", color = OrbitTokens.textLowN, fontSize = 13.sp) }
-            }
-            items(msgs.size) { i ->
-                val m = msgs[i]
-                val forma = RoundedCornerShape(16.dp)
-                Box(Modifier.fillMaxWidth(), contentAlignment = if (m.deMim) Alignment.CenterEnd else Alignment.CenterStart) {
-                    Column(
-                        Modifier
-                            .widthIn(max = 280.dp)
-                            .clip(forma)
-                            .background(if (m.deMim) OrbitTokens.graphiteHair else OrbitTokens.graphiteSurf)
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                    ) {
-                        Text(m.texto, color = OrbitTokens.textHiN, fontSize = 14.sp, lineHeight = 19.sp)
-                        if (m.hora.isNotBlank()) {
-                            Text(m.hora, color = OrbitTokens.textLowN, fontSize = 10.sp, modifier = Modifier.align(Alignment.End))
-                        }
-                    }
-                }
-            }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) {
-                Campo("Mensagem", texto, { texto = it }, if (ocupado) "Espera a narração terminar…" else "Escreva aqui")
-            }
-            IconButton(
-                onClick = {
-                    MundoRepository.mandarMensagem(mundoId, contato, texto)
-                    texto = ""
-                    onEnviado()
-                },
-                enabled = !ocupado && texto.isNotBlank(),
-            ) {
-                Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Enviar", tint = if (!ocupado && texto.isNotBlank()) Perola else OrbitTokens.textLowN)
-            }
-        }
-        Text("A mensagem vira sua jogada; a resposta chega no tempo da pessoa.", color = OrbitTokens.textLowN, fontSize = 11.sp)
-    }
-    if (pix) {
-        AlertDialog(
-            onDismissRequest = { pix = false },
-            containerColor = OrbitTokens.graphiteRaised,
-            title = { Text("Pix pra $contato", color = OrbitTokens.textHiN) },
-            text = { Campo("Valor em R$", valor, { v -> valor = v.filter { it.isDigit() || it == ',' || it == '.' } }, "Ex.: 50") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pix = false
-                        MundoRepository.fazerPix(mundoId, contato, valor)
-                        valor = ""
-                        onEnviado()
-                    },
-                    enabled = valor.isNotBlank(),
-                ) { Text("Enviar", color = Perola) }
-            },
-            dismissButton = { TextButton(onClick = { pix = false }) { Text("Cancelar", color = OrbitTokens.textHiN) } },
-        )
-    }
-}
