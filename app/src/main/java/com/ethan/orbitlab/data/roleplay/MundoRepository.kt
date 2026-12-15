@@ -797,7 +797,11 @@ object MundoRepository {
 
     private fun celular(mundoId: String) = _celulares.value[mundoId] ?: Celular()
 
+    /** Mensagens trocadas desde a última narração (o narrador precisa saber que aconteceram). */
+    private val msgsDesdeCena = mutableMapOf<String, MutableList<Pair<String, MsgCel>>>()
+
     private fun registrarMsg(mundoId: String, contato: String, msg: MsgCel, naoLida: Boolean) {
+        synchronized(msgsDesdeCena) { msgsDesdeCena.getOrPut(mundoId) { mutableListOf() }.add(contato to msg) }
         // Quem te manda mensagem tem seu número e aparece no seu celular.
         if (!msg.deMim) salvarContato(mundoId, contato)
         val c = celular(mundoId)
@@ -2016,6 +2020,7 @@ object MundoRepository {
         if (novo != null) aplicarEstado(mundoId, novo)
         else if (_mundos.value.firstOrNull { it.id == mundoId }?.jogo == true) completarEstado(mundoId, t)
         _sessoes.update { s -> s + (mundoId to s[mundoId].orEmpty() + Fala(novaId(), false, t)) }
+        synchronized(msgsDesdeCena) { msgsDesdeCena.remove(mundoId) }
         gravar()
         val total = _sessoes.value[mundoId].orEmpty().size
         val lembradas = _memorias.value[mundoId]?.lembradas ?: 0
@@ -2471,7 +2476,7 @@ object MundoRepository {
                     append("\n\nConversas recentes no celular do usuário (já aconteceram; os personagens lembram):")
                     conversas.forEach { (nome, msgs) ->
                         append("\n").append(nome).append(":")
-                        msgs.takeLast(4).forEach { m -> append("\n  ").append(if (m.deMim) "usuário" else nome).append(": ").append(m.texto.take(200)) }
+                        msgs.takeLast(6).forEach { m -> append("\n  ").append(if (m.deMim) "usuário" else nome).append(": ").append(m.texto.take(200)) }
                     }
                 }
             }
@@ -2611,6 +2616,12 @@ object MundoRepository {
             }
             partes += "Fatos fixos agora (confira antes de narrar; não contradiga): " + ficha.joinToString(" · ") + "."
             partes += "Moeda do mundo: ${moeda(mundoId)} (use sempre ela nos preços e saldos)."
+            val trocadas = synchronized(msgsDesdeCena) { msgsDesdeCena[mundoId].orEmpty().toList() }.takeLast(14)
+            if (trocadas.isNotEmpty()) {
+                partes += "MENSAGENS DE CELULAR TROCADAS DESDE A ÚLTIMA CENA (aconteceram de verdade: chegaram, foram " +
+                    "lidas, e quem respondeu sabe o que respondeu; nunca diga que não chegou ou que a pessoa não sabe):\n" +
+                    trocadas.joinToString("\n") { (c, m) -> (if (m.deMim) "usuário → $c: " else "$c → usuário: ") + m.texto.take(200) }
+            }
             partes += "Termine com o bloco <estado> completo."
         }
         _fichas.value[mundoId]?.texto?.let {
