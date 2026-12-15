@@ -93,6 +93,8 @@ import com.ethan.orbitlab.ui.theme.OrbitMetrics
 import com.ethan.orbitlab.ui.theme.OrbitTokens
 import com.ethan.orbitlab.ui.theme.orbitPressable
 import kotlinx.coroutines.delay
+import android.widget.Toast
+import androidx.compose.foundation.clickable
 import kotlinx.coroutines.launch
 
 /**
@@ -446,7 +448,30 @@ fun AjustesScreen(
         val llmPessoalAtivo by PrefsRepository.llmPessoalAtivo.collectAsState()
         val llmPessoalModel by PrefsRepository.llmPessoalModel.collectAsState()
 
-        Grupo(titulo = "Modelo pessoal") {
+        val roleplayLiberado by PrefsRepository.roleplayLiberado.collectAsState()
+        var toquesModelo by remember { mutableStateOf(0) }
+        Grupo(
+            titulo = "Modelo pessoal",
+            // 5 toques no título liga/desliga o Roleplay privado neste aparelho.
+            onToqueTitulo = {
+                toquesModelo += 1
+                if (toquesModelo >= 5) {
+                    toquesModelo = 0
+                    val liberar = !PrefsRepository.roleplayLiberado.value
+                    PrefsRepository.setRoleplayLiberado(liberar)
+                    Toast.makeText(
+                        context,
+                        if (liberar) "Roleplay liberado neste celular" else "Roleplay escondido",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                } else {
+                    scope.launch {
+                        delay(2_000)
+                        if (toquesModelo < 5) toquesModelo = 0
+                    }
+                }
+            },
+        ) {
             Linha(
                 icone = Icons.Rounded.SmartToy,
                 titulo = "Claude pessoal",
@@ -459,10 +484,10 @@ fun AjustesScreen(
                 iconeTint = OrbitTokens.bluePastel,
                 onClick = { tela = AjustesTela.ClaudePessoal },
             )
-            // Roleplay privado: só aparece pra conta de criador (sem teto, verificada no
-            // luna-core). Quem testa o Orbit não vê a linha.
+            // Roleplay privado: aparece pra conta de criador (sem teto) ou quando o dono
+            // destrava neste aparelho. Quem testa o Orbit não vê a linha.
             val usoConta by com.ethan.orbitlab.data.billing.UsageRepository.usage.collectAsState()
-            if (!usoConta.loading && usoConta.ilimitado) {
+            if (roleplayLiberado || (!usoConta.loading && usoConta.ilimitado)) {
                 Divisoria()
                 Linha(
                     icone = Icons.Rounded.SmartToy,
@@ -856,6 +881,7 @@ private fun ContaLinha(
 private fun Grupo(
     titulo: String,
     rodape: String? = null,
+    onToqueTitulo: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -865,7 +891,19 @@ private fun Grupo(
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
             letterSpacing = 0.8.sp,
-            modifier = Modifier.padding(bottom = 4.dp, start = 2.dp),
+            modifier = Modifier
+                .then(
+                    if (onToqueTitulo != null) {
+                        Modifier.clickable(
+                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                            indication = null,
+                            onClick = onToqueTitulo,
+                        )
+                    } else {
+                        Modifier
+                    },
+                )
+                .padding(bottom = 4.dp, start = 2.dp),
         )
         Column(modifier = Modifier.fillMaxWidth()) {
             content()

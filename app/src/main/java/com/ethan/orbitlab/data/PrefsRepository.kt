@@ -41,6 +41,7 @@ object PrefsRepository {
     private const val KEY_LLM_PESSOAL_MODEL = "orbit.lab.llm.pessoal.model"
     private const val KEY_ROLEPLAY_API_KEY = "orbit.lab.roleplay.openrouter.key"
     private const val KEY_ROLEPLAY_MODELO = "orbit.lab.roleplay.modelo"
+    private const val KEY_ROLEPLAY_LIBERADO = "orbit.lab.roleplay.liberado"
     private const val KEY_TECNICO_IDS = "orbit.lab.tecnico.msgids"
     private const val KEY_CPF_CNPJ = "orbit.lab.billing.cpfcnpj"
     /** Showcase V1 da Início (Finanças / desenha / artefatos) — versionado pra reaparecer em capítulos novos. */
@@ -127,6 +128,9 @@ object PrefsRepository {
     private val _roleplayTemChave = MutableStateFlow(false)
     val roleplayTemChave: StateFlow<Boolean> = _roleplayTemChave.asStateFlow()
     private val _roleplayModelo = MutableStateFlow("")
+    /** Destravado à mão neste aparelho (5 toques em «Modelo pessoal» nos Ajustes). */
+    private val _roleplayLiberado = MutableStateFlow(false)
+    val roleplayLiberado: StateFlow<Boolean> = _roleplayLiberado.asStateFlow()
     val roleplayModelo: StateFlow<String> = _roleplayModelo.asStateFlow()
 
     private val _bolhaAtiva = MutableStateFlow(false)
@@ -169,6 +173,7 @@ object PrefsRepository {
             .ifBlank { "claude-fable-5" }
         _roleplayTemChave.value = !lerTextoSeguro(KEY_ROLEPLAY_API_KEY).isNullOrBlank()
         _roleplayModelo.value = prefs.getString(KEY_ROLEPLAY_MODELO, "").orEmpty()
+        _roleplayLiberado.value = prefs.getBoolean(KEY_ROLEPLAY_LIBERADO, false)
         _bolhaAtiva.value = prefs.getBoolean(KEY_BOLHA_ATIVA, false)
         bolhaLadoEsquerdo = prefs.getBoolean(KEY_BOLHA_LADO_ESQ, true)
         bolhaY = prefs.getInt(KEY_BOLHA_Y, BOLHA_Y_DEFAULT)
@@ -362,6 +367,11 @@ object PrefsRepository {
         }
     }
 
+    fun setRoleplayLiberado(liberado: Boolean) {
+        _roleplayLiberado.value = liberado
+        if (::prefs.isInitialized) prefs.edit().putBoolean(KEY_ROLEPLAY_LIBERADO, liberado).apply()
+    }
+
     fun salvarRoleplayModelo(modelo: String) {
         val limpo = modelo.trim()
         _roleplayModelo.value = limpo
@@ -473,6 +483,7 @@ object PrefsRepository {
         _llmPessoalModel.value = "claude-fable-5"
         _roleplayTemChave.value = false
         _roleplayModelo.value = ""
+        _roleplayLiberado.value = false
         _bolhaAtiva.value = false
         bolhaLadoEsquerdo = true
         bolhaY = BOLHA_Y_DEFAULT
