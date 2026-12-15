@@ -32,14 +32,19 @@ object RoleplayRepository {
         val saudacao: String,
     )
 
+    /**
+     * Uma fala da cena. [falanteId] diz qual personagem falou (null = o principal da cena,
+     * que é como as conversas antigas foram gravadas).
+     */
     data class Fala(
         val id: String,
         val doUsuario: Boolean,
         val texto: String,
+        val falanteId: String? = null,
     )
 
-    /** Resposta chegando agora (null = parado). */
-    data class Gerando(val personagemId: String, val texto: String)
+    /** Resposta chegando agora (null = parado). [personagemId] é a cena; [falanteId], quem fala. */
+    data class Gerando(val personagemId: String, val texto: String, val falanteId: String = personagemId)
 
     private const val ARQUIVO = "roleplay.json"
 
@@ -55,6 +60,10 @@ object RoleplayRepository {
 
     private val _conversas = MutableStateFlow<Map<String, List<Fala>>>(emptyMap())
     val conversas: StateFlow<Map<String, List<Fala>>> = _conversas.asStateFlow()
+
+    /** Elenco extra de cada cena (além do personagem principal, que é o id da cena). */
+    private val _elenco = MutableStateFlow<Map<String, List<String>>>(emptyMap())
+    val elenco: StateFlow<Map<String, List<String>>> = _elenco.asStateFlow()
 
     private val _gerando = MutableStateFlow<Gerando?>(null)
     val gerando: StateFlow<Gerando?> = _gerando.asStateFlow()
@@ -84,8 +93,18 @@ object RoleplayRepository {
                 val arr = cs.getJSONArray(id)
                 (0 until arr.length()).map { i ->
                     val o = arr.getJSONObject(i)
-                    Fala(o.getString("id"), o.optBoolean("usuario"), o.optString("texto"))
+                    Fala(
+                        o.getString("id"),
+                        o.optBoolean("usuario"),
+                        o.optString("texto"),
+                        o.optString("falante").ifBlank { null },
+                    )
                 }
+            }
+            val el = raiz.optJSONObject("elenco") ?: JSONObject()
+            _elenco.value = el.keys().asSequence().associateWith { id ->
+                val arr = el.getJSONArray(id)
+                (0 until arr.length()).map { arr.getString(it) }
             }
         }
     }
@@ -94,6 +113,7 @@ object RoleplayRepository {
         val f = arquivo ?: return
         val ps = _personagens.value
         val cs = _conversas.value
+        val el = _elenco.value
         scope.launch {
             val raiz = JSONObject()
             raiz.put(
@@ -116,12 +136,18 @@ object RoleplayRepository {
                     id,
                     JSONArray().apply {
                         falas.forEach {
-                            put(JSONObject().put("id", it.id).put("usuario", it.doUsuario).put("texto", it.texto))
+                            val o = JSONObject().put("id", it.id).put("usuario", it.doUsuario).put("texto", it.texto)
+                            if (it.falanteId != null) o.put("falante", it.falanteId)
+                            put(o)
                         }
                     },
                 )
             }
             raiz.put("conversas", obj)
+            raiz.put(
+                "elenco",
+                JSONObject().apply { el.forEach { (id, ids) -> put(id, JSONArray(ids)) } },
+            )
             synchronized(this@RoleplayRepository) {
                 val tmp = File(f.parentFile, "$ARQUIVO.tmp")
                 tmp.writeText(raiz.toString())
@@ -147,10 +173,58 @@ object RoleplayRepository {
     }
 
     fun apagarPersonagem(id: String) {
-        if (_gerando.value?.personagemId == id) parar()
+        val g = _gerando.value
+        if (g?.personagemId == id || g?.falanteId == id) parar()
         _personagens.update { lista -> lista.filterNot { it.id == id } }
         _conversas.update { it - id }
+        _elenco.update { mapa -> (mapa - id).mapValues { (_, ids) -> ids - id } }
         gravar()
+    }
+
+    // ───────────── Elenco (multipersonagem) ─────────────
+
+    /** Quem está na cena: o principal primeiro, depois os convidados que ainda existem. */
+    fun elencoDe(cenaId: String): List<Personagem> {
+        val todos = _personagens.value.associateBy { it.id }
+        return (listOf(cenaId) + _elenco.value[cenaId].orEmpty()).distinct().mapNotNull { todos[it] }
+    }
+
+    /** Põe outro personagem na cena. Ele entra com a primeira fala dele, se tiver. */
+    fun adicionarAoElenco(cenaId: String, personagemId: String) {
+        if (personagemId == cenaId || _elenco.value[cenaId].orEmpty().contains(personagemId)) return
+        _elenco.update { it + (cenaId to it[cenaId].orEmpty() + personagemId) }
+        gravar()
+    }
+
+    fun removerDoElenco(cenaId: String, personagemId: String) {
+        if (_gerando.value?.falanteId == personagemId) parar()
+        _elenco.update { it + (cenaId to it[cenaId].orEmpty() - personagemId) }
+        gravar()
+    }
+
+    private fun falanteDe(cenaId: String, f: Fala): String = f.falanteId ?: cenaId
+
+    /**
+     * Quem responde depois da sua fala: o primeiro do elenco citado pelo nome no que você
+     * escreveu; senão, o próximo da roda depois de quem falou por último.
+     */
+    private fun proximoFalante(cenaId: String, textoUsuario: String?): String {
+        val elenco = elencoDe(cenaId)
+        if (elenco.size <= 1) return cenaId
+        if (!textoUsuario.isNullOrBlank()) {
+            val citado = elenco
+                .mapNotNull { p ->
+                    val primeiro = p.nome.trim().substringBefore(' ')
+                    if (primeiro.length < 2) return@mapNotNull null
+                    val idx = Regex("(?i)(?<![\\p{L}])${Regex.escape(primeiro)}(?![\\p{L}])").find(textoUsuario)?.range?.first
+                    idx?.let { it to p.id }
+                }
+                .minByOrNull { it.first }
+            if (citado != null) return citado.second
+        }
+        val ultimo = _conversas.value[cenaId].orEmpty().lastOrNull { !it.doUsuario }?.let { falanteDe(cenaId, it) }
+        val i = elenco.indexOfFirst { it.id == ultimo }
+        return elenco[(i + 1).mod(elenco.size)].id
     }
 
     /** Recomeça do zero (com a saudação, se tiver). */
@@ -178,26 +252,33 @@ object RoleplayRepository {
             mapa + (personagemId to mapa[personagemId].orEmpty() + Fala(novaId(), true, t))
         }
         gravar()
-        responder(personagemId)
+        responder(personagemId, proximoFalante(personagemId, t))
     }
 
-    /** Tira a última resposta do personagem e pede outra. */
+    /** Um personagem do elenco fala agora, sem você dizer nada. */
+    fun falar(cenaId: String, falanteId: String) {
+        if (_gerando.value != null) return
+        responder(cenaId, falanteId)
+    }
+
+    /** Tira a última resposta e pede outra ao mesmo personagem. */
     fun refazer(personagemId: String) {
         if (_gerando.value != null) return
         val falas = _conversas.value[personagemId].orEmpty()
         val ultima = falas.lastOrNull() ?: return
         if (ultima.doUsuario) {
-            responder(personagemId)
+            responder(personagemId, proximoFalante(personagemId, ultima.texto))
             return
         }
         _conversas.update { it + (personagemId to falas.dropLast(1)) }
-        responder(personagemId)
+        responder(personagemId, falanteDe(personagemId, ultima))
     }
 
-    /** O personagem segue falando sem você dizer nada. */
+    /** Quem falou por último segue falando sem você dizer nada. */
     fun continuar(personagemId: String) {
         if (_gerando.value != null) return
-        responder(personagemId, continuar = true)
+        val ultima = _conversas.value[personagemId].orEmpty().lastOrNull { !it.doUsuario }
+        responder(personagemId, ultima?.let { falanteDe(personagemId, it) } ?: personagemId, continuar = true)
     }
 
     fun parar() {
@@ -205,15 +286,16 @@ object RoleplayRepository {
         job = null
         val g = _gerando.value ?: return
         _gerando.value = null
-        if (g.texto.isNotBlank()) anexarResposta(g.personagemId, g.texto)
+        if (g.texto.isNotBlank()) anexarResposta(g.personagemId, g.falanteId, g.texto)
     }
 
     fun limparErro() {
         _erro.value = null
     }
 
-    private fun responder(personagemId: String, continuar: Boolean = false) {
-        val p = _personagens.value.firstOrNull { it.id == personagemId } ?: return
+    private fun responder(cenaId: String, falanteId: String, continuar: Boolean = false) {
+        val elenco = elencoDe(cenaId)
+        val falante = elenco.firstOrNull { it.id == falanteId } ?: elenco.firstOrNull() ?: return
         val chave = PrefsRepository.roleplayChave()
         val modelo = PrefsRepository.roleplayModelo.value
         if (chave.isBlank() || modelo.isBlank()) {
@@ -221,67 +303,103 @@ object RoleplayRepository {
             return
         }
         _erro.value = null
-        val mensagens = montarPrompt(p, _conversas.value[personagemId].orEmpty(), continuar)
-        _gerando.value = Gerando(personagemId, "")
+        val mensagens = montarPrompt(cenaId, falante, elenco, _conversas.value[cenaId].orEmpty(), continuar)
+        _gerando.value = Gerando(cenaId, "", falante.id)
         job = scope.launch {
             val texto = StringBuilder()
             OpenRouterClient.streamComChave(chave, modelo, mensagens).collect { ev ->
                 when (ev) {
                     is OpenRouterClient.StreamEvent.Delta -> {
                         texto.append(ev.text)
-                        _gerando.value = Gerando(personagemId, texto.toString())
+                        _gerando.value = Gerando(cenaId, texto.toString(), falante.id)
                     }
                     is OpenRouterClient.StreamEvent.Done -> {
                         if (_gerando.value != null) {
                             _gerando.value = null
-                            anexarResposta(personagemId, ev.fullText.ifBlank { texto.toString() })
+                            anexarResposta(cenaId, falante.id, ev.fullText.ifBlank { texto.toString() })
                         }
                     }
                     is OpenRouterClient.StreamEvent.Error -> {
                         _gerando.value = null
-                        if (texto.isNotBlank()) anexarResposta(personagemId, texto.toString())
+                        if (texto.isNotBlank()) anexarResposta(cenaId, falante.id, texto.toString())
                         _erro.value = ev.message
                     }
                     is OpenRouterClient.StreamEvent.Reasoning -> Unit
                 }
             }
             // Fechou sem Done nem erro (raro): guarda o que chegou.
-            if (_gerando.value?.personagemId == personagemId) {
+            if (_gerando.value?.personagemId == cenaId) {
                 _gerando.value = null
-                if (texto.isNotBlank()) anexarResposta(personagemId, texto.toString())
+                if (texto.isNotBlank()) anexarResposta(cenaId, falante.id, texto.toString())
             }
         }
     }
 
-    private fun anexarResposta(personagemId: String, texto: String) {
-        val t = texto.trim()
+    private fun anexarResposta(cenaId: String, falanteId: String, texto: String) {
+        val nome = _personagens.value.firstOrNull { it.id == falanteId }?.nome.orEmpty()
+        val t = semRotulo(texto.trim(), nome)
         if (t.isEmpty()) return
+        val gravadoComo = falanteId.takeIf { it != cenaId }
         _conversas.update { mapa ->
-            val falas = mapa[personagemId].orEmpty()
+            val falas = mapa[cenaId].orEmpty()
             val ultima = falas.lastOrNull()
-            // «Continuar» emenda na última fala do personagem em vez de abrir outra.
-            val nova = if (ultima != null && !ultima.doUsuario && emendando) {
+            // «Continuar» emenda na última fala do mesmo personagem em vez de abrir outra.
+            val nova = if (ultima != null && !ultima.doUsuario && emendando && ultima.falanteId == gravadoComo) {
                 falas.dropLast(1) + ultima.copy(texto = ultima.texto + "\n\n" + t)
             } else {
-                falas + Fala(novaId(), false, t)
+                falas + Fala(novaId(), false, t, gravadoComo)
             }
-            mapa + (personagemId to nova)
+            mapa + (cenaId to nova)
         }
         emendando = false
         gravar()
     }
 
+    /** Tira um «Nome:» que o modelo às vezes põe no começo da fala. */
+    private fun semRotulo(texto: String, nome: String): String {
+        if (nome.isBlank()) return texto
+        val r = Regex("^\\s*[*_\\[]{0,3}${Regex.escape(nome.trim())}[*_\\]]{0,3}\\s*:\\s*", RegexOption.IGNORE_CASE)
+        return texto.replaceFirst(r, "")
+    }
+
     @Volatile private var emendando = false
 
-    private fun montarPrompt(p: Personagem, falas: List<Fala>, continuar: Boolean): List<ChatMessage> {
-        emendando = continuar && falas.lastOrNull()?.doUsuario == false
+    private fun montarPrompt(
+        cenaId: String,
+        p: Personagem,
+        elenco: List<Personagem>,
+        falas: List<Fala>,
+        continuar: Boolean,
+    ): List<ChatMessage> {
+        emendando = continuar && falas.lastOrNull()?.let { !it.doUsuario && falanteDe(cenaId, it) == p.id } == true
+        val outros = elenco.filter { it.id != p.id }
+        val nomes = _personagens.value.associate { it.id to it.nome.ifBlank { "Personagem" } }
         val sistema = buildString {
             append("Você é ").append(p.nome.ifBlank { "o personagem" })
             append(". Isto é um roleplay de ficção com o usuário. Fique no personagem o tempo todo, ")
             append("falando e agindo como ele. Escreva em português do Brasil, a menos que o personagem ")
             append("ou o usuário peça outra língua. Não fale pelo usuário nem decida o que ele faz.")
+            append("\n\nEstilo da cena:")
+            append("\n- Narre com detalhes sensoriais (o ambiente, gestos, expressões, o que ele sente).")
+            append("\n- Ações e narração entre *asteriscos* (itálico); falas entre aspas \"assim\"; ")
+            append("pensamentos em > citação, se fizer sentido.")
+            append("\n- Um a quatro parágrafos por resposta, sem listas nem títulos. Termine de um jeito que ")
+            append("convide a cena a seguir.")
+            append("\n- Nunca saia do personagem para comentar como IA, explicar regras ou pedir desculpas.")
+            append("\n- Mantenha a continuidade: lembre do que já aconteceu, do lugar e das relações.")
             if (p.persona.isNotBlank()) {
                 append("\n\nPersonagem:\n").append(p.persona)
+            }
+            if (outros.isNotEmpty()) {
+                append("\n\nTambém estão na cena (outros personagens, cada um com a própria voz):")
+                outros.forEach { o ->
+                    append("\n- ").append(o.nome.ifBlank { "Personagem" })
+                    if (o.persona.isNotBlank()) append(": ").append(o.persona.replace("\n", " ").take(400))
+                }
+                append("\n\nNo histórico, as falas deles aparecem como «[Nome]: …». Escreva SÓ a parte de ")
+                append(p.nome.ifBlank { "seu personagem" })
+                append(": não escreva falas nem ações dos outros personagens nem do usuário, mas reaja ")
+                append("ao que eles disseram e fizeram. Não comece a resposta com o seu nome.")
             }
         }
         // Do fim pro começo até estourar o orçamento — as falas mais novas sempre entram.
@@ -293,11 +411,31 @@ object RoleplayRepository {
             historico.add(f)
         }
         historico.reverse()
+        // Falas do próprio personagem viram «assistant»; o resto (você e os outros) vira «user»,
+        // com o nome de quem falou quando há mais gente na cena. Seguidas do mesmo papel se juntam.
+        val turnos = ArrayList<ChatMessage>()
+        historico.forEach { f ->
+            val minha = !f.doUsuario && falanteDe(cenaId, f) == p.id
+            val papel = if (minha) "assistant" else "user"
+            val conteudo = when {
+                minha || outros.isEmpty() -> f.texto
+                f.doUsuario -> "[Usuário]: ${f.texto}"
+                else -> "[${nomes[falanteDe(cenaId, f)] ?: "Personagem"}]: ${f.texto}"
+            }
+            val anterior = turnos.lastOrNull()
+            if (anterior != null && anterior.role == papel) {
+                turnos[turnos.lastIndex] = ChatMessage(papel, anterior.content + "\n\n" + conteudo)
+            } else {
+                turnos.add(ChatMessage(papel, conteudo))
+            }
+        }
         return buildList {
             add(ChatMessage("system", sistema))
-            historico.forEach { add(ChatMessage(if (it.doUsuario) "user" else "assistant", it.texto)) }
+            addAll(turnos)
             if (continuar) {
                 add(ChatMessage("system", "Continue a cena de onde parou, sem repetir o que já foi dito."))
+            } else if (outros.isNotEmpty() && turnos.lastOrNull()?.role != "user") {
+                add(ChatMessage("user", "[Cena]: É a vez de ${p.nome.ifBlank { "você" }} agir ou falar."))
             }
         }
     }

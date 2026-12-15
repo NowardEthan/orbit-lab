@@ -33,6 +33,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AlertDialog
@@ -50,6 +52,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -441,21 +448,29 @@ private fun ConversaRoleplay(id: String, onBack: () -> Unit, onEditar: () -> Uni
     val conversas by RoleplayRepository.conversas.collectAsState()
     val gerando by RoleplayRepository.gerando.collectAsState()
     val erro by RoleplayRepository.erro.collectAsState()
+    val elencoIds by RoleplayRepository.elenco.collectAsState()
     val p = personagens.firstOrNull { it.id == id }
     val falas = conversas[id].orEmpty()
+    // Elenco da cena (principal + convidados) — recalcula quando muda o elenco ou um personagem.
+    val elenco = remember(personagens, elencoIds, id) { RoleplayRepository.elencoDe(id) }
+    val nomePorId = remember(personagens) { personagens.associate { it.id to it.nome } }
     val gerandoAqui = gerando?.personagemId == id
+    val falanteAgora = gerando?.falanteId?.let { nomePorId[it] }
     val ocupado = gerando != null
     var texto by remember { mutableStateOf("") }
+    var elencoAberto by remember { mutableStateOf(false) }
     var falaApagar by remember { mutableStateOf<RoleplayRepository.Fala?>(null) }
     var confirmarRecomecar by remember { mutableStateOf(false) }
     val lista = rememberLazyListState()
 
+    // Sempre no fim da cena: ao chegar fala nova e enquanto o personagem escreve.
     LaunchedEffect(falas.size, gerandoAqui) {
-        val total = falas.size + if (gerandoAqui) 1 else 0
+        val total = lista.layoutInfo.totalItemsCount
         if (total > 0) lista.animateScrollToItem(total - 1)
     }
     LaunchedEffect(gerando?.texto?.length) {
-        if (gerandoAqui) lista.scrollToItem(falas.size, Int.MAX_VALUE / 2)
+        val total = lista.layoutInfo.totalItemsCount
+        if (gerandoAqui && total > 0) lista.scrollToItem(total - 1, Int.MAX_VALUE / 2)
     }
     LaunchedEffect(id) { RoleplayRepository.limparErro() }
 
@@ -464,30 +479,43 @@ private fun ConversaRoleplay(id: String, onBack: () -> Unit, onEditar: () -> Uni
             .fillMaxSize()
             .imePadding(),
     ) {
-        Cabecalho(titulo = p?.nome ?: "Personagem", subtitulo = "Roleplay privado", onBack = onBack) {
-            IconButton(onClick = { confirmarRecomecar = true }) {
-                Icon(Icons.Rounded.Refresh, contentDescription = "Recomeçar conversa", tint = OrbitTokens.textHiN)
-            }
-            IconButton(onClick = onEditar) {
-                Icon(Icons.Rounded.Settings, contentDescription = "Editar personagem", tint = OrbitTokens.textHiN)
-            }
-        }
+        CabecalhoCena(
+            elenco = elenco.map { it.nome }.ifEmpty { listOf(p?.nome ?: "Personagem") },
+            escrevendo = if (gerandoAqui) falanteAgora.orEmpty() else null,
+            onBack = onBack,
+            onElenco = { elencoAberto = true },
+            onRecomecar = { confirmarRecomecar = true },
+            onEditar = onEditar,
+        )
+        Box(Modifier.weight(1f)) {
         LazyColumn(
             state = lista,
-            modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(horizontal = OrbitMetrics.pagePadding, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = OrbitMetrics.pagePadding, end = OrbitMetrics.pagePadding, top = 20.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
+            if (p != null) {
+                item(key = "abertura") { AberturaCena(p.nome, p.persona, elenco.drop(1).map { it.nome }) }
+            }
             items(falas, key = { it.id }) { f ->
                 FalaRp(
                     texto = f.texto,
                     doUsuario = f.doUsuario,
+                    nome = if (f.doUsuario) null else nomePorId[f.falanteId ?: id] ?: p?.nome,
                     onLongClick = { if (!ocupado) falaApagar = f },
                 )
             }
             if (gerandoAqui) {
                 item(key = "gerando") {
-                    FalaRp(texto = gerando?.texto.orEmpty().ifBlank { "…" }, doUsuario = false, onLongClick = {})
+                    val parcial = gerando?.texto.orEmpty()
+                    if (parcial.isBlank()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            RotuloPersonagem(falanteAgora ?: p?.nome.orEmpty())
+                            PontosEscrevendo()
+                        }
+                    } else {
+                        FalaRp(texto = parcial, doUsuario = false, nome = falanteAgora ?: p?.nome, onLongClick = {})
+                    }
                 }
             }
             if (!ocupado && falas.lastOrNull()?.doUsuario == false) {
@@ -503,15 +531,40 @@ private fun ConversaRoleplay(id: String, onBack: () -> Unit, onEditar: () -> Uni
                     Chip("Responder") { RoleplayRepository.refazer(id) }
                 }
             }
+            // Com mais gente na cena: escolha quem fala agora, sem precisar escrever nada.
+            if (!ocupado && elenco.size > 1) {
+                item(key = "vez") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Passar a vez para", color = OrbitTokens.textLowN, fontSize = 12.sp)
+                        Row(
+                            Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            elenco.forEach { m ->
+                                Chip(m.nome.ifBlank { "Personagem" }) { RoleplayRepository.falar(id, m.id) }
+                            }
+                        }
+                    }
+                }
+            }
             if (erro != null) {
                 item(key = "erro") {
                     Text(erro.orEmpty(), color = Color(0xFFE8968A), fontSize = 13.sp)
                 }
             }
         }
+        // Véu no alto: as falas somem suavemente sob o cabeçalho, como cena e não como lista.
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(28.dp)
+                .background(Brush.verticalGradient(listOf(OrbitTokens.graphiteBg, Color.Transparent))),
+        )
+        }
         ComposerRp(
             texto = texto,
             onTexto = { texto = it },
+            dica = "Sua fala, ou *uma ação*…",
             gerando = gerandoAqui,
             habilitado = !ocupado || gerandoAqui,
             onEnviar = {
@@ -519,6 +572,15 @@ private fun ConversaRoleplay(id: String, onBack: () -> Unit, onEditar: () -> Uni
                 texto = ""
             },
             onParar = { RoleplayRepository.parar() },
+        )
+    }
+
+    if (elencoAberto) {
+        DialogoElenco(
+            cenaId = id,
+            todos = personagens,
+            noElenco = elenco.map { it.id }.toSet(),
+            onFechar = { elencoAberto = false },
         )
     }
 
@@ -559,20 +621,229 @@ private fun ConversaRoleplay(id: String, onBack: () -> Unit, onEditar: () -> Uni
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FalaRp(texto: String, doUsuario: Boolean, onLongClick: () -> Unit) {
-    Box(Modifier.fillMaxWidth(), contentAlignment = if (doUsuario) Alignment.CenterEnd else Alignment.CenterStart) {
-        val forma = RoundedCornerShape(20.dp)
-        Text(
-            texto,
-            color = OrbitTokens.textHiN,
-            fontSize = 16.sp,
-            lineHeight = 24.sp,
-            modifier = Modifier
-                .then(if (doUsuario) Modifier.widthIn(max = 320.dp) else Modifier.fillMaxWidth())
-                .clip(forma)
-                .then(if (doUsuario) Modifier.background(OrbitTokens.graphiteRaised) else Modifier)
-                .combinedClickable(onClick = {}, onLongClick = onLongClick)
-                .padding(horizontal = if (doUsuario) 14.dp else 2.dp, vertical = if (doUsuario) 10.dp else 2.dp),
+private fun FalaRp(texto: String, doUsuario: Boolean, onLongClick: () -> Unit, nome: String? = null) {
+    if (doUsuario) {
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+            val forma = RoundedCornerShape(topStart = 20.dp, topEnd = 6.dp, bottomStart = 20.dp, bottomEnd = 20.dp)
+            TextoCena(
+                texto,
+                cor = OrbitTokens.textHiN,
+                tamanho = 15,
+                modifier = Modifier
+                    .widthIn(max = 320.dp)
+                    .clip(forma)
+                    .background(OrbitTokens.graphiteRaised)
+                    .combinedClickable(onClick = {}, onLongClick = onLongClick)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            )
+        }
+    } else {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .combinedClickable(onClick = {}, onLongClick = onLongClick),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (!nome.isNullOrBlank()) RotuloPersonagem(nome)
+            TextoCena(texto, modifier = Modifier.padding(end = 4.dp))
+        }
+    }
+}
+
+/** Nome do personagem em versalete, como numa peça. */
+@Composable
+private fun RotuloPersonagem(nome: String) {
+    Text(
+        nome.uppercase(),
+        color = CoresCena.Perola.copy(alpha = 0.7f),
+        fontSize = 11.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 1.4.sp,
+    )
+}
+
+/** Topo imersivo: monogramas do elenco, nomes e quem está escrevendo. */
+@Composable
+private fun CabecalhoCena(
+    elenco: List<String>,
+    escrevendo: String?,
+    onBack: () -> Unit,
+    onElenco: () -> Unit,
+    onRecomecar: () -> Unit,
+    onEditar: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onBack) {
+            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Voltar", tint = OrbitTokens.textHiN)
+        }
+        // Monogramas sobrepostos (até três), como um elenco.
+        Box {
+            elenco.take(3).forEachIndexed { i, nome ->
+                Box(Modifier.padding(start = (i * 22).dp)) { MonogramaPersonagem(nome, tamanho = 38) }
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                juntarNomes(elenco),
+                color = OrbitTokens.textHiN,
+                fontSize = 17.sp,
+                fontFamily = FontFamily.Serif,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                when {
+                    escrevendo == null -> if (elenco.size > 1) "${elenco.size} em cena" else "em cena"
+                    escrevendo.isBlank() || elenco.size == 1 -> "escrevendo…"
+                    else -> "$escrevendo está escrevendo…"
+                },
+                color = if (escrevendo != null) CoresCena.Perola else OrbitTokens.textLowN,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        IconButton(onClick = onElenco) {
+            Icon(Icons.Rounded.GroupAdd, contentDescription = "Elenco da cena", tint = OrbitTokens.textMidN)
+        }
+        IconButton(onClick = onRecomecar) {
+            Icon(Icons.Rounded.Refresh, contentDescription = "Recomeçar conversa", tint = OrbitTokens.textMidN)
+        }
+        IconButton(onClick = onEditar) {
+            Icon(Icons.Rounded.Settings, contentDescription = "Editar personagem", tint = OrbitTokens.textMidN)
+        }
+    }
+}
+
+private fun juntarNomes(nomes: List<String>): String {
+    val n = nomes.map { it.ifBlank { "Personagem" } }
+    return when (n.size) {
+        0 -> "Personagem"
+        1 -> n[0]
+        else -> n.dropLast(1).joinToString(", ") + " e " + n.last()
+    }
+}
+
+/** Quem está na cena: marca e desmarca personagens (o principal fica sempre). */
+@Composable
+private fun DialogoElenco(
+    cenaId: String,
+    todos: List<RoleplayRepository.Personagem>,
+    noElenco: Set<String>,
+    onFechar: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onFechar,
+        containerColor = OrbitTokens.graphiteRaised,
+        title = { Text("Elenco da cena", color = OrbitTokens.textHiN) },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (todos.size <= 1) {
+                    Text(
+                        "Crie outros personagens na lista para trazê-los para esta cena.",
+                        color = OrbitTokens.textMidN,
+                        fontSize = 14.sp,
+                    )
+                }
+                todos.forEach { m ->
+                    val principal = m.id == cenaId
+                    val marcado = principal || m.id in noElenco
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .orbitPressable(enabled = !principal) {
+                                if (marcado) {
+                                    RoleplayRepository.removerDoElenco(cenaId, m.id)
+                                } else {
+                                    RoleplayRepository.adicionarAoElenco(cenaId, m.id)
+                                }
+                            }
+                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        MonogramaPersonagem(m.nome, tamanho = 32)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(m.nome.ifBlank { "Sem nome" }, color = OrbitTokens.textHiN, fontSize = 15.sp)
+                            if (principal) Text("principal", color = OrbitTokens.textLowN, fontSize = 12.sp)
+                        }
+                        androidx.compose.material3.Checkbox(
+                            checked = marcado,
+                            enabled = !principal,
+                            onCheckedChange = { liga ->
+                                if (liga) {
+                                    RoleplayRepository.adicionarAoElenco(cenaId, m.id)
+                                } else {
+                                    RoleplayRepository.removerDoElenco(cenaId, m.id)
+                                }
+                            },
+                            colors = androidx.compose.material3.CheckboxDefaults.colors(
+                                checkedColor = CoresCena.Perola,
+                                checkmarkColor = OrbitTokens.graphiteBg,
+                                uncheckedColor = OrbitTokens.textLowN,
+                            ),
+                        )
+                    }
+                }
+                Text(
+                    "Quem entra fala com a própria persona e vê a cena toda. Cite o nome na sua fala " +
+                        "para escolher quem responde, ou passe a vez pelos botões embaixo da conversa.",
+                    color = OrbitTokens.textLowN,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onFechar) { Text("Pronto", color = OrbitTokens.textHiN) }
+        },
+    )
+}
+
+/** Abertura da cena: monograma grande, nome em serifa e um trecho da persona. */
+@Composable
+private fun AberturaCena(nome: String, persona: String, convidados: List<String> = emptyList()) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(bottom = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        MonogramaPersonagem(nome, tamanho = 64)
+        Text(nome, color = OrbitTokens.textHiN, fontSize = 22.sp, fontFamily = FontFamily.Serif)
+        if (convidados.isNotEmpty()) {
+            Text("com " + juntarNomes(convidados), color = OrbitTokens.textMidN, fontSize = 13.sp)
+        }
+        if (persona.isNotBlank()) {
+            Text(
+                persona.lines().firstOrNull { it.isNotBlank() }.orEmpty().take(160),
+                color = OrbitTokens.textLowN,
+                fontSize = 13.sp,
+                lineHeight = 19.sp,
+                fontStyle = FontStyle.Italic,
+                textAlign = TextAlign.Center,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Box(
+            Modifier
+                .padding(top = 6.dp)
+                .width(120.dp)
+                .height(1.dp)
+                .background(Brush.horizontalGradient(listOf(Color.Transparent, OrbitTokens.graphiteHair, Color.Transparent))),
         )
     }
 }
@@ -596,6 +867,7 @@ private fun Chip(texto: String, onClick: () -> Unit) {
 private fun ComposerRp(
     texto: String,
     onTexto: (String) -> Unit,
+    dica: String = "Sua fala…",
     gerando: Boolean,
     habilitado: Boolean,
     onEnviar: () -> Unit,
@@ -623,7 +895,7 @@ private fun ComposerRp(
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
             decorationBox = { campo ->
                 Box(contentAlignment = Alignment.CenterStart) {
-                    if (texto.isEmpty()) Text("Sua fala…", color = OrbitTokens.textMidN, fontSize = 16.sp)
+                    if (texto.isEmpty()) Text(dica, color = OrbitTokens.textMidN, fontSize = 16.sp)
                     campo()
                 }
             },
