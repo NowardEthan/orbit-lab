@@ -552,14 +552,14 @@ object RoleplayRepository {
         return "Direção para esta resposta (siga sem mencionar):\n- " + partes.joinToString("\n- ")
     }
 
-    private fun primeiraFrase(texto: String): String? {
+    internal fun primeiraFrase(texto: String): String? {
         val limpa = texto.trimStart('*', '_', ' ', '"', '“', '>').take(80)
         val palavras = limpa.split(Regex("\\s+")).take(5).joinToString(" ").trim()
         return palavras.takeIf { it.length >= 8 }
     }
 
     /** Sequências de 4 palavras que aparecem em 2+ respostas diferentes do mesmo personagem. */
-    private fun expressoesBatidas(respostas: List<String>): List<String> {
+    internal fun expressoesBatidas(respostas: List<String>): List<String> {
         if (respostas.size < 2) return emptyList()
         val contagem = HashMap<String, Int>()
         respostas.forEach { r ->
@@ -771,23 +771,34 @@ object RoleplayRepository {
 
     /** Formato atual: «NOME: …», «PERSONA:», «SAUDAÇÃO:» (tolera markdown e acentos faltando). */
     private fun porRotulos(bloco: String): Rascunho? {
-        val rotulo = Regex(
-            "^[\\s>*#_-]*(nome|persona|sauda[cç][aã]o)[*_\\s]*:[*_]*[ \\t]*",
-            setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE),
-        )
-        val achados = rotulo.findAll(bloco).toList()
-        if (achados.isEmpty()) return null
-        val partes = HashMap<String, String>()
-        achados.forEachIndexed { i, m ->
-            val fim = achados.getOrNull(i + 1)?.range?.first ?: bloco.length
-            val chave = m.groupValues[1].lowercase().let { if (it.startsWith("sauda")) "saudacao" else it }
-            if (chave !in partes) partes[chave] = bloco.substring(m.range.last + 1, fim).trim()
-        }
+        val partes = rotulos(bloco, mapOf("nome" to "nome", "persona" to "persona", "sauda[cçÇ][aãÃ]o" to "saudacao"))
+        if (partes.isEmpty()) return null
         return Rascunho(
             nome = partes["nome"].orEmpty().lineSequence().firstOrNull().orEmpty().trim('*', '_', ' ', '"'),
             persona = partes["persona"].orEmpty(),
             saudacao = partes["saudacao"].orEmpty(),
         )
+    }
+
+    /**
+     * Lê um texto em seções «RÓTULO: conteúdo» (rótulo no começo da linha, com ou sem markdown).
+     * [chaves] = padrão do rótulo (regex sem grupos) → nome da seção.
+     */
+    internal fun rotulos(bloco: String, chaves: Map<String, String>): Map<String, String> {
+        val rotulo = Regex(
+            "^[\\s>*#_-]*(" + chaves.keys.joinToString("|") + ")[*_\\s]*:[*_]*[ \\t]*",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE),
+        )
+        val achados = rotulo.findAll(bloco).toList()
+        val partes = HashMap<String, String>()
+        achados.forEachIndexed { i, m ->
+            val fim = achados.getOrNull(i + 1)?.range?.first ?: bloco.length
+            val nome = chaves.entries.firstOrNull { (padrao, _) ->
+                Regex(padrao, RegexOption.IGNORE_CASE).matches(m.groupValues[1])
+            }?.value ?: return@forEachIndexed
+            if (nome !in partes) partes[nome] = bloco.substring(m.range.last + 1, fim).trim()
+        }
+        return partes
     }
 
     /** Formato antigo (JSON), pra fichas que já estavam na conversa. */

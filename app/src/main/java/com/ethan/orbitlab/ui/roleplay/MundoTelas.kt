@@ -1,0 +1,613 @@
+package com.ethan.orbitlab.ui.roleplay
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.ethan.orbitlab.data.roleplay.MundoRepository
+import com.ethan.orbitlab.data.roleplay.RoleplayRepository
+import com.ethan.orbitlab.ui.theme.OrbitMetrics
+import com.ethan.orbitlab.ui.theme.OrbitTokens
+import com.ethan.orbitlab.ui.theme.orbitPressable
+import kotlinx.coroutines.launch
+
+// ───────────── Lista (seção «Mundos») ─────────────
+
+/** Cartões dos mundos no topo da lista do Roleplay. */
+internal fun LazyListScope.secaoMundos(
+    mundos: List<MundoRepository.Mundo>,
+    memorias: Map<String, MundoRepository.Memoria>,
+    onAbrir: (String) -> Unit,
+    onEditar: (String) -> Unit,
+    onNovo: () -> Unit,
+) {
+    item(key = "titulo-mundos") {
+        Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            TituloSecao("Mundos")
+            Text(
+                "Uma sessão com narrador: vários personagens, lugares e o mundo reagindo a você.",
+                color = OrbitTokens.textLowN,
+                fontSize = 12.sp,
+            )
+        }
+    }
+    items(mundos, key = { "mundo-" + it.id }) { m ->
+        val mem = memorias[m.id]
+        Cartao(onClick = { onAbrir(m.id) }, onLongClick = { onEditar(m.id) }) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Public, contentDescription = null, tint = Perola, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    m.titulo.ifBlank { "Mundo sem nome" },
+                    color = OrbitTokens.textHiN,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            val linha = mem?.local?.takeIf { it.isNotBlank() } ?: m.premissa
+            if (linha.isNotBlank()) {
+                Text(linha, color = OrbitTokens.textMidN, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+    item(key = "novo-mundo") {
+        Cartao(onClick = onNovo) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Add, contentDescription = null, tint = Perola, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+                Text("Novo mundo", color = OrbitTokens.textHiN, fontSize = 15.sp)
+            }
+        }
+    }
+    item(key = "titulo-personagens") {
+        Column(Modifier.padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            TituloSecao("Personagens")
+            Text("Conversa direta com um personagem (ou alguns).", color = OrbitTokens.textLowN, fontSize = 12.sp)
+        }
+    }
+}
+
+// ───────────── Editor ─────────────
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun EditorMundo(id: String?, onBack: () -> Unit, onSalvo: (String) -> Unit) {
+    val existente = remember(id) { MundoRepository.mundos.value.firstOrNull { it.id == id } }
+    val biblioteca by RoleplayRepository.personagens.collectAsState()
+    var ideia by remember { mutableStateOf("") }
+    var titulo by remember { mutableStateOf(existente?.titulo.orEmpty()) }
+    var premissa by remember { mutableStateOf(existente?.premissa.orEmpty()) }
+    var voce by remember { mutableStateOf(existente?.voce.orEmpty()) }
+    var abertura by remember { mutableStateOf(existente?.abertura.orEmpty()) }
+    var elenco by remember { mutableStateOf(existente?.elenco.orEmpty().toSet()) }
+    var desenvolvendo by remember { mutableStateOf(false) }
+    var aviso by remember { mutableStateOf<String?>(null) }
+    var confirmarApagar by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    BackHandler(onBack = onBack)
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .imePadding()
+            .verticalScroll(rememberScrollState()),
+    ) {
+        Cabecalho(if (existente == null) "Novo mundo" else "Editar mundo", null, onBack)
+        Column(
+            Modifier.padding(horizontal = OrbitMetrics.pagePadding, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            // Atalho: escreve a ideia solta e a IA monta o resto.
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(OrbitTokens.graphiteSurf)
+                    .border(1.dp, OrbitTokens.graphiteHair, RoundedCornerShape(18.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text("Desenvolver com a IA", color = OrbitTokens.textHiN, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    "Escreve a ideia do jeito que vier (lugar, época, clima, quem você é) e a IA preenche os campos abaixo.",
+                    color = OrbitTokens.textMidN,
+                    fontSize = 13.sp,
+                )
+                Campo("Ideia", ideia, { ideia = it }, "Ex.: república de estudantes em Curitiba, primeiro semestre", linhas = 3)
+                BotaoPilula(if (desenvolvendo) "Desenvolvendo…" else "Desenvolver", cheio = false) {
+                    if (desenvolvendo || ideia.isBlank()) return@BotaoPilula
+                    desenvolvendo = true
+                    aviso = null
+                    scope.launch {
+                        MundoRepository.desenvolver(ideia, voce)
+                            .onSuccess { r ->
+                                if (r.titulo.isNotBlank()) titulo = r.titulo
+                                premissa = r.premissa
+                                if (r.voce.isNotBlank()) voce = r.voce
+                                if (r.abertura.isNotBlank()) abertura = r.abertura
+                                aviso = "Pronto. Ajuste o que quiser e salve."
+                            }
+                            .onFailure { aviso = it.message ?: "Não deu certo. Tenta de novo." }
+                        desenvolvendo = false
+                    }
+                }
+                aviso?.let { Text(it, color = OrbitTokens.textMidN, fontSize = 13.sp) }
+            }
+            Campo("Nome do mundo", titulo, { titulo = it }, "Ex.: Rua Augusta, 2026")
+            Campo(
+                "Premissa",
+                premissa,
+                { premissa = it },
+                "Cenário, época, tom, regras, lugares, quem vive ali, o que está acontecendo",
+                linhas = 7,
+            )
+            Campo("Quem é você aqui", voce, { voce = it }, "Seu personagem: nome, idade, o que faz, situação", linhas = 3)
+            Campo("Abertura (opcional)", abertura, { abertura = it }, "A primeira cena. Vazio = o narrador cria", linhas = 4)
+            if (biblioteca.isNotEmpty()) {
+                TituloSecao("Personagens seus que vivem aqui")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    biblioteca.forEach { p ->
+                        val marcado = p.id in elenco
+                        val forma = RoundedCornerShape(99.dp)
+                        Text(
+                            p.nome.ifBlank { "Personagem" },
+                            color = if (marcado) Color(0xFF111112) else OrbitTokens.textHiN,
+                            fontSize = 13.sp,
+                            modifier = Modifier
+                                .clip(forma)
+                                .then(if (marcado) Modifier.background(Perola) else Modifier.border(1.dp, OrbitTokens.graphiteHair, forma))
+                                .orbitPressable(onClick = { elenco = if (marcado) elenco - p.id else elenco + p.id })
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+                Text(
+                    "O narrador traz eles pra história quando fizer sentido. O resto do povo ele inventa.",
+                    color = OrbitTokens.textLowN,
+                    fontSize = 12.sp,
+                )
+            }
+            BotaoPilula("Salvar", cheio = true) {
+                if (titulo.isBlank() && premissa.isBlank()) return@BotaoPilula
+                onSalvo(MundoRepository.salvarMundo(id, titulo, premissa, voce, abertura, elenco.toList()))
+            }
+            if (existente != null) {
+                BotaoPilula("Apagar mundo", cheio = false) { confirmarApagar = true }
+            }
+        }
+    }
+    if (confirmarApagar && existente != null) {
+        AlertDialog(
+            onDismissRequest = { confirmarApagar = false },
+            containerColor = OrbitTokens.graphiteRaised,
+            title = { Text("Apagar ${existente.titulo.ifBlank { "este mundo" }}?", color = OrbitTokens.textHiN) },
+            text = { Text("O mundo, a história e a memória somem deste celular.", color = OrbitTokens.textMidN) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmarApagar = false
+                    MundoRepository.apagarMundo(existente.id)
+                    onBack()
+                }) { Text("Apagar", color = Color(0xFFE8968A)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmarApagar = false }) { Text("Cancelar", color = OrbitTokens.textHiN) }
+            },
+        )
+    }
+}
+
+// ───────────── Sessão ─────────────
+
+@Composable
+internal fun SessaoMundo(id: String, onBack: () -> Unit, onEditar: () -> Unit, onMemoria: () -> Unit) {
+    val mundos by MundoRepository.mundos.collectAsState()
+    val sessoes by MundoRepository.sessoes.collectAsState()
+    val memorias by MundoRepository.memorias.collectAsState()
+    val gerando by MundoRepository.gerando.collectAsState()
+    val lembrando by MundoRepository.lembrando.collectAsState()
+    val erro by MundoRepository.erro.collectAsState()
+    val mundo = mundos.firstOrNull { it.id == id }
+    val falas = sessoes[id].orEmpty()
+    val local = memorias[id]?.local.orEmpty()
+    val aqui = gerando?.mundoId == id
+    val ocupado = gerando != null
+    var texto by remember { mutableStateOf("") }
+    var falaApagar by remember { mutableStateOf<RoleplayRepository.Fala?>(null) }
+    var confirmarRecomecar by remember { mutableStateOf(false) }
+    val lista = rememberLazyListState()
+
+    LaunchedEffect(falas.size, aqui) {
+        val total = lista.layoutInfo.totalItemsCount
+        if (total > 0) lista.animateScrollToItem(total - 1)
+    }
+    LaunchedEffect(gerando?.texto?.length) {
+        val total = lista.layoutInfo.totalItemsCount
+        if (aqui && total > 0) lista.scrollToItem(total - 1, Int.MAX_VALUE / 2)
+    }
+    LaunchedEffect(id) { MundoRepository.limparErro() }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .imePadding(),
+    ) {
+        CabecalhoMundo(
+            titulo = mundo?.titulo?.ifBlank { "Mundo" } ?: "Mundo",
+            status = when {
+                aqui -> "narrando…"
+                id in lembrando -> "guardando na memória…"
+                local.isNotBlank() -> local
+                else -> "com narrador"
+            },
+            ativo = aqui,
+            onBack = onBack,
+            onMemoria = onMemoria,
+            onEditar = onEditar,
+            onRecomecar = { confirmarRecomecar = true },
+        )
+        Box(Modifier.weight(1f)) {
+            LazyColumn(
+                state = lista,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = OrbitMetrics.pagePadding, end = OrbitMetrics.pagePadding, top = 20.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
+            ) {
+                if (mundo != null && falas.isEmpty() && !aqui) {
+                    item(key = "inicio") {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Text(
+                                mundo.titulo.ifBlank { "Mundo" },
+                                color = OrbitTokens.textHiN,
+                                fontSize = 24.sp,
+                                fontFamily = FontFamily.Serif,
+                            )
+                            if (mundo.premissa.isNotBlank()) {
+                                Text(mundo.premissa, color = OrbitTokens.textMidN, fontSize = 14.sp, lineHeight = 21.sp, maxLines = 8, overflow = TextOverflow.Ellipsis)
+                            }
+                            Chip("Começar") { MundoRepository.comecar(id) }
+                        }
+                    }
+                }
+                items(falas, key = { it.id }) { f ->
+                    if (f.doUsuario) {
+                        FalaRp(texto = f.texto, doUsuario = true, onLongClick = { if (!ocupado) falaApagar = f })
+                    } else {
+                        Narracao(f.texto, onLongClick = { if (!ocupado) falaApagar = f })
+                    }
+                }
+                if (aqui) {
+                    item(key = "gerando") {
+                        val parcial = gerando?.texto.orEmpty()
+                        if (parcial.isBlank()) PontosEscrevendo() else Narracao(parcial, onLongClick = {})
+                    }
+                }
+                if (!ocupado && falas.isNotEmpty()) {
+                    item(key = "acoes") {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (falas.last().doUsuario) {
+                                Chip("Narrar") { MundoRepository.refazer(id) }
+                            } else {
+                                Chip("Refazer") { MundoRepository.refazer(id) }
+                                Chip("Esperar e observar") { MundoRepository.continuar(id) }
+                            }
+                        }
+                    }
+                }
+                if (erro != null) {
+                    item(key = "erro") { Text(erro.orEmpty(), color = Color(0xFFE8968A), fontSize = 13.sp) }
+                }
+            }
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(28.dp)
+                    .background(Brush.verticalGradient(listOf(OrbitTokens.graphiteBg, Color.Transparent))),
+            )
+        }
+        ComposerRp(
+            texto = texto,
+            onTexto = { texto = it },
+            dica = "O que você faz ou diz…",
+            gerando = aqui,
+            habilitado = !ocupado || aqui,
+            onEnviar = {
+                MundoRepository.enviar(id, texto)
+                texto = ""
+            },
+            onParar = { MundoRepository.parar() },
+        )
+    }
+
+    falaApagar?.let { f ->
+        AlertDialog(
+            onDismissRequest = { falaApagar = null },
+            containerColor = OrbitTokens.graphiteRaised,
+            title = { Text("Apagar este trecho?", color = OrbitTokens.textHiN) },
+            confirmButton = {
+                TextButton(onClick = {
+                    MundoRepository.apagarFala(id, f.id)
+                    falaApagar = null
+                }) { Text("Apagar", color = Color(0xFFE8968A)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { falaApagar = null }) { Text("Cancelar", color = OrbitTokens.textHiN) }
+            },
+        )
+    }
+    if (confirmarRecomecar) {
+        AlertDialog(
+            onDismissRequest = { confirmarRecomecar = false },
+            containerColor = OrbitTokens.graphiteRaised,
+            title = { Text("Recomeçar a sessão?", color = OrbitTokens.textHiN) },
+            text = {
+                Text(
+                    "Apaga a história e a memória deste mundo e volta pra abertura. O mundo em si continua.",
+                    color = OrbitTokens.textMidN,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmarRecomecar = false
+                    MundoRepository.recomecar(id)
+                }) { Text("Recomeçar", color = Color(0xFFE8968A)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmarRecomecar = false }) { Text("Cancelar", color = OrbitTokens.textHiN) }
+            },
+        )
+    }
+}
+
+@Composable
+private fun CabecalhoMundo(
+    titulo: String,
+    status: String,
+    ativo: Boolean,
+    onBack: () -> Unit,
+    onMemoria: () -> Unit,
+    onEditar: () -> Unit,
+    onRecomecar: () -> Unit,
+) {
+    var menu by remember { mutableStateOf(false) }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onBack) {
+            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Voltar", tint = OrbitTokens.textHiN)
+        }
+        Box(
+            Modifier
+                .size(38.dp)
+                .clip(CircleShape)
+                .background(OrbitTokens.graphiteRaised)
+                .border(1.dp, OrbitTokens.graphiteHair, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Rounded.Public, contentDescription = null, tint = Perola, modifier = Modifier.size(20.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                titulo,
+                color = OrbitTokens.textHiN,
+                fontSize = 17.sp,
+                fontFamily = FontFamily.Serif,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                status,
+                color = if (ativo) CoresCena.Perola else OrbitTokens.textLowN,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Box {
+            IconButton(onClick = { menu = true }) {
+                Icon(Icons.Rounded.MoreVert, contentDescription = "Opções do mundo", tint = OrbitTokens.textHiN)
+            }
+            androidx.compose.material3.DropdownMenu(
+                expanded = menu,
+                onDismissRequest = { menu = false },
+                containerColor = OrbitTokens.graphiteRaised,
+                shape = RoundedCornerShape(18.dp),
+            ) {
+                ItemMenuCena(Icons.Rounded.Psychology, "Memória do mundo") { menu = false; onMemoria() }
+                ItemMenuCena(Icons.Rounded.Settings, "Editar mundo") { menu = false; onEditar() }
+                ItemMenuCena(Icons.Rounded.Refresh, "Recomeçar a sessão") { menu = false; onRecomecar() }
+            }
+        }
+    }
+}
+
+// ───────────── Narração: texto do narrador + falas de cada personagem ─────────────
+
+private sealed interface Trecho {
+    data class Narrado(val texto: String) : Trecho
+    data class Dito(val nome: String, val texto: String) : Trecho
+}
+
+/** «**Nome:** fala» ou «**Nome**: fala». */
+private val falaNegrito = Regex("^\\s*\\*\\*([^*\\n]{1,40}?):?\\*\\*:?\\s*(.*)$")
+
+/** «Nome: "fala"» sem negrito (só quando a fala começa com aspas ou ação). */
+private val falaSimples = Regex("^\\s*([A-ZÀ-Ý][\\p{L}'.]*(?: [\\p{L}'.]+){0,3}):\\s*([\"“«*].*)$")
+
+private fun trechos(texto: String): List<Trecho> {
+    val saida = mutableListOf<Trecho>()
+    val narrado = StringBuilder()
+    var falaNome: String? = null
+    val fala = StringBuilder()
+    fun fecharFala() {
+        val n = falaNome ?: return
+        if (fala.isNotBlank()) saida += Trecho.Dito(n, fala.toString().trim())
+        falaNome = null
+        fala.clear()
+    }
+    fun fecharNarrado() {
+        if (narrado.isNotBlank()) saida += Trecho.Narrado(narrado.toString().trim())
+        narrado.clear()
+    }
+    texto.replace("\r", "").lines().forEach { linha ->
+        val m = falaNegrito.find(linha) ?: falaSimples.find(linha)
+        when {
+            m != null && m.groupValues[2].isNotBlank() -> {
+                fecharFala()
+                fecharNarrado()
+                falaNome = m.groupValues[1].trim()
+                fala.append(m.groupValues[2])
+            }
+            falaNome != null && linha.isNotBlank() -> fala.append('\n').append(linha)
+            falaNome != null -> fecharFala()
+            else -> narrado.append(linha).append('\n')
+        }
+    }
+    fecharFala()
+    fecharNarrado()
+    return saida
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun Narracao(texto: String, onLongClick: () -> Unit) {
+    val partes = remember(texto) { trechos(texto) }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .combinedClickable(onClick = {}, onLongClick = onLongClick),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        partes.forEach { t ->
+            when (t) {
+                is Trecho.Narrado -> TextoCena(t.texto, cor = CoresCena.Narracao)
+                is Trecho.Dito -> Row {
+                    MonogramaPersonagem(t.nome, tamanho = 30)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        RotuloPersonagem(t.nome)
+                        TextoCena(t.texto, cor = CoresCena.Fala)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ───────────── Memória do mundo ─────────────
+
+@Composable
+internal fun MemoriaMundoTela(id: String, onBack: () -> Unit) {
+    val memorias by MundoRepository.memorias.collectAsState()
+    val lembrando by MundoRepository.lembrando.collectAsState()
+    val erro by MundoRepository.erro.collectAsState()
+    val mem = memorias[id] ?: MundoRepository.Memoria()
+    val ocupado = id in lembrando
+    var resumo by remember(mem) { mutableStateOf(mem.resumo) }
+    var local by remember(mem) { mutableStateOf(mem.local) }
+    var fatos by remember(mem) { mutableStateOf(mem.fatos.joinToString("\n")) }
+    var gente by remember(mem) { mutableStateOf(mem.personagens.joinToString("\n")) }
+    var ganchos by remember(mem) { mutableStateOf(mem.ganchos.joinToString("\n")) }
+    var aviso by remember { mutableStateOf("") }
+    BackHandler(onBack = onBack)
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .imePadding()
+            .verticalScroll(rememberScrollState()),
+    ) {
+        Cabecalho("Memória do mundo", if (ocupado) "Atualizando…" else null, onBack)
+        Column(
+            Modifier.padding(horizontal = OrbitMetrics.pagePadding, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text(
+                "Atualiza sozinha a cada 8 trechos e vai em toda narração. Corrija o que estiver errado. Uma linha por item.",
+                color = OrbitTokens.textLowN,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+            )
+            Campo("Onde você está agora", local, { local = it }, "Lugar, hora, com quem", linhas = 2)
+            Campo("O que aconteceu até aqui", resumo, { resumo = it }, "Ainda vazio", linhas = 5)
+            Campo("Fatos que não podem se perder", fatos, { fatos = it }, "Um por linha", linhas = 5)
+            Campo("Gente que você conhece", gente, { gente = it }, "Nome — quem é e como está com você", linhas = 5)
+            Campo("Fios soltos do narrador", ganchos, { ganchos = it }, "Planos, mistérios, coisas pendentes", linhas = 3)
+            BotaoPilula("Salvar", cheio = true) {
+                MundoRepository.salvarMemoria(
+                    id,
+                    MundoRepository.Memoria(resumo, local, fatos.lines(), gente.lines(), ganchos.lines()),
+                )
+                aviso = "Salvo."
+            }
+            BotaoPilula(if (ocupado) "Atualizando…" else "Atualizar com a sessão agora", cheio = false) {
+                if (!ocupado) {
+                    MundoRepository.atualizarMemoria(id)
+                    aviso = "Lendo a sessão…"
+                }
+            }
+            if (erro != null) Text(erro.orEmpty(), color = Color(0xFFE8968A), fontSize = 13.sp)
+            if (aviso.isNotBlank() && erro == null) Text(aviso, color = OrbitTokens.textMidN, fontSize = 13.sp)
+        }
+    }
+}

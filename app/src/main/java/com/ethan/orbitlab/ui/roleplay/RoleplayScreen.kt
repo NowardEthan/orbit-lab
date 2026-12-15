@@ -79,7 +79,7 @@ import com.ethan.orbitlab.ui.theme.OrbitMetrics
 import com.ethan.orbitlab.ui.theme.OrbitTokens
 import com.ethan.orbitlab.ui.theme.orbitPressable
 
-private val Perola = Color(0xFFE8E4DA)
+internal val Perola = Color(0xFFE8E4DA)
 
 private sealed interface TelaRp {
     data object Lista : TelaRp
@@ -88,6 +88,9 @@ private sealed interface TelaRp {
     data class Criador(val idEditando: String?) : TelaRp
     data class Memoria(val cenaId: String) : TelaRp
     data class Conversa(val id: String) : TelaRp
+    data class EditorMundo(val id: String?) : TelaRp
+    data class Sessao(val id: String) : TelaRp
+    data class MemoriaMundo(val id: String) : TelaRp
 }
 
 /**
@@ -97,7 +100,10 @@ private sealed interface TelaRp {
 @Composable
 fun RoleplayScreen(onBack: () -> Unit) {
     val context = LocalContext.current
-    LaunchedEffect(Unit) { RoleplayRepository.carregar(context) }
+    LaunchedEffect(Unit) {
+        RoleplayRepository.carregar(context)
+        com.ethan.orbitlab.data.roleplay.MundoRepository.carregar(context)
+    }
     var tela by remember { mutableStateOf<TelaRp>(TelaRp.Lista) }
     val voltar: () -> Unit = {
         if (tela == TelaRp.Lista) {
@@ -115,6 +121,9 @@ fun RoleplayScreen(onBack: () -> Unit) {
             onNovo = { tela = TelaRp.Editor(null) },
             onAbrir = { tela = TelaRp.Conversa(it) },
             onEditar = { tela = TelaRp.Editor(it) },
+            onAbrirMundo = { tela = TelaRp.Sessao(it) },
+            onEditarMundo = { tela = TelaRp.EditorMundo(it) },
+            onNovoMundo = { tela = TelaRp.EditorMundo(null) },
         )
         TelaRp.Config -> ConfigRoleplay(onBack = voltar)
         is TelaRp.Editor -> EditorPersonagem(
@@ -134,6 +143,21 @@ fun RoleplayScreen(onBack: () -> Unit) {
             onEditar = { tela = TelaRp.Editor(t.id) },
             onMemoria = { tela = TelaRp.Memoria(t.id) },
         )
+        is TelaRp.EditorMundo -> EditorMundo(
+            id = t.id,
+            onBack = { tela = if (t.id != null) TelaRp.Sessao(t.id) else TelaRp.Lista },
+            onSalvo = { tela = TelaRp.Sessao(it) },
+        )
+        is TelaRp.Sessao -> SessaoMundo(
+            id = t.id,
+            onBack = voltar,
+            onEditar = { tela = TelaRp.EditorMundo(t.id) },
+            onMemoria = { tela = TelaRp.MemoriaMundo(t.id) },
+        )
+        is TelaRp.MemoriaMundo -> MemoriaMundoTela(
+            id = t.id,
+            onBack = { tela = TelaRp.Sessao(t.id) },
+        )
         is TelaRp.Memoria -> MemoriaTela(
             cenaId = t.cenaId,
             onBack = { tela = TelaRp.Conversa(t.cenaId) },
@@ -142,7 +166,7 @@ fun RoleplayScreen(onBack: () -> Unit) {
 }
 
 @Composable
-private fun Cabecalho(titulo: String, subtitulo: String?, onBack: () -> Unit, acoes: @Composable () -> Unit = {}) {
+internal fun Cabecalho(titulo: String, subtitulo: String?, onBack: () -> Unit, acoes: @Composable () -> Unit = {}) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -180,8 +204,13 @@ private fun ListaPersonagens(
     onNovo: () -> Unit,
     onAbrir: (String) -> Unit,
     onEditar: (String) -> Unit,
+    onAbrirMundo: (String) -> Unit,
+    onEditarMundo: (String) -> Unit,
+    onNovoMundo: () -> Unit,
 ) {
     val personagens by RoleplayRepository.personagens.collectAsState()
+    val mundos by com.ethan.orbitlab.data.roleplay.MundoRepository.mundos.collectAsState()
+    val memoriasMundo by com.ethan.orbitlab.data.roleplay.MundoRepository.memorias.collectAsState()
     val temChave by PrefsRepository.roleplayTemChave.collectAsState()
     val modelo by PrefsRepository.roleplayModelo.collectAsState()
     Column(Modifier.fillMaxSize()) {
@@ -211,6 +240,7 @@ private fun ListaPersonagens(
                     }
                 }
             }
+            secaoMundos(mundos, memoriasMundo, onAbrirMundo, onEditarMundo, onNovoMundo)
             items(personagens, key = { it.id }) { p ->
                 Cartao(onClick = { onAbrir(p.id) }, onLongClick = { onEditar(p.id) }) {
                     Text(p.nome.ifBlank { "Sem nome" }, color = OrbitTokens.textHiN, fontSize = 15.sp, fontWeight = FontWeight.Medium)
@@ -231,7 +261,7 @@ private fun ListaPersonagens(
             if (personagens.isNotEmpty()) {
                 item {
                     Text(
-                        "Segure um personagem para editar.",
+                        "Segure um mundo ou personagem para editar.",
                         color = OrbitTokens.textLowN,
                         fontSize = 12.sp,
                         modifier = Modifier.padding(top = 4.dp),
@@ -244,7 +274,7 @@ private fun ListaPersonagens(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Cartao(onClick: () -> Unit, onLongClick: (() -> Unit)? = null, conteudo: @Composable () -> Unit) {
+internal fun Cartao(onClick: () -> Unit, onLongClick: (() -> Unit)? = null, conteudo: @Composable () -> Unit) {
     val forma = RoundedCornerShape(18.dp)
     Column(
         Modifier
@@ -332,7 +362,7 @@ private fun ConfigRoleplay(onBack: () -> Unit) {
 }
 
 @Composable
-private fun Campo(
+internal fun Campo(
     rotulo: String,
     valor: String,
     onMudar: (String) -> Unit,
@@ -368,7 +398,7 @@ private fun Campo(
 }
 
 @Composable
-private fun BotaoPilula(texto: String, cheio: Boolean, onClick: () -> Unit) {
+internal fun BotaoPilula(texto: String, cheio: Boolean, onClick: () -> Unit) {
     val forma = RoundedCornerShape(99.dp)
     Box(
         Modifier
@@ -655,7 +685,7 @@ private fun ConversaRoleplay(id: String, onBack: () -> Unit, onEditar: () -> Uni
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun FalaRp(texto: String, doUsuario: Boolean, onLongClick: () -> Unit, nome: String? = null) {
+internal fun FalaRp(texto: String, doUsuario: Boolean, onLongClick: () -> Unit, nome: String? = null) {
     if (doUsuario) {
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
             val forma = RoundedCornerShape(topStart = 20.dp, topEnd = 6.dp, bottomStart = 20.dp, bottomEnd = 20.dp)
@@ -686,7 +716,7 @@ private fun FalaRp(texto: String, doUsuario: Boolean, onLongClick: () -> Unit, n
 
 /** Nome do personagem em versalete, como numa peça. */
 @Composable
-private fun RotuloPersonagem(nome: String) {
+internal fun RotuloPersonagem(nome: String) {
     Text(
         nome.uppercase(),
         color = CoresCena.Perola.copy(alpha = 0.7f),
@@ -767,7 +797,7 @@ private fun CabecalhoCena(
 }
 
 @Composable
-private fun ItemMenuCena(icone: androidx.compose.ui.graphics.vector.ImageVector, rotulo: String, onClick: () -> Unit) {
+internal fun ItemMenuCena(icone: androidx.compose.ui.graphics.vector.ImageVector, rotulo: String, onClick: () -> Unit) {
     androidx.compose.material3.DropdownMenuItem(
         text = { Text(rotulo, color = OrbitTokens.textHiN, fontSize = 15.sp) },
         leadingIcon = { Icon(icone, contentDescription = null, tint = OrbitTokens.textMidN) },
@@ -903,7 +933,7 @@ private fun AberturaCena(nome: String, persona: String, convidados: List<String>
 }
 
 @Composable
-private fun Chip(texto: String, onClick: () -> Unit) {
+internal fun Chip(texto: String, onClick: () -> Unit) {
     val forma = RoundedCornerShape(99.dp)
     Text(
         texto,
@@ -918,7 +948,7 @@ private fun Chip(texto: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ComposerRp(
+internal fun ComposerRp(
     texto: String,
     onTexto: (String) -> Unit,
     dica: String = "Sua fala…",
@@ -1178,7 +1208,7 @@ private fun MemoriaTela(cenaId: String, onBack: () -> Unit) {
 }
 
 @Composable
-private fun TituloSecao(texto: String) {
+internal fun TituloSecao(texto: String) {
     Text(
         texto.uppercase(),
         color = OrbitTokens.textLowN,
