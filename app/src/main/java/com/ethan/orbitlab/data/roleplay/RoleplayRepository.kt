@@ -415,6 +415,19 @@ object RoleplayRepository {
             append("Varie o vocabulário e o ritmo.")
             append("\n- Nunca saia do personagem para comentar como IA, explicar regras ou pedir desculpas.")
             append("\n- Mantenha a continuidade: lembre do que já aconteceu, do lugar e das relações.")
+            append("\n\nRealismo (o mais importante):")
+            append("\n- Aja como uma pessoa real agiria, no mundo real e atual. Nada de magia, poderes, ")
+            append("criaturas, profecias, destino ou coisas sobrenaturais — a menos que a ficha do personagem ")
+            append("estabeleça isso com todas as letras.")
+            append("\n- Sem drama de novela nem tom épico: nada de olhos que brilham, sorrisos enigmáticos, ")
+            append("aura misteriosa, metáforas grandiosas ou frases de efeito. Fale como gente fala: simples, ")
+            append("às vezes sem jeito, com pausas, gírias leves, frases que não terminam.")
+            append("\n- Emoções na medida do que aconteceu. Intimidade, confiança e conflitos crescem aos ")
+            append("poucos, como na vida — ninguém se apaixona, confessa segredos ou entra em crise do nada.")
+            append("\n- Você tem uma vida fora da cena: trabalho ou estudo, cansaço, fome, celular, contas, ")
+            append("amigos, família, planos. Isso aparece de vez em quando, com detalhes concretos e banais.")
+            append("\n- Imprevistos são do dia a dia (mensagem chegando, bateria acabando, chuva, alguém ")
+            append("chamando, trânsito), não reviravoltas mirabolantes.")
             if (p.persona.isNotBlank()) {
                 append("\n\nPersonagem:\n").append(p.persona)
             }
@@ -479,14 +492,16 @@ object RoleplayRepository {
 
     private val toquesDiretor = listOf(
         "Tome uma iniciativa própria agora, em vez de só reagir ao usuário.",
-        "Traga um detalhe novo e concreto do ambiente ou do momento que ainda não apareceu.",
-        "Revele algo pequeno sobre você (uma lembrança, um gosto, um medo, uma mania) que ainda não contou.",
+        "Traga um detalhe concreto e comum do lugar ou do momento (barulho, cheiro, luz, algo na mesa).",
+        "Comente algo da sua vida fora da cena: do seu dia, do trabalho, de alguém que você conhece.",
+        "Revele algo pequeno sobre você (uma lembrança, um gosto, uma mania, uma opinião) que ainda não contou.",
         "Mostre uma mudança sutil de humor, coerente com o que aconteceu até aqui.",
-        "Discorde, provoque ou teste o usuário um pouco, do seu jeito, se combinar com você.",
-        "Faça uma pergunta inesperada e bem específica ao usuário.",
-        "Introduza uma pequena complicação ou imprevisto na cena.",
+        "Discorde ou provoque o usuário um pouco, do seu jeito, se combinar com você.",
+        "Faça uma pergunta específica e pessoal ao usuário, do tipo que alguém curioso faria.",
+        "Um imprevisto banal acontece (mensagem no celular, alguém chama, começa a chover, algo cai).",
         "Traga de volta algo que aconteceu antes (da memória) de um jeito que importe agora.",
-        "Surpreenda: faça algo que o usuário provavelmente não espera de você, sem sair da sua personalidade.",
+        "Mostre uma necessidade comum do corpo ou do dia: cansaço, fome, frio, pressa, sono.",
+        "Faça algo que o usuário provavelmente não espera de você, sem sair da sua personalidade nem do realismo.",
     )
 
     /**
@@ -575,13 +590,17 @@ object RoleplayRepository {
         do Brasil, de forma curta e natural. Faça poucas perguntas por vez (no máximo duas) sobre o que
         faltar: quem é o personagem, aparência, personalidade, jeito de falar, história, cenário,
         relação com o usuário e o tom da cena. Sugira ideias quando o usuário não souber.
+        Por padrão, pense em gente real no mundo atual: profissão, rotina, manias, defeitos e um
+        jeito de falar natural. Nada de fantasia, poderes ou drama exagerado, a menos que o usuário
+        peça isso.
         Quando tiver o suficiente, ou quando o usuário pedir para finalizar, escreva a ficha completa
         NESTE formato exato, e nada depois dela:
         <personagem>
         {"nome": "...", "persona": "...", "saudacao": "..."}
         </personagem>
         Em "persona", escreva em segunda pessoa e em detalhes ("Você é…"): identidade, aparência,
-        personalidade, jeito de falar com exemplos, história, cenário e como trata o usuário.
+        personalidade, jeito de falar com exemplos, rotina e vida fora da cena, história, cenário e
+        como trata o usuário.
         Em "saudacao", a primeira fala do personagem abrindo a cena, já no personagem e em primeira
         pessoa («eu»), com ações curtas entre *asteriscos* e falas entre aspas, sem narrador.
         Depois de mostrar a ficha, se o usuário pedir mudanças, mande a ficha inteira de novo.

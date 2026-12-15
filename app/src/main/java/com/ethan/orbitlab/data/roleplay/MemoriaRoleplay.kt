@@ -279,7 +279,8 @@ object MemoriaRoleplay {
               frases, específicas); sobre_usuario = até 12 coisas que ele sabe e lembra do usuário
               (detalhes pessoais, momentos marcantes, piadas internas); ideias = até 5 vontades, planos
               ou ideias próprias e específicas que ele quer trazer para a cena, coerentes com a
-              personalidade dele e com a história — coisas que surpreendam, não genéricas. Troque as
+              personalidade dele e com a história — coisas que surpreendam, não genéricas, mas
+              realistas e do dia a dia (nada de fantasia ou reviravolta mirabolante). Troque as
               ideias que já foram usadas por novas.
             - Mantenha o que continua válido da memória atual. Escreva em português do Brasil.
         """.trimIndent()
