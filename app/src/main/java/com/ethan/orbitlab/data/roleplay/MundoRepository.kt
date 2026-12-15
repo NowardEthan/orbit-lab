@@ -298,6 +298,7 @@ object MundoRepository {
         val f = File(context.applicationContext.filesDir, ARQUIVO)
         arquivo = f
         carregarFichas()
+        carregarPessoas()
         if (!f.exists()) return
         runCatching {
             val raiz = JSONObject(f.readText())
@@ -932,6 +933,171 @@ object MundoRepository {
     /** Moeda do mundo (pela ficha fixa); R$ quando não se sabe. */
     fun moeda(mundoId: String): String = _fichas.value[mundoId]?.moeda?.ifBlank { null } ?: "R$"
 
+    // ───────────── Pessoas: um dossiê vivo de cada personagem ─────────────
+
+    /** Tudo o que o mundo sabe de alguém. Cresce sozinho a cada cena. */
+    data class Pessoa(
+        val nome: String,
+        val quem: String = "",
+        val aparencia: String = "",
+        /** Jeito de falar e de agir. */
+        val jeito: String = "",
+        /** Como está com o usuário agora. */
+        val relacao: String = "",
+        val fatos: List<String> = emptyList(),
+        /** Momentos vividos (com a hora da história). */
+        val momentos: List<String> = emptyList(),
+        val primeiraVez: String = "",
+        val ultimaVez: String = "",
+    ) {
+        val primeiro: String get() = nome.substringBefore(' ')
+    }
+
+    private val _pessoas = MutableStateFlow<Map<String, List<Pessoa>>>(emptyMap())
+    val pessoas: StateFlow<Map<String, List<Pessoa>>> = _pessoas.asStateFlow()
+
+    private fun arquivoPessoas(): File? = arquivo?.parentFile?.let { File(it, "roleplay_pessoas.json") }
+
+    private fun carregarPessoas() {
+        val f = arquivoPessoas() ?: return
+        if (!f.exists()) return
+        runCatching {
+            val o = JSONObject(f.readText())
+            _pessoas.value = o.keys().asSequence().associateWith { k ->
+                val arr = o.getJSONArray(k)
+                (0 until arr.length()).map { i ->
+                    val x = arr.getJSONObject(i)
+                    Pessoa(
+                        x.optString("nome"), x.optString("quem"), x.optString("aparencia"), x.optString("jeito"),
+                        x.optString("relacao"), lista(x.optJSONArray("fatos")), lista(x.optJSONArray("momentos")),
+                        x.optString("primeiraVez"), x.optString("ultimaVez"),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun gravarPessoas() {
+        val f = arquivoPessoas() ?: return
+        val o = JSONObject()
+        _pessoas.value.forEach { (k, l) ->
+            o.put(
+                k,
+                JSONArray().apply {
+                    l.forEach { p ->
+                        put(
+                            JSONObject().put("nome", p.nome).put("quem", p.quem).put("aparencia", p.aparencia)
+                                .put("jeito", p.jeito).put("relacao", p.relacao).put("fatos", JSONArray(p.fatos))
+                                .put("momentos", JSONArray(p.momentos)).put("primeiraVez", p.primeiraVez).put("ultimaVez", p.ultimaVez),
+                        )
+                    }
+                },
+            )
+        }
+        scope.launch { runCatching { f.writeText(o.toString()) } }
+    }
+
+    fun pessoa(mundoId: String, nome: String): Pessoa? {
+        val primeiro = nome.trim().substringBefore(' ')
+        return _pessoas.value[mundoId].orEmpty().firstOrNull { it.primeiro.equals(primeiro, ignoreCase = true) }
+    }
+
+    /** Junta informação nova no dossiê (cria a pessoa se for nova). */
+    private fun mexerPessoa(mundoId: String, nome: String, f: (Pessoa) -> Pessoa) {
+        val n = nome.trim().trim('*', '"').takeIf { it.isNotBlank() && it.length <= 50 } ?: return
+        _pessoas.update { m ->
+            val l = m[mundoId].orEmpty()
+            val i = l.indexOfFirst { it.primeiro.equals(n.substringBefore(' '), ignoreCase = true) }
+            val nova = if (i >= 0) {
+                val atual = l[i]
+                // Nome mais completo ganha («Isabella» → «Isabella Moreau»).
+                f(if (n.length > atual.nome.length && n.startsWith(atual.primeiro, ignoreCase = true)) atual.copy(nome = n) else atual)
+            } else {
+                f(Pessoa(n))
+            }
+            m + (mundoId to if (i >= 0) l.toMutableList().also { it[i] = nova } else l + nova)
+        }
+    }
+
+    /** Texto do dossiê pra pôr num prompt. [curto] = só o essencial. */
+    fun dossie(p: Pessoa, curto: Boolean = false): String = buildString {
+        append(p.nome)
+        if (p.quem.isNotBlank()) append(" — ").append(p.quem)
+        if (p.aparencia.isNotBlank() && !curto) append("\n  aparência: ").append(p.aparencia)
+        if (p.jeito.isNotBlank()) append("\n  jeito: ").append(p.jeito)
+        if (p.relacao.isNotBlank()) append("\n  com o usuário: ").append(p.relacao)
+        val fs = if (curto) p.fatos.takeLast(5) else p.fatos.takeLast(15)
+        if (fs.isNotEmpty()) append("\n  fatos: ").append(fs.joinToString("; "))
+        val ms = if (curto) p.momentos.takeLast(3) else p.momentos.takeLast(10)
+        if (ms.isNotEmpty()) append("\n  momentos: ").append(ms.joinToString("; "))
+    }
+
+    /**
+     * Depois de cada cena, um modelo lê a narração e atualiza o dossiê de quem apareceu:
+     * gente nova entra sozinha na lista; quem já existe ganha fatos, momentos e jeito.
+     */
+    private fun atualizarPessoas(mundoId: String, narracao: String, falaUsuario: String) {
+        val chave = PrefsRepository.roleplayChave()
+        val modelo = PrefsRepository.roleplayModeloMemoria.value.ifBlank { PrefsRepository.roleplayModelo.value }
+        if (chave.isBlank() || modelo.isBlank()) return
+        val cena = semEstado(narracao).take(5000)
+        val conhecidas = _pessoas.value[mundoId].orEmpty()
+        val citadas = conhecidas.filter { Regex("\\b" + Regex.escape(it.primeiro) + "\\b", RegexOption.IGNORE_CASE).containsMatchIn(cena + " " + falaUsuario) }
+        val hora = _estados.value[mundoId]?.hora.orEmpty()
+        val pedido = buildString {
+            append("Você mantém o dossiê dos personagens de um roleplay. Leia a cena e devolva SÓ um JSON:\n")
+            append("{\"pessoas\":[{\"nome\":\"Nome Sobrenome\",\"quem\":\"\",\"aparencia\":\"\",\"jeito\":\"\",")
+            append("\"relacao\":\"\",\"fatos_novos\":[],\"momento\":\"\"}]}\n")
+            append("Regras: inclua só quem APARECE ou é citado nesta cena (nunca o usuário, que é «você» na narração). ")
+            append("Pessoa sem nome («moça do caixa») só entra se tiver papel que vá voltar. Campos vazios = sem mudança. ")
+            append("quem: quem é (idade, ocupação, de onde é), curto. jeito: como fala e age (vocabulário, humor, manias). ")
+            append("relacao: como está com o usuário agora. fatos_novos: fatos concretos NOVOS desta cena (combinados, ")
+            append("gostos, segredos, o que disse que faria). momento: o que aconteceu com ela nesta cena, numa frase. ")
+            append("Não contradiga o dossiê; não invente nada que a cena não mostre. Português do Brasil.")
+            _fichas.value[mundoId]?.texto?.let { append("\n\nFicha fixa do mundo:\n").append(it.take(2000)) }
+            if (citadas.isNotEmpty()) {
+                append("\n\nDossiê atual de quem aparece:")
+                citadas.forEach { append("\n").append(dossie(it, curto = true)) }
+            }
+            if (conhecidas.isNotEmpty()) append("\n\nOutras pessoas já conhecidas: ").append(conhecidas.joinToString(", ") { it.nome })
+            if (falaUsuario.isNotBlank()) append("\n\nO que o usuário fez/disse: ").append(falaUsuario.take(800))
+            append("\n\nCena:\n").append(cena)
+        }
+        scope.launch {
+            val resposta = runCatching {
+                kotlinx.coroutines.withTimeoutOrNull(60_000) {
+                    OpenRouterClient.chatComChave(
+                        chave, modelo, listOf(ChatMessage("user", pedido)), temperatura = 0.2,
+                        extras = mapOf("max_tokens" to 1200, "reasoning" to RoleplayRepository.semRaciocinio()),
+                    )
+                }
+            }.getOrNull().orEmpty()
+            val json = resposta.substringAfter('{', "").substringBeforeLast('}', "").let { if (it.isBlank()) return@launch else "{$it}" }
+            val arr = runCatching { JSONObject(json).optJSONArray("pessoas") }.getOrNull() ?: return@launch
+            for (i in 0 until arr.length()) {
+                val x = arr.optJSONObject(i) ?: continue
+                val nome = RoleplayRepository.semOutrosAlfabetos(x.optString("nome")).trim()
+                if (nome.isBlank() || nome.equals("você", ignoreCase = true) || nome.equals("usuário", ignoreCase = true)) continue
+                fun t(k: String) = RoleplayRepository.semOutrosAlfabetos(x.optString(k)).trim()
+                val novos = lista(x.optJSONArray("fatos_novos"))
+                val momento = t("momento")
+                mexerPessoa(mundoId, nome) { p ->
+                    p.copy(
+                        quem = t("quem").ifBlank { p.quem },
+                        aparencia = t("aparencia").ifBlank { p.aparencia },
+                        jeito = t("jeito").ifBlank { p.jeito },
+                        relacao = t("relacao").ifBlank { p.relacao },
+                        fatos = (p.fatos + novos.filter { n -> p.fatos.none { it.equals(n, ignoreCase = true) } }).takeLast(40),
+                        momentos = (if (momento.isNotBlank()) p.momentos + (if (hora.isNotBlank()) "$hora — $momento" else momento) else p.momentos).takeLast(50),
+                        primeiraVez = p.primeiraVez.ifBlank { hora },
+                        ultimaVez = hora.ifBlank { p.ultimaVez },
+                    )
+                }
+            }
+            gravarPessoas()
+        }
+    }
+
     // ───────────── Ficha fixa do mundo (quem é quem, nomes, moeda) ─────────────
 
     data class Ficha(val texto: String, val moeda: String, val chave: String)
@@ -1333,8 +1499,13 @@ object MundoRepository {
         val m = rel?.let { Regex("^(.+?)\\s*[:—–-]?\\s*(\\d{1,3})\\b\\s*[:—–-]?\\s*(.*)$").find(it.trim()) }
         val sobre = linha?.substringAfter(" — ", linha)?.trim()
             ?: p?.persona?.let { RoleplayRepository.primeiraFrase(it) ?: it.take(240) }.orEmpty()
-        val fatos = (fatosDe(mundoId, nome) + mem?.fatos.orEmpty().filter { it.contains(primeiro, ignoreCase = true) }).take(10)
-        return Perfil(nome, sobre, m?.groupValues?.get(2)?.toIntOrNull(), m?.groupValues?.get(3)?.trim().orEmpty(), fatos)
+        val d = pessoa(mundoId, nome)
+        val fatos = ((d?.fatos.orEmpty().reversed()) + fatosDe(mundoId, nome) + mem?.fatos.orEmpty().filter { it.contains(primeiro, ignoreCase = true) })
+            .distinctBy { it.lowercase() }.take(12)
+        return Perfil(
+            nome, d?.quem?.ifBlank { null } ?: sobre, m?.groupValues?.get(2)?.toIntOrNull(),
+            d?.relacao?.ifBlank { null } ?: m?.groupValues?.get(3)?.trim().orEmpty(), fatos,
+        )
     }
 
     fun enviarEmail(mundoId: String, para: String, assunto: String, corpo: String) {
@@ -1369,6 +1540,8 @@ object MundoRepository {
     /** Guarda o que a pessoa estabeleceu na conversa ([lembrar: …]); a versão nova de algo substitui a antiga. */
     private fun lembrarFato(mundoId: String, contato: String, fato: String) {
         val f = fato.trim().trimEnd('.').take(200).ifBlank { return }
+        mexerPessoa(mundoId, contato) { p -> if (p.fatos.any { it.equals(f, ignoreCase = true) }) p else p.copy(fatos = (p.fatos + f).takeLast(40)) }
+        gravarPessoas()
         val c = celular(mundoId)
         val chave = c.fatosContato.keys.firstOrNull { it.equals(contato, ignoreCase = true) } ?: contato
         val antes = c.fatosContato[chave].orEmpty()
@@ -1389,7 +1562,9 @@ object MundoRepository {
         val p = biblioteca.firstOrNull { it.id in mundo.elenco && it.nome.split(' ').first().equals(contato.split(' ').first(), ignoreCase = true) }
         val mem = _memorias.value[mundo.id]?.personagens.orEmpty().firstOrNull { it.contains(contato.split(' ').first(), ignoreCase = true) }
         val rel = _estados.value[mundo.id]?.relacoes.orEmpty().firstOrNull { it.contains(contato.split(' ').first(), ignoreCase = true) }
+        val doss = pessoa(mundo.id, contato)
         return buildString {
+            if (doss != null) append("Seu dossiê (é a verdade sobre você nesta história):\n").append(dossie(doss)).append("\n\n")
             if (p != null && p.persona.isNotBlank()) append(p.persona.take(1500))
             if (mem != null) append("\nO que se sabe: ").append(mem)
             if (rel != null) append("\nComo está com o usuário (0-100): ").append(rel)
@@ -1418,6 +1593,21 @@ object MundoRepository {
             append("Você é ").append(contato).append(", ")
             append(if (email) "respondendo um e-mail do usuário." else "trocando mensagens de celular com o usuário.")
             append("\n\nQuem você é:\n").append(quemE(mundo, contato))
+            // Mesma pessoa da história: o que a ficha fixa diz dela e como ela fala nas cenas.
+            _fichas.value[mundo.id]?.texto?.lines()?.filter { nomeRe.containsMatchIn(it) }?.take(4)?.let { linhas ->
+                if (linhas.isNotEmpty()) append("\n\nFicha fixa (vale sempre):\n").append(linhas.joinToString("\n"))
+            }
+            _fichas.value[mundo.id]?.texto?.lines()?.firstOrNull { it.trim().startsWith("JOGADOR", ignoreCase = true) }?.let {
+                append("\nO usuário: ").append(it.substringAfter(':').trim())
+            }
+            val falasNaCena = narracoes.flatMap { f ->
+                Regex("\\*\\*" + Regex.escape(primeiro) + "[^*\\n]{0,30}:\\*\\*\\s*(.+)", RegexOption.IGNORE_CASE)
+                    .findAll(semEstado(f.texto)).map { it.groupValues[1].trim().take(220) }.toList()
+            }.takeLast(6)
+            if (falasNaCena.isNotEmpty()) {
+                append("\n\nComo você fala e age na história (é você mesmo; mantenha o mesmo jeito, humor e vocabulário):")
+                falasNaCena.forEach { append("\n- ").append(it) }
+            }
             if (cenas.isNotBlank()) append("\n\nCenas da história em que você apareceu (aconteceram assim; não contradiga):\n").append(cenas)
             if (fatos.isNotEmpty()) {
                 append("\n\nO que já ficou estabelecido (é verdade nesta história; não contradiga, só mude se algo na ")
@@ -2019,8 +2209,10 @@ object MundoRepository {
         val novo = lerEstado(t)
         if (novo != null) aplicarEstado(mundoId, novo)
         else if (_mundos.value.firstOrNull { it.id == mundoId }?.jogo == true) completarEstado(mundoId, t)
+        val falaUsuario = _sessoes.value[mundoId].orEmpty().lastOrNull()?.takeIf { it.doUsuario }?.texto.orEmpty()
         _sessoes.update { s -> s + (mundoId to s[mundoId].orEmpty() + Fala(novaId(), false, t)) }
         synchronized(msgsDesdeCena) { msgsDesdeCena.remove(mundoId) }
+        atualizarPessoas(mundoId, t, falaUsuario)
         gravar()
         val total = _sessoes.value[mundoId].orEmpty().size
         val lembradas = _memorias.value[mundoId]?.lembradas ?: 0
@@ -2339,6 +2531,9 @@ object MundoRepository {
             append("seguidos. Ganchos misteriosos só se forem pra usar depois; não espalhe mistério à toa.")
             append("\n- Cada personagem está onde faz sentido pra quem ele é (curso, rotina, horário). Não ponha alguém numa ")
             append("aula, lugar ou conversa que não combina com a ficha dele sem um motivo dito na cena.")
+            append("\n- Quem troca mensagem com o usuário pelo celular é a MESMA pessoa da cena: mesmo jeito de falar, ")
+            append("mesmo humor, lembra do que escreveu e do que leu. Se combinaram algo por mensagem, na cena ela age ")
+            append("de acordo (ex.: se pediu um cold brew por mensagem, sabe que pediu).")
             append("\n- FATOS PRIMEIRO: antes de narrar, confira o que já está registrado (estado atual, saldo do banco, ")
             append("celular, contatos, mensagens, e-mails, agenda, inventário, posses, memória da história e o que foi ")
             append("combinado com cada pessoa). Isso é a verdade do mundo: nunca contradiga. Se o usuário conferir algo ")
@@ -2623,6 +2818,16 @@ object MundoRepository {
                     trocadas.joinToString("\n") { (c, m) -> (if (m.deMim) "usuário → $c: " else "$c → usuário: ") + m.texto.take(200) }
             }
             partes += "Termine com o bloco <estado> completo."
+        }
+        run {
+            val recente = (falas.takeLast(3).joinToString(" ") { it.texto }).takeLast(6000)
+            val emCena = _pessoas.value[mundoId].orEmpty().filter {
+                Regex("\\b" + Regex.escape(it.primeiro) + "\\b", RegexOption.IGNORE_CASE).containsMatchIn(recente)
+            }.take(6)
+            if (emCena.isNotEmpty()) {
+                partes += "DOSSIÊ DE QUEM ESTÁ EM JOGO (é a mesma pessoa no celular e na cena; mantenha jeito, fatos e relação):\n" +
+                    emCena.joinToString("\n") { dossie(it, curto = true) }
+            }
         }
         _fichas.value[mundoId]?.texto?.let {
             partes += "FICHA FIXA DO MUNDO (quem é quem; nomes, sobrenomes, cursos, relações e moeda valem sempre):\n$it"

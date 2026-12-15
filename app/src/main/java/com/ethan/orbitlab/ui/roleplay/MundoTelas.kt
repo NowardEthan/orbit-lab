@@ -699,6 +699,7 @@ internal fun SessaoMundo(
     }
     if (painelAberto) {
         PainelEstado(
+            mundoId = id,
             e = estado,
             jogador = jogador,
             progresso = progressos[id] ?: MundoRepository.Progresso(),
@@ -1086,6 +1087,7 @@ private fun BarrinhaEnergia(valor: Int, modifier: Modifier = Modifier) {
 @OptIn(ExperimentalLayoutApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun PainelEstado(
+    mundoId: String,
     e: MundoRepository.Estado,
     jogador: MundoRepository.Jogador,
     progresso: MundoRepository.Progresso,
@@ -1114,7 +1116,7 @@ private fun PainelEstado(
                 if (justo) Text("modo justo", color = OrbitTokens.textLowN, fontSize = 11.sp)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Você", "Vida", "Mapa").forEachIndexed { i, nome ->
+                listOf("Você", "Vida", "Mapa", "Pessoas").forEachIndexed { i, nome ->
                     ChipEscolha(nome, marcado = aba == i) { aba = i }
                 }
             }
@@ -1292,6 +1294,76 @@ private fun PainelEstado(
                     }
                 }
             }
+            if (aba == 3) {
+                val todas by MundoRepository.pessoas.collectAsState()
+                val celulares by MundoRepository.celulares.collectAsState()
+                val gente = todas[mundoId].orEmpty().sortedByDescending { it.momentos.size + it.fatos.size }
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TituloSecao("Quem você conhece · ${gente.size}")
+                    if (gente.isEmpty()) {
+                        Text(
+                            "Cada pessoa que aparece na história ganha uma ficha aqui, sozinha: quem é, jeito, relação com você, fatos e momentos.",
+                            color = OrbitTokens.textMidN, fontSize = 13.sp,
+                        )
+                    }
+                    gente.forEach { p ->
+                        val msgs = celulares[mundoId]?.conversas?.entries
+                            ?.firstOrNull { it.key.substringBefore(' ').equals(p.primeiro, ignoreCase = true) }?.value.orEmpty()
+                        CartaoPessoa(p, msgs)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Ficha viva de um personagem: abre pra ver tudo que a história sabe dele. */
+@Composable
+private fun CartaoPessoa(p: MundoRepository.Pessoa, msgs: List<MundoRepository.MsgCel>) {
+    var aberto by remember { mutableStateOf(false) }
+    val forma = RoundedCornerShape(16.dp)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(forma)
+            .background(OrbitTokens.graphiteSurf)
+            .border(1.dp, OrbitTokens.graphiteHair, forma)
+            .orbitPressable(onClick = { aberto = !aberto })
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(36.dp).clip(CircleShape).background(OrbitTokens.graphiteRaised),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(p.nome.take(1).uppercase(), color = Perola, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(p.nome, color = OrbitTokens.textHiN, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                val sub = p.quem.ifBlank { p.relacao }
+                if (sub.isNotBlank()) Text(sub, color = OrbitTokens.textMidN, fontSize = 12.sp, lineHeight = 17.sp, maxLines = if (aberto) 4 else 1)
+            }
+            if (msgs.isNotEmpty()) Text("${msgs.size} msg", color = OrbitTokens.textLowN, fontSize = 11.sp)
+        }
+        if (aberto) {
+            @Composable
+            fun bloco(titulo: String, texto: String) {
+                if (texto.isBlank()) return
+                Text(titulo, color = OrbitTokens.textLowN, fontSize = 11.sp)
+                Text(texto, color = OrbitTokens.textHiN, fontSize = 13.sp, lineHeight = 18.sp)
+            }
+            bloco("Aparência", p.aparencia)
+            bloco("Jeito", p.jeito)
+            bloco("Com você", p.relacao)
+            bloco("Fatos", p.fatos.takeLast(12).asReversed().joinToString("\n") { "• $it" })
+            bloco("Momentos", p.momentos.takeLast(10).asReversed().joinToString("\n") { "• $it" })
+            bloco(
+                "Últimas mensagens",
+                msgs.takeLast(4).joinToString("\n") { (if (it.deMim) "Você: " else p.primeiro + ": ") + it.texto.take(120) },
+            )
+            if (p.primeiraVez.isNotBlank()) Text("Conheceu: ${p.primeiraVez}", color = OrbitTokens.textLowN, fontSize = 11.sp)
         }
     }
 }
