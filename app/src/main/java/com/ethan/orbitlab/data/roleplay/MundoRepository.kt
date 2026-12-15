@@ -1151,8 +1151,7 @@ object MundoRepository {
                     )
                 }
             }.getOrNull().orEmpty()
-            val json = resposta.substringAfter('{', "").substringBeforeLast('}', "").let { if (it.isBlank()) return@launch else "{$it}" }
-            val raiz = runCatching { JSONObject(json) }.getOrNull() ?: return@launch
+            val raiz = JsonTolerante.objeto(resposta) ?: return@launch
             raiz.optJSONArray("lembrancas")?.let { ls ->
                 val ordem = (_sessoes.value[mundoId].orEmpty().size - 1).coerceAtLeast(0)
                 Lembrancas.guardar(
@@ -3447,12 +3446,11 @@ object MundoRepository {
                     kotlinx.coroutines.withTimeoutOrNull(90_000) {
                         OpenRouterClient.chatComChave(
                             chave, modelo, listOf(ChatMessage("user", pedido)), temperatura = 0.2,
-                            extras = mapOf("max_tokens" to 2200, "reasoning" to RoleplayRepository.semRaciocinio()),
+                            extras = mapOf("max_tokens" to 3500, "reasoning" to RoleplayRepository.semRaciocinio()),
                         )
                     }
                 }.getOrNull()?.let { RoleplayRepository.semOutrosAlfabetos(it) }.orEmpty()
-                val o = r.substringAfter('{', "").substringBeforeLast('}', "").takeIf { it.isNotBlank() }
-                    ?.let { runCatching { JSONObject("{$it}") }.getOrNull() } ?: continue
+                val o = JsonTolerante.objeto(r) ?: continue
                 o.optString("capitulo").trim().takeIf { it.length > 20 }?.let { caps += it to ordem }
                 // Fichas de quem apareceu (gente de antes das fichas existirem ganha a dela).
                 o.optJSONArray("pessoas")?.let { ps ->
@@ -3581,11 +3579,13 @@ object MundoRepository {
                     modelo,
                     listOf(ChatMessage("system", sistema), ChatMessage("user", usuario)),
                     temperatura = 0.3,
-                    extras = mapOf("max_tokens" to 2000, "reasoning" to RoleplayRepository.semRaciocinio()),
+                    extras = mapOf("max_tokens" to 4500, "reasoning" to RoleplayRepository.semRaciocinio()),
                 )
-                val json = resposta.substringAfter('{', "").substringBeforeLast('}', "")
-                if (json.isBlank()) throw IllegalStateException("o modelo não devolveu a memória no formato certo")
-                val o = JSONObject("{$json}")
+                // Memória grande pode vir cortada no limite de tokens: aproveita até o último item inteiro.
+                val o = JsonTolerante.objeto(resposta)
+                    ?: throw IllegalStateException(
+                        if (resposta.isBlank()) "o modelo devolveu uma resposta vazia" else "o modelo não devolveu a memória no formato certo",
+                    )
                 val nova = Memoria(
                     resumo = o.optString("resumo").trim().ifBlank { atual.resumo },
                     local = o.optString("local").trim().ifBlank { atual.local },

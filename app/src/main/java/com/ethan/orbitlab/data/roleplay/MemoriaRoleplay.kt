@@ -259,7 +259,7 @@ object MemoriaRoleplay {
                     modelo,
                     montarPedido(cenaId, cenaAtual, memPersonagens, nomes, novas),
                     temperatura = 0.3,
-                    extras = mapOf("max_tokens" to 1800, "reasoning" to RoleplayRepository.semRaciocinio()),
+                    extras = mapOf("max_tokens" to 3500, "reasoning" to RoleplayRepository.semRaciocinio()),
                 )
                 aplicar(cenaId, total, resposta, nomes)
             } catch (e: Exception) {
@@ -324,9 +324,7 @@ object MemoriaRoleplay {
     }
 
     private fun aplicar(cenaId: String, total: Int, resposta: String, nomes: Map<String, String>) {
-        val json = resposta.substringAfter('{', "").substringBeforeLast('}', "")
-        if (json.isBlank()) throw IllegalStateException("o modelo não devolveu a memória no formato certo")
-        val o = JSONObject("{$json}")
+        val o = JsonTolerante.objeto(resposta) ?: throw IllegalStateException("o modelo não devolveu a memória no formato certo")
         val atual = _cenas.value[cenaId] ?: Cena()
         val novaCena = Cena(
             resumo = o.optString("resumo").trim().ifBlank { atual.resumo },
