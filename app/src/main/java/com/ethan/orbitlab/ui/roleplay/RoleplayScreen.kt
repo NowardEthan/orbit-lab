@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.rounded.GroupAdd
@@ -528,6 +529,8 @@ private fun ConversaRoleplay(id: String, onBack: () -> Unit, onEditar: () -> Uni
     var texto by remember { mutableStateOf("") }
     var elencoAberto by remember { mutableStateOf(false) }
     var falaApagar by remember { mutableStateOf<RoleplayRepository.Fala?>(null) }
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val context = LocalContext.current
     var confirmarRecomecar by remember { mutableStateOf(false) }
     val lista = rememberLazyListState()
 
@@ -555,6 +558,19 @@ private fun ConversaRoleplay(id: String, onBack: () -> Unit, onEditar: () -> Uni
             onElenco = { elencoAberto = true },
             onMemoria = onMemoria,
             onRecomecar = { confirmarRecomecar = true },
+            onCopiarTudo = {
+                val multi = elenco.size > 1
+                val texto = falas.joinToString("\n\n") { f ->
+                    val limpo = textoParaOuvir(f.texto)
+                    when {
+                        f.doUsuario -> "Você: $limpo"
+                        multi -> "${nomePorId[f.falanteId ?: id] ?: p?.nome.orEmpty()}: $limpo"
+                        else -> limpo
+                    }
+                }
+                clipboard.setText(androidx.compose.ui.text.AnnotatedString(texto))
+                com.ethan.orbitlab.ui.chat.avisarCopiado(context)
+            },
             onEditar = onEditar,
         )
         Box(Modifier.weight(1f)) {
@@ -655,19 +671,11 @@ private fun ConversaRoleplay(id: String, onBack: () -> Unit, onEditar: () -> Uni
     }
 
     falaApagar?.let { f ->
-        AlertDialog(
-            onDismissRequest = { falaApagar = null },
-            containerColor = OrbitTokens.graphiteRaised,
-            title = { Text("Apagar esta fala?", color = OrbitTokens.textHiN) },
-            confirmButton = {
-                TextButton(onClick = {
-                    RoleplayRepository.apagarFala(id, f.id)
-                    falaApagar = null
-                }) { Text("Apagar", color = Color(0xFFE8968A)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { falaApagar = null }) { Text("Cancelar", color = OrbitTokens.textHiN) }
-            },
+        DialogoFala(
+            texto = f.texto,
+            rotuloApagar = "Apagar esta fala",
+            onApagar = { RoleplayRepository.apagarFala(id, f.id) },
+            onFechar = { falaApagar = null },
         )
     }
     if (confirmarRecomecar) {
@@ -749,6 +757,7 @@ private fun CabecalhoCena(
     onMemoria: () -> Unit,
     onRecomecar: () -> Unit,
     onEditar: () -> Unit,
+    onCopiarTudo: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     Row(
@@ -803,6 +812,7 @@ private fun CabecalhoCena(
                 ItemMenuCena(Icons.Rounded.GroupAdd, "Elenco da cena") { menu = false; onElenco() }
                 ItemMenuCena(Icons.Rounded.Psychology, "Memória") { menu = false; onMemoria() }
                 ItemMenuCena(Icons.Rounded.Settings, "Editar personagem") { menu = false; onEditar() }
+                ItemMenuCena(Icons.Rounded.ContentCopy, "Copiar a conversa toda") { menu = false; onCopiarTudo() }
                 ItemMenuCena(Icons.Rounded.Refresh, "Recomeçar a cena") { menu = false; onRecomecar() }
             }
         }

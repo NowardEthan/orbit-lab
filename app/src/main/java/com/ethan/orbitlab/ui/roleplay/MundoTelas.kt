@@ -31,6 +31,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Public
@@ -286,6 +287,8 @@ internal fun SessaoMundo(
     val ocupado = gerando != null
     var texto by remember { mutableStateOf("") }
     var falaApagar by remember { mutableStateOf<RoleplayRepository.Fala?>(null) }
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     var confirmarRecomecar by remember { mutableStateOf(false) }
     val lista = rememberLazyListState()
 
@@ -318,6 +321,13 @@ internal fun SessaoMundo(
             onEditar = onEditar,
             onRecomecar = { confirmarRecomecar = true },
             onCriarPersonagem = onCriarPersonagem,
+            onCopiarTudo = {
+                val texto = falas.joinToString("\n\n") { f ->
+                    if (f.doUsuario) "Você: " + textoParaOuvir(f.texto) else textoParaOuvir(f.texto)
+                }
+                clipboard.setText(androidx.compose.ui.text.AnnotatedString(texto))
+                com.ethan.orbitlab.ui.chat.avisarCopiado(context)
+            },
         )
         Box(Modifier.weight(1f)) {
             LazyColumn(
@@ -393,19 +403,11 @@ internal fun SessaoMundo(
     }
 
     falaApagar?.let { f ->
-        AlertDialog(
-            onDismissRequest = { falaApagar = null },
-            containerColor = OrbitTokens.graphiteRaised,
-            title = { Text("Apagar este trecho?", color = OrbitTokens.textHiN) },
-            confirmButton = {
-                TextButton(onClick = {
-                    MundoRepository.apagarFala(id, f.id)
-                    falaApagar = null
-                }) { Text("Apagar", color = Color(0xFFE8968A)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { falaApagar = null }) { Text("Cancelar", color = OrbitTokens.textHiN) }
-            },
+        DialogoFala(
+            texto = f.texto,
+            rotuloApagar = "Apagar este trecho",
+            onApagar = { MundoRepository.apagarFala(id, f.id) },
+            onFechar = { falaApagar = null },
         )
     }
     if (confirmarRecomecar) {
@@ -442,6 +444,7 @@ private fun CabecalhoMundo(
     onEditar: () -> Unit,
     onRecomecar: () -> Unit,
     onCriarPersonagem: () -> Unit,
+    onCopiarTudo: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     Row(
@@ -494,6 +497,7 @@ private fun CabecalhoMundo(
                 ItemMenuCena(Icons.Rounded.Psychology, "Memória do mundo") { menu = false; onMemoria() }
                 ItemMenuCena(Icons.Rounded.Add, "Criar personagem aqui") { menu = false; onCriarPersonagem() }
                 ItemMenuCena(Icons.Rounded.Settings, "Editar mundo") { menu = false; onEditar() }
+                ItemMenuCena(Icons.Rounded.ContentCopy, "Copiar a sessão toda") { menu = false; onCopiarTudo() }
                 ItemMenuCena(Icons.Rounded.Refresh, "Recomeçar a sessão") { menu = false; onRecomecar() }
             }
         }
