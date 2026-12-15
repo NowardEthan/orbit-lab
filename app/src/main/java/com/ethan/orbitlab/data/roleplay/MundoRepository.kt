@@ -64,6 +64,10 @@ object MundoRepository {
         val teste: String = "",
         /** Ações sugeridas pro próximo passo. Não fica de um turno pro outro. */
         val acoes: List<String> = emptyList(),
+        /** Compromissos com dia/hora («terça 14:00 aula de Cálculo»). null = não veio no bloco; vazia = limpou. */
+        val agenda: List<String>? = null,
+        /** Mensagens que chegaram no celular neste turno («Isabella: tá onde?»). Não fica de um turno pro outro. */
+        val mensagens: List<String> = emptyList(),
     ) {
         val vazio: Boolean get() = local.isBlank() && hora.isBlank() && clima.isBlank() && inventario.isEmpty() && relacoes.isEmpty()
 
@@ -80,8 +84,43 @@ object MundoRepository {
             objetivos = objetivos.ifEmpty { antes.objetivos },
             teste = teste,
             acoes = acoes,
+            agenda = agenda ?: antes.agenda,
+            mensagens = mensagens,
         )
+
+        val compromissos: List<String> get() = agenda.orEmpty()
     }
+
+    /** Atributos do jogador: somam no d20 e sobem com o uso. São do app, não do narrador. */
+    data class Jogador(
+        val atributos: Map<String, Int> = ATRIBUTOS.associate { it.first to 0 },
+        /** Pontos livres pra distribuir (começa com 3). */
+        val pontos: Int = 3,
+        /** Acertos acumulados por atributo; a cada [XP_POR_NIVEL] o atributo sobe. */
+        val xp: Map<String, Int> = emptyMap(),
+    ) {
+        fun valor(nome: String) = atributos[nome] ?: 0
+    }
+
+    /** Uma mensagem no celular do jogo. */
+    data class MsgCel(val deMim: Boolean, val texto: String, val hora: String = "")
+
+    data class Celular(
+        val conversas: Map<String, List<MsgCel>> = emptyMap(),
+        val naoLidas: Map<String, Int> = emptyMap(),
+    ) {
+        val totalNaoLidas: Int get() = naoLidas.values.sum()
+    }
+
+    /** Nome, pra que serve. */
+    val ATRIBUTOS = listOf(
+        "Carisma" to "convencer, charme, conversar com gente nova",
+        "Físico" to "força, corrida, aguentar o tranco",
+        "Foco" to "estudar, prestar atenção, trabalho de precisão",
+        "Esperteza" to "perceber coisas, improvisar, se virar",
+    )
+    const val XP_POR_NIVEL = 3
+    const val ATRIBUTO_MAX = 5
 
     data class Memoria(
         val resumo: String = "",
@@ -122,6 +161,16 @@ object MundoRepository {
 
     private val _estados = MutableStateFlow<Map<String, Estado>>(emptyMap())
     val estados: StateFlow<Map<String, Estado>> = _estados.asStateFlow()
+
+    private val _jogadores = MutableStateFlow<Map<String, Jogador>>(emptyMap())
+    val jogadores: StateFlow<Map<String, Jogador>> = _jogadores.asStateFlow()
+
+    private val _celulares = MutableStateFlow<Map<String, Celular>>(emptyMap())
+    val celulares: StateFlow<Map<String, Celular>> = _celulares.asStateFlow()
+
+    /** Aviso rápido pra tela (ex.: «Carisma subiu para +2»). */
+    private val _aviso = MutableStateFlow<String?>(null)
+    val aviso: StateFlow<String?> = _aviso.asStateFlow()
 
     private val _lembrando = MutableStateFlow<Set<String>>(emptySet())
     val lembrando: StateFlow<Set<String>> = _lembrando.asStateFlow()
@@ -173,6 +222,33 @@ object MundoRepository {
                     relacoes = lista(o.optJSONArray("relacoes")),
                     objetivos = lista(o.optJSONArray("objetivos")),
                     acoes = lista(o.optJSONArray("acoes")),
+                    agenda = lista(o.optJSONArray("agenda")),
+                )
+            }
+            val js = raiz.optJSONObject("jogadores") ?: JSONObject()
+            _jogadores.value = js.keys().asSequence().associateWith { id ->
+                val o = js.getJSONObject(id)
+                fun mapa(x: JSONObject?) = x?.keys()?.asSequence()?.associateWith { x.optInt(it) }.orEmpty()
+                Jogador(
+                    atributos = ATRIBUTOS.associate { it.first to 0 } + mapa(o.optJSONObject("atributos")),
+                    pontos = o.optInt("pontos", 0),
+                    xp = mapa(o.optJSONObject("xp")),
+                )
+            }
+            val cs = raiz.optJSONObject("celulares") ?: JSONObject()
+            _celulares.value = cs.keys().asSequence().associateWith { id ->
+                val o = cs.getJSONObject(id)
+                val conv = o.optJSONObject("conversas") ?: JSONObject()
+                val nl = o.optJSONObject("naoLidas") ?: JSONObject()
+                Celular(
+                    conversas = conv.keys().asSequence().associateWith { c ->
+                        val arr = conv.getJSONArray(c)
+                        (0 until arr.length()).map { i ->
+                            val m = arr.getJSONObject(i)
+                            MsgCel(m.optBoolean("eu"), m.optString("texto"), m.optString("hora"))
+                        }
+                    },
+                    naoLidas = nl.keys().asSequence().associateWith { nl.optInt(it) },
                 )
             }
             val mem = raiz.optJSONObject("memorias") ?: JSONObject()
@@ -199,6 +275,8 @@ object MundoRepository {
         val ss = _sessoes.value
         val mem = _memorias.value
         val es = _estados.value
+        val js = _jogadores.value
+        val cs = _celulares.value
         scope.launch {
             val raiz = JSONObject()
             raiz.put(
@@ -264,8 +342,40 @@ object MundoRepository {
                             .put("relacoes", JSONArray(e.relacoes))
                             .put("objetivos", JSONArray(e.objetivos))
                             .put("acoes", JSONArray(e.acoes))
+                            .put("agenda", JSONArray(e.compromissos))
                         e.energia?.let { o.put("energia", it) }
                         put(id, o)
+                    }
+                },
+            )
+            raiz.put(
+                "jogadores",
+                JSONObject().apply {
+                    js.forEach { (id, j) ->
+                        put(
+                            id,
+                            JSONObject()
+                                .put("atributos", JSONObject(j.atributos as Map<*, *>))
+                                .put("pontos", j.pontos)
+                                .put("xp", JSONObject(j.xp as Map<*, *>)),
+                        )
+                    }
+                },
+            )
+            raiz.put(
+                "celulares",
+                JSONObject().apply {
+                    cs.forEach { (id, c) ->
+                        val conv = JSONObject()
+                        c.conversas.forEach { (nome, msgs) ->
+                            conv.put(
+                                nome,
+                                JSONArray().apply {
+                                    msgs.takeLast(80).forEach { put(JSONObject().put("eu", it.deMim).put("texto", it.texto).put("hora", it.hora)) }
+                                },
+                            )
+                        }
+                        put(id, JSONObject().put("conversas", conv).put("naoLidas", JSONObject(c.naoLidas as Map<*, *>)))
                     }
                 },
             )
@@ -304,6 +414,8 @@ object MundoRepository {
         _sessoes.update { it - id }
         _memorias.update { it - id }
         _estados.update { it - id }
+        _jogadores.update { it - id }
+        _celulares.update { it - id }
         gravar()
     }
 
@@ -314,6 +426,8 @@ object MundoRepository {
         _sessoes.update { it + (id to if (m.abertura.isNotBlank()) listOf(Fala(novaId(), false, m.abertura)) else emptyList()) }
         _memorias.update { it - id }
         _estados.update { it - id }
+        _jogadores.update { it - id }
+        _celulares.update { it - id }
         gravar()
     }
 
@@ -372,6 +486,140 @@ object MundoRepository {
             }
         }
     }
+
+    // ───────────── Atributos e celular ─────────────
+
+    fun jogador(mundoId: String) = _jogadores.value[mundoId] ?: Jogador()
+
+    /** Distribui (+1) ou devolve (−1) um ponto livre num atributo. */
+    fun ajustarAtributo(mundoId: String, nome: String, delta: Int) {
+        val j = jogador(mundoId)
+        val atual = j.valor(nome)
+        val novo = when {
+            delta > 0 && j.pontos > 0 && atual < ATRIBUTO_MAX -> j.copy(atributos = j.atributos + (nome to atual + 1), pontos = j.pontos - 1)
+            delta < 0 && atual > 0 -> j.copy(atributos = j.atributos + (nome to atual - 1), pontos = j.pontos + 1)
+            else -> return
+        }
+        _jogadores.update { it + (mundoId to novo) }
+        gravar()
+    }
+
+    fun limparAviso() {
+        _aviso.value = null
+    }
+
+    private fun celular(mundoId: String) = _celulares.value[mundoId] ?: Celular()
+
+    private fun registrarMsg(mundoId: String, contato: String, msg: MsgCel, naoLida: Boolean) {
+        val c = celular(mundoId)
+        val chave = c.conversas.keys.firstOrNull { it.equals(contato, ignoreCase = true) } ?: contato
+        val novo = c.copy(
+            conversas = c.conversas + (chave to c.conversas[chave].orEmpty() + msg),
+            naoLidas = if (naoLida) c.naoLidas + (chave to (c.naoLidas[chave] ?: 0) + 1) else c.naoLidas,
+        )
+        _celulares.update { it + (mundoId to novo) }
+    }
+
+    fun marcarLidas(mundoId: String, contato: String) {
+        val c = celular(mundoId)
+        if ((c.naoLidas[contato] ?: 0) == 0) return
+        _celulares.update { it + (mundoId to c.copy(naoLidas = c.naoLidas - contato)) }
+        gravar()
+    }
+
+    /** Manda uma mensagem pelo celular do jogo: fica na conversa e vira sua jogada. */
+    fun mandarMensagem(mundoId: String, contato: String, texto: String) {
+        val t = texto.trim()
+        if (t.isEmpty() || _gerando.value != null) return
+        val hora = _estados.value[mundoId]?.hora.orEmpty()
+        registrarMsg(mundoId, contato, MsgCel(true, t, hora), naoLida = false)
+        enviar(mundoId, "*Pelo celular, mando uma mensagem pra $contato:* «$t»")
+    }
+
+    fun fazerPix(mundoId: String, contato: String, valor: String) {
+        val v = valor.trim().removePrefix("R$").trim()
+        if (v.isEmpty() || _gerando.value != null) return
+        val hora = _estados.value[mundoId]?.hora.orEmpty()
+        registrarMsg(mundoId, contato, MsgCel(true, "Pix de R$ $v", hora), naoLida = false)
+        enviar(mundoId, "*Pelo celular, faço um Pix de R$ $v pra $contato.*")
+    }
+
+    /** Pula o tempo até perto de um compromisso da agenda. */
+    fun esperarAte(mundoId: String, compromisso: String) {
+        enviar(mundoId, "*Deixo o tempo passar até um pouco antes disto: $compromisso.*")
+    }
+
+    /** Nomes das relações («Derek 70 amigo» → «Derek»), pra lista de contatos. */
+    fun nomesDasRelacoes(e: Estado): List<String> = e.relacoes.mapNotNull { r ->
+        Regex("^(.+?)\\s*[:—–-]?\\s*\\d{1,3}\\b").find(r.trim())?.groupValues?.get(1)?.trim()?.trimEnd(':', '-', '—')?.takeIf { it.isNotBlank() }
+    }
+
+    /** «Isabella: tá onde?» → (Isabella, tá onde?). */
+    fun lerMensagem(linha: String): Pair<String, String>? {
+        val l = linha.replace("**", "").trim().trimStart('-', '•', ' ')
+        val i = l.indexOf(':')
+        if (i <= 0 || i > 40) return null
+        val nome = l.substring(0, i).trim()
+        val texto = l.substring(i + 1).trim().trim('"', '“', '”', '«', '»').trim()
+        return if (nome.isBlank() || texto.isBlank()) null else nome to texto
+    }
+
+    /** Acertos num teste dão experiência no atributo usado; a cada 3, sobe um ponto. */
+    private fun ganharXp(mundoId: String, teste: String) {
+        val nome = ATRIBUTOS.map { it.first }.firstOrNull { a -> semAcento(teste).contains(semAcento(a), ignoreCase = true) } ?: return
+        val total = Regex("=\\s*(\\d{1,2})").find(teste)?.groupValues?.get(1)?.toIntOrNull()
+            ?: Regex("(\\d{1,2})\\s*/\\s*20").find(teste)?.groupValues?.get(1)?.toIntOrNull()
+            ?: return
+        if (total < 11) return
+        val j = jogador(mundoId)
+        val xp = (j.xp[nome] ?: 0) + 1
+        val novo = if (xp >= XP_POR_NIVEL && j.valor(nome) < ATRIBUTO_MAX) {
+            _aviso.value = "$nome subiu para +${j.valor(nome) + 1}"
+            j.copy(atributos = j.atributos + (nome to j.valor(nome) + 1), xp = j.xp + (nome to 0))
+        } else {
+            j.copy(xp = j.xp + (nome to xp.coerceAtMost(XP_POR_NIVEL)))
+        }
+        _jogadores.update { it + (mundoId to novo) }
+    }
+
+    private fun semAcento(x: String) = java.text.Normalizer.normalize(x, java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}"), "")
+
+    // ───────────── Relógio ─────────────
+
+    private val DIAS = listOf("domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado")
+
+    /** Minutos desde 00:00 de «14:52», «14h», «14h30» (null se não tiver hora). */
+    fun minutos(texto: String): Int? {
+        val m = Regex("\\b(\\d{1,2})\\s*(?::|h)\\s*(\\d{2})?").find(texto) ?: return null
+        val h = m.groupValues[1].toIntOrNull()?.takeIf { it in 0..23 } ?: return null
+        return h * 60 + (m.groupValues[2].toIntOrNull() ?: 0)
+    }
+
+    private fun dia(texto: String): Int? {
+        val t = semAcento(texto.lowercase())
+        return DIAS.indexOfFirst { t.contains(semAcento(it)) }.takeIf { it >= 0 }
+    }
+
+    /** Compromissos atrasados e os que estão pra acontecer (até 45 min), pela hora da história. */
+    fun situacaoAgenda(e: Estado): Pair<List<String>, List<String>> {
+        val agora = minutos(e.hora) ?: return emptyList<String>() to emptyList()
+        val hoje = dia(e.hora)
+        val atrasados = mutableListOf<String>()
+        val logo = mutableListOf<String>()
+        e.compromissos.forEach { c ->
+            val m = minutos(c) ?: return@forEach
+            val d = dia(c)
+            if (d != null && hoje != null && d != hoje) return@forEach
+            when {
+                m < agora -> atrasados += c
+                m - agora <= 45 -> logo += c
+            }
+        }
+        return atrasados to logo
+    }
+
+    /** O próximo compromisso, pra barra. */
+    fun proximoCompromisso(e: Estado): String? = e.compromissos.firstOrNull()
 
     fun limparErro() {
         _erro.value = null
@@ -480,6 +728,10 @@ object MundoRepository {
         if (t.isEmpty()) return
         lerEstado(t)?.let { novo ->
             _estados.update { it + (mundoId to novo.sobre(it[mundoId] ?: Estado())) }
+            novo.mensagens.forEach { linha ->
+                lerMensagem(linha)?.let { (nome, msg) -> registrarMsg(mundoId, nome, MsgCel(false, msg, novo.hora), naoLida = true) }
+            }
+            if (novo.teste.isNotBlank()) ganharXp(mundoId, novo.teste)
         }
         _sessoes.update { s -> s + (mundoId to s[mundoId].orEmpty() + Fala(novaId(), false, t)) }
         gravar()
@@ -512,7 +764,7 @@ object MundoRepository {
                 "local" to "local", "hora" to "hora", "clima" to "clima", "dinheiro" to "dinheiro",
                 "energia" to "energia", "humor" to "humor", "invent[aá]rio" to "inventario",
                 "rela[cç][oõ]es" to "relacoes", "objetivos" to "objetivos", "teste" to "teste",
-                "a[cç][oõ]es" to "acoes",
+                "a[cç][oõ]es" to "acoes", "agenda" to "agenda", "mensagens" to "mensagens",
             ),
         )
         if (p.isEmpty()) return null
@@ -530,6 +782,9 @@ object MundoRepository {
             objetivos = l("objetivos"),
             teste = v("teste"),
             acoes = l("acoes").take(4),
+            agenda = if ("agenda" in p) l("agenda") else null,
+            mensagens = p["mensagens"].orEmpty().lines().map { it.trim() }
+                .filter { it.isNotBlank() && it != "-" && it.contains(':') }.take(5),
         )
     }
 
@@ -652,13 +907,26 @@ object MundoRepository {
                 append("\n- Em «acoes», sugira de 2 a 4 próximos passos curtos e concretos que fazem sentido agora ")
                 append("(em primeira pessoa do usuário, ex.: «Perguntar pra Isabella sobre a aula»). Varie; inclua ")
                 append("às vezes algo ousado ou inesperado.")
-                append("\n- «teste» só quando o usuário tentou algo com chance real de dar errado; senão, «-».")
+                append("\n- «teste» só quando o usuário tentou algo com chance real de dar errado; senão, «-». Escreva ")
+                append("assim: Atributo — dado+modificador=total — resultado (ex.: Carisma — 12+2=14 — dá certo com um custo). ")
+                append("Os atributos são Carisma, Físico, Foco e Esperteza; use o que a ação pede.")
+                append("\n- Relógio e agenda: quando um compromisso com hora for marcado (aula, encontro, trabalho, ")
+                append("festa), ponha em «agenda» com dia e hora. Tire quando for cumprido, cancelado ou perdido. Se ")
+                append("a hora de um compromisso passar sem o usuário ir, isso tem consequência: alguém cobra, manda ")
+                append("mensagem, fica chateado, ele perde algo. O tempo anda de verdade.")
+                append("\n- Celular: o usuário tem um celular no jogo. Quando alguém que não está ali manda mensagem ")
+                append("pra ele, escreva em «mensagens» (uma por linha, «Nome: texto», curta e no jeito da pessoa). ")
+                append("Na narração, só diga que o celular vibrou ou apitou; o texto vai no bloco. Quem recebe ")
+                append("mensagem dele responde por aí, no tempo de cada um (às vezes na hora, às vezes demora, às ")
+                append("vezes nem responde). Não invente mensagens toda hora; só quando fizer sentido.")
                 append("\n\nFormato do bloco (sempre no fim, depois da narração):")
                 append("\n<estado>\nlocal: lugar exato\nhora: dia da semana e hora (ex.: terça, 14:52)")
                 append("\nclima: tempo e temperatura\ndinheiro: quanto o usuário tem (cada conta/lugar separado por ;)\nenergia: 0-100")
                 append("\nhumor: uma palavra ou duas\ninventario: item; item; item")
                 append("\nrelacoes: Nome 0-100 como está; Nome 0-100 como está")
                 append("\nobjetivos: objetivo; objetivo\nteste: Habilidade — N/20 — resultado (ou -)")
+                append("\nagenda: terça 14:00 aula de Cálculo; sexta 20:00 festa (ou -)")
+                append("\nmensagens:\nNome: texto da mensagem (uma por linha, ou -)")
                 append("\nacoes: ação; ação; ação\n</estado>")
                 if (!estado.vazio) {
                     append("\n\nEstado atual do jogo (é a verdade; parta dele):")
@@ -671,6 +939,19 @@ object MundoRepository {
                     append("\ninventario: ").append(estado.inventario.joinToString("; "))
                     append("\nrelacoes: ").append(estado.relacoes.joinToString("; "))
                     append("\nobjetivos: ").append(estado.objetivos.joinToString("; "))
+                    append("\nagenda: ").append(estado.compromissos.joinToString("; ").ifBlank { "-" })
+                }
+                val j = jogador(mundo.id)
+                append("\n\nAtributos do usuário (somam no dado): ")
+                append(ATRIBUTOS.joinToString(", ") { (n, _) -> "$n " + sinal(j.valor(n)) })
+                val conversas = celular(mundo.id).conversas.entries
+                    .sortedByDescending { it.value.size }.take(5)
+                if (conversas.isNotEmpty()) {
+                    append("\n\nConversas recentes no celular do usuário:")
+                    conversas.forEach { (nome, msgs) ->
+                        append("\n").append(nome).append(":")
+                        msgs.takeLast(4).forEach { m -> append("\n  ").append(if (m.deMim) "usuário" else nome).append(": ").append(m.texto.take(200)) }
+                    }
                 }
             }
             append("\n\nO mundo: ").append(mundo.titulo.ifBlank { "(sem nome)" })
@@ -738,6 +1019,8 @@ object MundoRepository {
         }
     }
 
+    private fun sinal(v: Int) = if (v >= 0) "+$v" else "$v"
+
     private val random = java.util.Random()
     private val ultimoToque = HashMap<String, Int>()
 
@@ -766,9 +1049,24 @@ object MundoRepository {
                 "). Escreva tudo em português do Brasil."
         }
         if (dado != null) {
-            partes += "Dado do turno (d20): $dado. Se a ação do usuário tiver chance real de dar errado, o " +
-                "resultado é esse: 1-5 dá errado feio, 6-10 não dá certo, 11-15 dá certo com um custo, 16-19 dá " +
-                "certo, 20 dá muito certo. Narre a consequência e registre em «teste». Se não houver risco, ignore."
+            val j = jogador(mundoId)
+            partes += "Dado do turno (d20): $dado. Se a ação do usuário tiver chance real de dar errado, escolha o " +
+                "atributo que ela usa e some o modificador (" +
+                ATRIBUTOS.joinToString(", ") { (n, _) -> "$n " + sinal(j.valor(n)) } +
+                "). Pelo total: até 5 dá errado feio, 6-10 não dá certo, 11-15 dá certo com um custo, 16-19 dá " +
+                "certo, 20 ou mais dá muito certo (um 20 natural é sempre ótimo e um 1 natural, sempre ruim). " +
+                "Narre a consequência e registre em «teste» (ex.: Carisma — $dado+2=${dado + 2} — …). Se não houver risco, ignore."
+        }
+        if (jogo) {
+            val (atrasados, logo) = situacaoAgenda(_estados.value[mundoId] ?: Estado())
+            if (atrasados.isNotEmpty()) {
+                partes += "Já passou da hora destes compromissos: " + atrasados.joinToString("; ") +
+                    ". Mostre a consequência de forma crível (alguém cobra, manda mensagem, perdeu) e tire da agenda."
+            }
+            if (logo.isNotEmpty()) {
+                partes += "Está quase na hora de: " + logo.joinToString("; ") +
+                    ". Lembre o usuário de forma natural (alguém comenta, o celular avisa, ele vê o relógio)."
+            }
         }
         if (jogo) {
             val ultima = falas.lastOrNull()?.takeIf { it.doUsuario }?.texto.orEmpty().lowercase()
