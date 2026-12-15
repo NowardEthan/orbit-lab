@@ -123,10 +123,6 @@ fun AjustesScreen(
             ClaudePessoalScreen(onBack = { tela = AjustesTela.Lista })
             return
         }
-        AjustesTela.Roleplay -> {
-            com.ethan.orbitlab.ui.roleplay.RoleplayScreen(onBack = { tela = AjustesTela.Lista })
-            return
-        }
         AjustesTela.Lista -> Unit
     }
 
@@ -448,7 +444,6 @@ fun AjustesScreen(
         val llmPessoalAtivo by PrefsRepository.llmPessoalAtivo.collectAsState()
         val llmPessoalModel by PrefsRepository.llmPessoalModel.collectAsState()
 
-        val roleplayLiberado by PrefsRepository.roleplayLiberado.collectAsState()
         var toquesModelo by remember { mutableStateOf(0) }
         Grupo(
             titulo = "Modelo pessoal",
@@ -461,7 +456,7 @@ fun AjustesScreen(
                     PrefsRepository.setRoleplayLiberado(liberar)
                     Toast.makeText(
                         context,
-                        if (liberar) "Roleplay liberado neste celular" else "Roleplay escondido",
+                        if (liberar) "Roleplay liberado: está no menu ☰" else "Roleplay escondido",
                         Toast.LENGTH_SHORT,
                     ).show()
                 } else {
@@ -484,19 +479,7 @@ fun AjustesScreen(
                 iconeTint = OrbitTokens.bluePastel,
                 onClick = { tela = AjustesTela.ClaudePessoal },
             )
-            // Roleplay privado: aparece pra conta de criador (sem teto) ou quando o dono
-            // destrava neste aparelho. Quem testa o Orbit não vê a linha.
-            val usoConta by com.ethan.orbitlab.data.billing.UsageRepository.usage.collectAsState()
-            if (roleplayLiberado || (!usoConta.loading && usoConta.ilimitado)) {
-                Divisoria()
-                Linha(
-                    icone = Icons.Rounded.SmartToy,
-                    titulo = "Roleplay",
-                    subtitulo = "Privado · OpenRouter direto, com a sua chave",
-                    iconeTint = OrbitTokens.bluePastel,
-                    onClick = { tela = AjustesTela.Roleplay },
-                )
-            }
+        }
         }
 
         Grupo(titulo = "Privacidade e dados") {
@@ -552,7 +535,7 @@ fun AjustesScreen(
     }
 }
 
-private enum class AjustesTela { Lista, Privacidade, ClaudePessoal, Roleplay }
+private enum class AjustesTela { Lista, Privacidade, ClaudePessoal }
 
 @Composable
 private fun ClaudePessoalScreen(

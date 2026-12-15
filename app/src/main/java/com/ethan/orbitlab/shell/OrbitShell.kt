@@ -40,6 +40,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.TheaterComedy
 import androidx.compose.material.icons.rounded.CreditCard
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -266,6 +267,11 @@ fun OrbitShell() {
     // Texto digitado no composer do Início: abre uma conversa nova JÁ mandando esta 1ª mensagem.
     var mensagemInicial by remember { mutableStateOf<String?>(null) }
     var novidadesAberto by remember { mutableStateOf(false) }
+    // Roleplay privado: tela cheia por cima de tudo (sem barra de cima nem de baixo), aberta pelo ☰.
+    var roleplayAberto by remember { mutableStateOf(false) }
+    val roleplayLiberado by PrefsRepository.roleplayLiberado.collectAsState()
+    val usoConta by com.ethan.orbitlab.data.billing.UsageRepository.usage.collectAsState()
+    val roleplayDisponivel = roleplayLiberado || (!usoConta.loading && usoConta.ilimitado)
     // Saiu de uma conversa pela barra de baixo: ao voltar pra aba Chat, reabre ela.
     var chatSuspenso by remember { mutableStateOf(false) }
 
@@ -285,6 +291,7 @@ fun OrbitShell() {
         abaAtual = OrbitTab.PLANO
         chatAberto = false
         novidadesAberto = false
+        roleplayAberto = false
     }
 
     val drawerState = rememberDrawerState(DrawerValue.Closed)
@@ -292,8 +299,9 @@ fun OrbitShell() {
     val fecharGaveta = remember { { scope.launch { drawerState.close() }; Unit } }
 
     LaunchedEffect(abaAtual) { PrefsRepository.ultimaAba = abaAtual.name }
-    LaunchedEffect(abaAtual, chatAberto, novidadesAberto) {
+    LaunchedEffect(abaAtual, chatAberto, novidadesAberto, roleplayAberto) {
         val tela = when {
+            roleplayAberto -> "ROLEPLAY"
             novidadesAberto -> "NOVIDADES"
             chatAberto -> "CHAT"
             else -> abaAtual.name
@@ -408,7 +416,7 @@ fun OrbitShell() {
         }
     }
 
-    val temOverlay = chatAberto || novidadesAberto
+    val temOverlay = chatAberto || novidadesAberto || roleplayAberto
     val temModalFinancas = financasChatAberto
 
     // Botão 'Voltar' nativo: gaveta → widget Finanças → sheet Finanças → overlays.
@@ -437,10 +445,18 @@ fun OrbitShell() {
                         .substringBefore(' ').ifBlank { "você" },
                     avatarUrl = profile.avatarUrl,
                     // A gaveta agora abre de dentro do chat (☰ do topo): ir pra outra aba fecha a conversa.
-                    onAba = { tab -> chatAberto = false; onAba(tab); fecharGaveta() },
-                    onPerfil = { chatAberto = false; onAbrirPerfil(); fecharGaveta() },
-                    onAbrirConversa = { id -> onOpenChat(id); fecharGaveta() },
-                    onNovaConversa = { onNovaConversa(); fecharGaveta() },
+                    onAba = { tab -> chatAberto = false; roleplayAberto = false; onAba(tab); fecharGaveta() },
+                    onPerfil = { chatAberto = false; roleplayAberto = false; onAbrirPerfil(); fecharGaveta() },
+                    onAbrirConversa = { id -> roleplayAberto = false; onOpenChat(id); fecharGaveta() },
+                    onNovaConversa = { roleplayAberto = false; onNovaConversa(); fecharGaveta() },
+                    roleplayDisponivel = roleplayDisponivel,
+                    roleplayAtivo = roleplayAberto,
+                    onRoleplay = {
+                        chatAberto = false
+                        novidadesAberto = false
+                        roleplayAberto = true
+                        fecharGaveta()
+                    },
                 )
             }
         },
@@ -455,6 +471,8 @@ fun OrbitShell() {
             chatAberto = chatAberto,
             conversaAtivaId = conversaAtivaId,
             novidadesAberto = novidadesAberto,
+            roleplayAberto = roleplayAberto,
+            onFecharRoleplay = { roleplayAberto = false },
             onAbrirMenu = { scope.launch { drawerState.open() } },
             onAbrirNovidades = onAbrirNovidades,
             onOpenChat = onOpenChat,
@@ -503,6 +521,8 @@ private fun ShellConteudo(
     chatAberto: Boolean,
     conversaAtivaId: String?,
     novidadesAberto: Boolean,
+    roleplayAberto: Boolean,
+    onFecharRoleplay: () -> Unit,
     onAbrirMenu: () -> Unit,
     onAbrirNovidades: () -> Unit,
     onOpenChat: (String) -> Unit,
@@ -526,14 +546,14 @@ private fun ShellConteudo(
     onExpandirFinancasChat: () -> Unit,
 ) {
     // Barra de baixo some só com o teclado aberto (senão fica espremida em cima dele).
-    val mostrarBarra = !WindowInsets.isImeVisible
+    val mostrarBarra = !WindowInsets.isImeVisible && !roleplayAberto
     // A conversa entra por cima do Início com um fade: o Início continua desenhado embaixo
     // até ela assentar, pra não piscar o fundo vazio (o «teleporte» ao mandar do Início).
     val chatVisivel = remember { androidx.compose.animation.core.MutableTransitionState(false) }
     val alvoChat = chatAberto && conversaAtivaId != null
     LaunchedEffect(alvoChat) { chatVisivel.targetState = alvoChat }
     val chatCobrindo = chatVisivel.currentState && chatVisivel.isIdle
-    val abasVisiveis = !temOverlay || (!novidadesAberto && !chatCobrindo)
+    val abasVisiveis = !temOverlay || (!novidadesAberto && !roleplayAberto && !chatCobrindo)
     Column(Modifier.fillMaxSize().background(OrbitTokens.graphiteBg)) {
     Box(
         Modifier
@@ -652,6 +672,23 @@ private fun ShellConteudo(
         ) {
             NovidadesScreen(onBack = onFecharNovidades)
         }
+
+        androidx.compose.animation.AnimatedVisibility(
+            visible = roleplayAberto,
+            enter = OrbitMotion.overlayEnter(),
+            exit = OrbitMotion.overlayExit(),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(OrbitTokens.graphiteBg)
+                    .statusBarsPadding()
+                    .navigationBarsPadding(),
+            ) {
+                com.ethan.orbitlab.ui.roleplay.RoleplayScreen(onBack = onFecharRoleplay)
+            }
+        }
     }
     if (mostrarBarra) {
         OrbitBottomBar(atual = destinoBarra, onSelecionar = onDestinoBarra)
@@ -730,6 +767,9 @@ private fun OrbitDrawer(
     onPerfil: () -> Unit,
     onAbrirConversa: (String) -> Unit,
     onNovaConversa: () -> Unit,
+    roleplayDisponivel: Boolean,
+    roleplayAtivo: Boolean,
+    onRoleplay: () -> Unit,
 ) {
     Column(
         Modifier
@@ -762,6 +802,9 @@ private fun OrbitDrawer(
             }
             DrawerNavItem(Icons.Rounded.PhotoLibrary, "Galeria", atual == OrbitTab.ESTANTE) {
                 onAba(OrbitTab.ESTANTE)
+            }
+            if (roleplayDisponivel) {
+                DrawerNavItem(Icons.Rounded.TheaterComedy, "Roleplay", roleplayAtivo) { onRoleplay() }
             }
 
             val emFinancas = atual.ehFinancas()
