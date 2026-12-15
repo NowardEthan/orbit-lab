@@ -51,9 +51,27 @@ object OpenRouterClient {
     fun streamChat(
         messages: List<ChatMessage>,
         model: String = OpenRouterConfig.chatModel,
-    ): Flow<StreamEvent> = callbackFlow {
+    ): Flow<StreamEvent> {
         if (!OpenRouterConfig.isConfigured()) {
-            trySend(StreamEvent.Error("OPENROUTER_API_KEY ausente. Coloca a chave no luna-core/.env ou local.properties."))
+            return kotlinx.coroutines.flow.flowOf(
+                StreamEvent.Error("OPENROUTER_API_KEY ausente. Coloca a chave no luna-core/.env ou local.properties."),
+            )
+        }
+        return streamComChave(OpenRouterConfig.apiKey, model, messages, temperatura = 0.7)
+    }
+
+    /**
+     * Stream com a chave que o próprio usuário colou no aparelho (roleplay privado).
+     * Não passa pelo luna-core: nada de cota nem de prompt da Luna — só o que vier em [messages].
+     */
+    fun streamComChave(
+        apiKey: String,
+        model: String,
+        messages: List<ChatMessage>,
+        temperatura: Double = 0.9,
+    ): Flow<StreamEvent> = callbackFlow {
+        if (apiKey.isBlank() || model.isBlank()) {
+            trySend(StreamEvent.Error("Falta a chave ou o modelo."))
             close()
             return@callbackFlow
         }
@@ -61,13 +79,13 @@ object OpenRouterClient {
         val body = JSONObject().apply {
             put("model", model)
             put("stream", true)
-            put("temperature", 0.7)
+            put("temperature", temperatura)
             put("messages", messagesToJson(messages))
         }
 
         val request = Request.Builder()
             .url(OpenRouterConfig.CHAT_URL)
-            .header("Authorization", "Bearer ${OpenRouterConfig.apiKey}")
+            .header("Authorization", "Bearer $apiKey")
             .header("Content-Type", "application/json")
             .header("HTTP-Referer", "https://orbitlab.local")
             .header("X-Title", "OrbitLab")
@@ -112,9 +130,14 @@ object OpenRouterClient {
                 t: Throwable?,
                 response: okhttp3.Response?,
             ) {
-                val msg = t?.message
-                    ?: response?.let { "HTTP ${it.code}" }
-                    ?: "Falha no stream OpenRouter."
+                val detalhe = response?.let { r ->
+                    val corpo = runCatching { r.body?.string() }.getOrNull().orEmpty()
+                    val erro = runCatching {
+                        JSONObject(corpo).optJSONObject("error")?.optString("message")
+                    }.getOrNull()
+                    "HTTP ${r.code}" + (erro?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: "")
+                }
+                val msg = detalhe ?: t?.message ?: "Falha no stream OpenRouter."
                 trySend(StreamEvent.Error(msg))
                 close()
             }

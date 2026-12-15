@@ -121,6 +121,10 @@ fun AjustesScreen(
             ClaudePessoalScreen(onBack = { tela = AjustesTela.Lista })
             return
         }
+        AjustesTela.Roleplay -> {
+            com.ethan.orbitlab.ui.roleplay.RoleplayScreen(onBack = { tela = AjustesTela.Lista })
+            return
+        }
         AjustesTela.Lista -> Unit
     }
 
@@ -455,6 +459,19 @@ fun AjustesScreen(
                 iconeTint = OrbitTokens.bluePastel,
                 onClick = { tela = AjustesTela.ClaudePessoal },
             )
+            // Roleplay privado: só aparece pra conta de criador (sem teto, verificada no
+            // luna-core). Quem testa o Orbit não vê a linha.
+            val usoConta by com.ethan.orbitlab.data.billing.UsageRepository.usage.collectAsState()
+            if (!usoConta.loading && usoConta.ilimitado) {
+                Divisoria()
+                Linha(
+                    icone = Icons.Rounded.SmartToy,
+                    titulo = "Roleplay",
+                    subtitulo = "Privado · OpenRouter direto, com a sua chave",
+                    iconeTint = OrbitTokens.bluePastel,
+                    onClick = { tela = AjustesTela.Roleplay },
+                )
+            }
         }
 
         Grupo(titulo = "Privacidade e dados") {
@@ -510,7 +527,7 @@ fun AjustesScreen(
     }
 }
 
-private enum class AjustesTela { Lista, Privacidade, ClaudePessoal }
+private enum class AjustesTela { Lista, Privacidade, ClaudePessoal, Roleplay }
 
 @Composable
 private fun ClaudePessoalScreen(

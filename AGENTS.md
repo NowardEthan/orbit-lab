@@ -31,6 +31,9 @@ perfil e auto-update. Backend = **luna-core** (Google Cloud Run, `southamerica-e
 4. **Cota / billing** são verdade no **luna-core**. Parede no app é UX; APK antiga não fura carteira.
 5. Release endurecido (signing, R8, Crashlytics, rate limit, DirectChat fora) — ver [`HARDENING.md`](HARDENING.md).
 6. **Sem chave OpenRouter no APK de produção.** Chat = luna-core. `LunaDirectChat` é harness de debug.
+   Exceção controlada: **Roleplay privado** (`ui/roleplay/`, `data/roleplay/`) — só aparece em Ajustes
+   pra conta de criador (`UsageSnapshot.ilimitado`), usa a chave que o dono **cola no celular**
+   (cifrada no Keystore) e guarda conversas só no aparelho. Nunca embutir chave nem liberar pra testers.
 7. **Bolha / OEM:** Xiaomi, Samsung e afins matam FGS ou bloqueiam overlay. Em Ajustes há tip de
    bateria sem restrição + autostart. Não tratar “bolha sumiu” só como bug do app — pedir
    isenção de bateria antes de investigar código. Overlay = `SYSTEM_ALERT_WINDOW`; sem ela

@@ -39,6 +39,8 @@ object PrefsRepository {
     private const val KEY_LLM_PESSOAL_BASE_URL = "orbit.lab.llm.pessoal.base_url"
     private const val KEY_LLM_PESSOAL_API_KEY = "orbit.lab.llm.pessoal.api_key"
     private const val KEY_LLM_PESSOAL_MODEL = "orbit.lab.llm.pessoal.model"
+    private const val KEY_ROLEPLAY_API_KEY = "orbit.lab.roleplay.openrouter.key"
+    private const val KEY_ROLEPLAY_MODELO = "orbit.lab.roleplay.modelo"
     private const val KEY_TECNICO_IDS = "orbit.lab.tecnico.msgids"
     private const val KEY_CPF_CNPJ = "orbit.lab.billing.cpfcnpj"
     /** Showcase V1 da Início (Finanças / desenha / artefatos) — versionado pra reaparecer em capítulos novos. */
@@ -120,6 +122,13 @@ object PrefsRepository {
     private val _llmPessoalModel = MutableStateFlow("claude-fable-5")
     val llmPessoalModel: StateFlow<String> = _llmPessoalModel.asStateFlow()
 
+    // Roleplay privado: chave OpenRouter colada pelo dono do aparelho (cifrada no Keystore,
+    // nunca no APK nem no servidor) e o modelo que ele escolheu.
+    private val _roleplayTemChave = MutableStateFlow(false)
+    val roleplayTemChave: StateFlow<Boolean> = _roleplayTemChave.asStateFlow()
+    private val _roleplayModelo = MutableStateFlow("")
+    val roleplayModelo: StateFlow<String> = _roleplayModelo.asStateFlow()
+
     private val _bolhaAtiva = MutableStateFlow(false)
     /** Preferência: usuário quer a bolha ligada (o serviço pode estar morto até religar). */
     val bolhaAtiva: StateFlow<Boolean> = _bolhaAtiva.asStateFlow()
@@ -158,6 +167,8 @@ object PrefsRepository {
         _llmPessoalApiKey.value = lerTextoSeguro(KEY_LLM_PESSOAL_API_KEY).orEmpty()
         _llmPessoalModel.value = prefs.getString(KEY_LLM_PESSOAL_MODEL, "claude-fable-5").orEmpty()
             .ifBlank { "claude-fable-5" }
+        _roleplayTemChave.value = !lerTextoSeguro(KEY_ROLEPLAY_API_KEY).isNullOrBlank()
+        _roleplayModelo.value = prefs.getString(KEY_ROLEPLAY_MODELO, "").orEmpty()
         _bolhaAtiva.value = prefs.getBoolean(KEY_BOLHA_ATIVA, false)
         bolhaLadoEsquerdo = prefs.getBoolean(KEY_BOLHA_LADO_ESQ, true)
         bolhaY = prefs.getInt(KEY_BOLHA_Y, BOLHA_Y_DEFAULT)
@@ -340,6 +351,23 @@ object PrefsRepository {
         }
     }
 
+    /** A chave do roleplay, decifrada só na hora de chamar o OpenRouter. */
+    fun roleplayChave(): String = lerTextoSeguro(KEY_ROLEPLAY_API_KEY).orEmpty()
+
+    fun salvarRoleplayChave(chave: String) {
+        val limpa = chave.trim()
+        _roleplayTemChave.value = limpa.isNotBlank()
+        if (::prefs.isInitialized) {
+            prefs.edit().putString(KEY_ROLEPLAY_API_KEY, protegerTexto(limpa)).apply()
+        }
+    }
+
+    fun salvarRoleplayModelo(modelo: String) {
+        val limpo = modelo.trim()
+        _roleplayModelo.value = limpo
+        if (::prefs.isInitialized) prefs.edit().putString(KEY_ROLEPLAY_MODELO, limpo).apply()
+    }
+
     fun llmPessoalConfigurado(): Boolean =
         _llmPessoalBaseUrl.value.startsWith("http") &&
             _llmPessoalApiKey.value.isNotBlank() &&
@@ -443,6 +471,8 @@ object PrefsRepository {
         _llmPessoalBaseUrl.value = ""
         _llmPessoalApiKey.value = ""
         _llmPessoalModel.value = "claude-fable-5"
+        _roleplayTemChave.value = false
+        _roleplayModelo.value = ""
         _bolhaAtiva.value = false
         bolhaLadoEsquerdo = true
         bolhaY = BOLHA_Y_DEFAULT
