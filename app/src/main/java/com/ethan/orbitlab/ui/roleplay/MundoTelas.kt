@@ -670,7 +670,7 @@ internal fun SessaoMundo(
                 mundoId = id,
                 estado = estado,
                 celular = celular,
-                contatos = (celular.conversas.keys + MundoRepository.nomesDasRelacoes(estado)).distinctBy { it.lowercase() },
+                contatos = celular.contatos,
                 lugares = progressos[id]?.lugares.orEmpty(),
                 bateria = MundoRepository.bateriaDoCelular(id),
                 justo = mundo?.justo == true,

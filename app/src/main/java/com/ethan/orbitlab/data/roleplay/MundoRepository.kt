@@ -82,6 +82,8 @@ object MundoRepository {
         val movimentos: List<String> = emptyList(),
         /** Fotos tiradas/recebidas neste turno (descrição). */
         val fotos: List<String> = emptyList(),
+        /** Quem trocou número com o usuário neste turno. */
+        val contatos: List<String> = emptyList(),
     ) {
         val vazio: Boolean get() = local.isBlank() && hora.isBlank() && clima.isBlank() && inventario.isEmpty() && relacoes.isEmpty()
 
@@ -106,6 +108,7 @@ object MundoRepository {
             emails = emails,
             movimentos = movimentos,
             fotos = fotos,
+            contatos = contatos,
         )
 
         val bens: List<String> get() = posses.orEmpty()
@@ -141,7 +144,19 @@ object MundoRepository {
     data class Baterias(val itens: Map<String, Bateria> = emptyMap(), val hora: String = "")
 
     /** Uma mensagem no celular do jogo. */
-    data class MsgCel(val deMim: Boolean, val texto: String, val hora: String = "")
+    data class MsgCel(
+        val deMim: Boolean,
+        val texto: String,
+        val hora: String = "",
+        val id: String = UUID.randomUUID().toString(),
+        /** Trecho da mensagem que esta responde (vazio = não é resposta). */
+        val citacao: String = "",
+        val citacaoDeMim: Boolean = false,
+        /** Reação da outra pessoa a esta mensagem (emoji), vazio = nenhuma. */
+        val reacao: String = "",
+        /** Minhas mensagens: a pessoa já viu. */
+        val vista: Boolean = false,
+    )
 
     /** Um e-mail no celular/notebook do personagem. */
     data class Email(
@@ -181,6 +196,8 @@ object MundoRepository {
         val extrato: List<Movimento> = emptyList(),
         val fotos: List<Foto> = emptyList(),
         val aparencia: Aparencia = Aparencia(),
+        /** Só quem você tem o número de verdade. */
+        val contatos: List<String> = emptyList(),
     ) {
         val saldoTotal: Long get() = contas.sumOf { it.centavos }
         val totalNaoLidas: Int get() = naoLidas.values.sum() + emails.count { !it.lido }
@@ -354,7 +371,14 @@ object MundoRepository {
                         val arr = conv.getJSONArray(c)
                         (0 until arr.length()).map { i ->
                             val m = arr.getJSONObject(i)
-                            MsgCel(m.optBoolean("eu"), m.optString("texto"), m.optString("hora"))
+                            MsgCel(
+                                m.optBoolean("eu"), m.optString("texto"), m.optString("hora"),
+                                id = m.optString("id").ifBlank { novaId() },
+                                citacao = m.optString("cit"),
+                                citacaoDeMim = m.optBoolean("citEu"),
+                                reacao = m.optString("reacao"),
+                                vista = m.optBoolean("vista", true),
+                            )
                         }
                     },
                     naoLidas = nl.keys().asSequence().associateWith { nl.optInt(it) },
@@ -393,6 +417,8 @@ object MundoRepository {
                     aparencia = o.optJSONObject("aparencia")?.let {
                         Aparencia(it.optInt("papel"), it.optBoolean("coloridos", true), it.optBoolean("esconderSaldo"), it.optString("nomeDono"))
                     } ?: Aparencia(),
+                    contatos = o.optJSONArray("contatos")?.let { arr -> (0 until arr.length()).map { arr.getString(it) } }
+                        ?: conv.keys().asSequence().toList(),
                 )
             }
             val mem = raiz.optJSONObject("memorias") ?: JSONObject()
@@ -546,7 +572,13 @@ object MundoRepository {
                             conv.put(
                                 nome,
                                 JSONArray().apply {
-                                    msgs.takeLast(80).forEach { put(JSONObject().put("eu", it.deMim).put("texto", it.texto).put("hora", it.hora)) }
+                                    msgs.takeLast(120).forEach {
+                                        put(
+                                            JSONObject().put("eu", it.deMim).put("texto", it.texto).put("hora", it.hora)
+                                                .put("id", it.id).put("cit", it.citacao).put("citEu", it.citacaoDeMim)
+                                                .put("reacao", it.reacao).put("vista", it.vista),
+                                        )
+                                    }
                                 },
                             )
                         }
@@ -579,6 +611,7 @@ object MundoRepository {
                                         }
                                     },
                                 )
+                                .put("contatos", JSONArray().apply { c.contatos.forEach { put(it) } })
                                 .put(
                                     "aparencia",
                                     JSONObject().put("papel", c.aparencia.papel).put("coloridos", c.aparencia.coloridos)
@@ -725,6 +758,8 @@ object MundoRepository {
     private fun celular(mundoId: String) = _celulares.value[mundoId] ?: Celular()
 
     private fun registrarMsg(mundoId: String, contato: String, msg: MsgCel, naoLida: Boolean) {
+        // Quem te manda mensagem tem seu número e aparece no seu celular.
+        if (!msg.deMim) salvarContato(mundoId, contato)
         val c = celular(mundoId)
         val chave = c.conversas.keys.firstOrNull { it.equals(contato, ignoreCase = true) } ?: contato
         val novo = c.copy(
@@ -732,6 +767,21 @@ object MundoRepository {
             naoLidas = if (naoLida) c.naoLidas + (chave to (c.naoLidas[chave] ?: 0) + 1) else c.naoLidas,
         )
         _celulares.update { it + (mundoId to novo) }
+    }
+
+    /** Salva um número na agenda do celular (sem repetir). */
+    fun salvarContato(mundoId: String, nome: String) {
+        val n = nome.trim().trim('*', '"').takeIf { it.isNotBlank() && it.length <= 40 } ?: return
+        val c = celular(mundoId)
+        if (c.contatos.any { it.equals(n, ignoreCase = true) || it.substringBefore(' ').equals(n, ignoreCase = true) }) return
+        _celulares.update { it + (mundoId to c.copy(contatos = c.contatos + n)) }
+        gravar()
+    }
+
+    fun apagarContato(mundoId: String, nome: String) {
+        val c = celular(mundoId)
+        _celulares.update { it + (mundoId to c.copy(contatos = c.contatos.filterNot { it.equals(nome, ignoreCase = true) })) }
+        gravar()
     }
 
     fun marcarLidas(mundoId: String, contato: String) {
@@ -748,12 +798,54 @@ object MundoRepository {
     val digitando: StateFlow<Set<String>> = _digitando.asStateFlow()
 
     /** Manda mensagem pelo celular: a pessoa responde direto, como num chat de verdade. */
-    fun conversarPeloCelular(mundoId: String, contato: String, texto: String) {
+    fun conversarPeloCelular(mundoId: String, contato: String, texto: String, respondendo: MsgCel? = null) {
         val t = texto.trim()
         if (t.isEmpty()) return
-        registrarMsg(mundoId, contato, MsgCel(true, t, _estados.value[mundoId]?.hora.orEmpty()), naoLida = false)
+        val msg = MsgCel(
+            true, t, _estados.value[mundoId]?.hora.orEmpty(),
+            citacao = respondendo?.texto?.take(160).orEmpty(),
+            citacaoDeMim = respondendo?.deMim == true,
+        )
+        registrarMsg(mundoId, contato, msg, naoLida = false)
         gravar()
         responderPeloCelular(mundoId, contato)
+    }
+
+    private fun mexerNaConversa(mundoId: String, contato: String, f: (List<MsgCel>) -> List<MsgCel>) {
+        val c = celular(mundoId)
+        val chave = c.conversas.keys.firstOrNull { it.equals(contato, ignoreCase = true) } ?: return
+        _celulares.update { it + (mundoId to c.copy(conversas = c.conversas + (chave to f(c.conversas[chave].orEmpty())))) }
+    }
+
+    /** Você reage a uma mensagem da pessoa (o mesmo emoji de novo tira a reação). */
+    fun reagir(mundoId: String, contato: String, msgId: String, emoji: String) {
+        mexerNaConversa(mundoId, contato) { l ->
+            l.map { if (it.id == msgId) it.copy(reacao = if (it.reacao == emoji) "" else emoji) else it }
+        }
+        gravar()
+    }
+
+    /** Apaga uma mensagem só do seu celular. */
+    fun apagarMensagem(mundoId: String, contato: String, msgId: String) {
+        mexerNaConversa(mundoId, contato) { l -> l.filterNot { it.id == msgId } }
+        gravar()
+    }
+
+    private fun marcarVistas(mundoId: String, contato: String) {
+        mexerNaConversa(mundoId, contato) { l -> l.map { if (it.deMim && !it.vista) it.copy(vista = true) else it } }
+    }
+
+    /** Como a mensagem aparece pro modelo: com a citação e a reação, se houver. */
+    private fun msgParaModelo(m: MsgCel): String = buildString {
+        if (m.citacao.isNotBlank()) {
+            append("(respondendo à mensagem ").append(if (m.citacaoDeMim == m.deMim) "própria" else "sua")
+            append(": \"").append(m.citacao.take(100)).append("\") ")
+        }
+        append(m.texto)
+        if (m.reacao.isNotBlank()) {
+            append(if (m.deMim) "\n[você reagiu a essa mensagem com " else "\n[o usuário reagiu a essa mensagem com ")
+            append(m.reacao).append("]")
+        }
     }
 
     // ───────────── Banco (saldo exato, em centavos) ─────────────
@@ -1030,6 +1122,11 @@ object MundoRepository {
                 append("\n- Se estiver ocupado(a), sem vontade, ou se for algo que você deixaria no vácuo, responda só [visualizou].")
                 append("\n- Se o usuário mandou um Pix (💸) ou uma foto (📷), reaja de forma natural.")
                 append("\n- Se fizer sentido mandar uma foto, escreva numa linha só: [foto: o que aparece nela].")
+                append("\n- Você pode reagir à última mensagem do usuário com um emoji, numa linha só: [reage: 😂] ")
+                append("(use ❤️ 😂 😮 😢 👍 🙏 🔥 ou 😡). Às vezes a reação basta, sem texto; às vezes vem junto com a resposta.")
+                append("\n- Pra responder uma mensagem específica (útil quando o usuário mandou várias), comece a linha com ")
+                append("[re: algumas palavras exatas daquela mensagem] e depois o texto. Use isso de vez em quando, não sempre.")
+                append("\n- Se o usuário respondeu uma mensagem específica ou reagiu a algo, leve isso em conta.")
             }
             append("\n- Português do Brasil, sem palavras em inglês soltas.")
         }
@@ -1045,7 +1142,7 @@ object MundoRepository {
         val historico = celular(mundoId).conversas[contato].orEmpty().takeLast(24)
         val msgs = buildList {
             add(ChatMessage("system", contextoDoContato(mundo, contato, email = false)))
-            historico.forEach { m -> add(ChatMessage(if (m.deMim) "user" else "assistant", m.texto)) }
+            historico.forEach { m -> add(ChatMessage(if (m.deMim) "user" else "assistant", msgParaModelo(m))) }
         }.fold(mutableListOf<ChatMessage>()) { acc, m ->
             val ult = acc.lastOrNull()
             if (ult != null && ult.role == m.role) acc[acc.lastIndex] = ChatMessage(m.role, ult.content + "\n" + m.content) else acc += m
@@ -1053,6 +1150,8 @@ object MundoRepository {
         }
         scope.launch {
             kotlinx.coroutines.delay(1200L + random.nextInt(2500))
+            marcarVistas(mundoId, contato)
+            gravar()
             _digitando.update { it + k }
             val resposta = runCatching {
                 kotlinx.coroutines.withTimeoutOrNull(40_000) {
@@ -1062,15 +1161,35 @@ object MundoRepository {
                     )
                 }
             }.getOrNull().orEmpty()
-            val linhas = RoleplayRepository.semOutrosAlfabetos(resposta).lines()
+            val todas = RoleplayRepository.semOutrosAlfabetos(resposta).lines()
                 .map { it.trim().removePrefix("$contato:").trim().trim('"', '“', '”').trim() }
                 .filter { it.isNotBlank() && !it.startsWith("*") }
-                .take(4)
-            if (linhas.isEmpty() || (linhas.first().startsWith("[") && !linhas.first().startsWith("[foto", ignoreCase = true))) {
+            // Reações: aplicadas na última mensagem minha, sem virar texto.
+            val reacao = Regex("^\\[reage:\\s*(.+?)\\]$", RegexOption.IGNORE_CASE)
+            todas.firstNotNullOfOrNull { reacao.find(it)?.groupValues?.get(1)?.trim()?.take(8) }?.let { emoji ->
+                mexerNaConversa(mundoId, contato) { l ->
+                    val alvo = l.lastOrNull { it.deMim }?.id
+                    l.map { if (it.id == alvo) it.copy(reacao = emoji) else it }
+                }
+                gravar()
+            }
+            val linhas = todas.filterNot { reacao.matches(it) }.take(4)
+            if (linhas.isEmpty() || (linhas.first().startsWith("[") &&
+                    !linhas.first().startsWith("[foto", ignoreCase = true) && !linhas.first().startsWith("[re:", ignoreCase = true))
+            ) {
                 _digitando.update { it - k }
                 return@launch
             }
-            linhas.forEachIndexed { i, l ->
+            linhas.forEachIndexed { i, linha ->
+                // [re: trecho] texto → resposta citando aquela mensagem.
+                val re = Regex("^\\[re:\\s*(.+?)\\]\\s*(.*)$", RegexOption.IGNORE_CASE).find(linha)
+                val l = re?.groupValues?.get(2)?.ifBlank { null } ?: if (re != null) return@forEachIndexed else linha
+                val citada = re?.groupValues?.get(1)?.let { trecho ->
+                    celular(mundoId).conversas[contato].orEmpty().lastOrNull { it.texto.contains(trecho.trim(), ignoreCase = true) }
+                        ?: celular(mundoId).conversas[contato].orEmpty().lastOrNull { m ->
+                            trecho.split(' ').filter { it.length > 3 }.count { m.texto.contains(it, ignoreCase = true) } >= 2
+                        }
+                }
                 if (i > 0) {
                     _digitando.update { it + k }
                     kotlinx.coroutines.delay((600L + l.length * 35L).coerceAtMost(3500))
@@ -1082,7 +1201,14 @@ object MundoRepository {
                     val f = Foto(novaId(), foto, hora, "", deQuem = contato)
                     _celulares.update { m -> m + (mundoId to celular(mundoId).let { it.copy(fotos = it.fotos + f) }) }
                 }
-                registrarMsg(mundoId, contato, MsgCel(false, if (foto != null) "📷 Foto: $foto" else l, hora), naoLida = true)
+                registrarMsg(
+                    mundoId, contato,
+                    MsgCel(
+                        false, if (foto != null) "📷 Foto: $foto" else l, hora,
+                        citacao = citada?.texto?.take(160).orEmpty(), citacaoDeMim = citada?.deMim == true,
+                    ),
+                    naoLida = true,
+                )
                 gravar()
             }
         }
@@ -1463,6 +1589,7 @@ object MundoRepository {
         lerEstado(t)?.let { novo ->
             val junto = novo.sobre(_estados.value[mundoId] ?: Estado())
             _estados.update { it + (mundoId to sincronizarDinheiro(mundoId, novo, atualizarBaterias(mundoId, junto))) }
+            novo.contatos.forEach { salvarContato(mundoId, it) }
             novo.fotos.forEach { d ->
                 val foto = Foto(novaId(), d, novo.hora.ifBlank { junto.hora }, lugarCurto(junto.local))
                 _celulares.update { m -> m + (mundoId to celular(mundoId).let { it.copy(fotos = it.fotos + foto) }) }
@@ -1516,7 +1643,7 @@ object MundoRepository {
                 "rela[cç][oõ]es" to "relacoes", "objetivos" to "objetivos", "teste" to "teste",
                 "a[cç][oõ]es" to "acoes", "agenda" to "agenda", "mensagens" to "mensagens",
                 "trabalho" to "trabalho", "posses" to "posses", "conquistas?" to "conquistas",
-                "e-?mails?" to "emails", "movimentos?" to "movimentos", "fotos?" to "fotos",
+                "e-?mails?" to "emails", "movimentos?" to "movimentos", "fotos?" to "fotos", "contatos?" to "contatos",
             ),
         )
         if (p.isEmpty()) return null
@@ -1541,6 +1668,7 @@ object MundoRepository {
             movimentos = p["movimentos"].orEmpty().split(';', '\n').map { it.trim().trimStart('•', ' ') }
                 .filter { it.isNotBlank() && it != "-" && Regex("\\d").containsMatchIn(it) }.take(8),
             fotos = l("fotos").take(3),
+            contatos = l("contatos").map { it.substringBefore('(').trim() }.filter { it.length <= 40 }.take(3),
             emails = p["emails"].orEmpty().lines().map { it.trim().trimStart('-', '•', ' ') }
                 .filter { it.isNotBlank() && it != "-" && it.contains("—") }.take(3),
             mensagens = p["mensagens"].orEmpty().lines().map { it.trim() }
@@ -1705,6 +1833,9 @@ object MundoRepository {
                 append("-12,50 Ônibus (Carteira)). Preços realistas e exatos (R$ 12,90, nunca «uns 13»). Pagamento em ")
                 append("dinheiro vivo leva «(Carteira)». Transferência entre contas dele = dois movimentos (sai de uma, ")
                 append("entra na outra, com o nome de cada conta). Se ele não tiver saldo, a compra falha na cena.")
+                append("\n- Contatos: só tem o número de alguém quem trocou número com o usuário na história. Quando ")
+                append("isso acontecer (ele pediu e a pessoa passou, ou ela salvou o dele), escreva o nome em «contatos». ")
+                append("Ninguém manda mensagem pra ele sem ter o número dele.")
                 append("\n- Fotos: quando o usuário tirar uma foto (ou receber uma), escreva em «fotos» o que aparece nela.")
                 append("\n- Inventário: mantenha o MESMO nome do item de um turno pro outro; o estado dele vai entre ")
                 append("parênteses e pode mudar (ex.: celular (7%, carregando)). Nunca liste o mesmo item duas vezes.")
@@ -1755,7 +1886,7 @@ object MundoRepository {
                 append("vezes nem responde). Não invente mensagens toda hora; só quando fizer sentido.")
                 append("\n\nFormato do bloco (sempre no fim, depois da narração):")
                 append("\n<estado>\nlocal: lugar exato\nhora: dia da semana e hora (ex.: terça, 14:52)")
-                append("\nclima: tempo e temperatura\ndinheiro: copie do estado atual\nmovimentos: -38,00 o que foi; +100,00 o que foi (ou -)\nfotos: o que aparece na foto (ou -)\nenergia: 0-100")
+                append("\nclima: tempo e temperatura\ndinheiro: copie do estado atual\nmovimentos: -38,00 o que foi; +100,00 o que foi (ou -)\nfotos: o que aparece na foto (ou -)\ncontatos: quem trocou número neste turno (ou -)\nenergia: 0-100")
                 append("\nhumor: uma palavra ou duas\ninventario: item; item; item")
                 append("\nrelacoes: Nome 0-100 como está; Nome 0-100 como está")
                 append("\nobjetivos: objetivo; objetivo\nteste: Habilidade — N/20 — resultado (ou -)")
@@ -1792,6 +1923,9 @@ object MundoRepository {
                 append(ATRIBUTOS.joinToString(", ") { (n, _) -> "$n " + sinal(j.valor(n)) })
                 val conversas = celular(mundo.id).conversas.entries
                     .sortedByDescending { it.value.size }.take(5)
+                val agenda = celular(mundo.id).contatos
+                append("\n\nContatos salvos no celular do usuário: ")
+                append(if (agenda.isEmpty()) "nenhum ainda" else agenda.joinToString(", "))
                 val emails = celular(mundo.id).emails.takeLast(4)
                 if (emails.isNotEmpty()) {
                     append("\n\nE-mails recentes do usuário:")
