@@ -84,8 +84,14 @@ internal val Perola = Color(0xFFE8E4DA)
 private sealed interface TelaRp {
     data object Lista : TelaRp
     data object Config : TelaRp
-    data class Editor(val id: String?, val rascunho: RoleplayRepository.Rascunho? = null) : TelaRp
-    data class Criador(val idEditando: String?) : TelaRp
+    /** [mundoId]: o personagem entra nesse mundo ao salvar; [depois]: pra onde ir depois de salvar. */
+    data class Editor(
+        val id: String?,
+        val rascunho: RoleplayRepository.Rascunho? = null,
+        val mundoId: String? = null,
+        val depois: TelaRp? = null,
+    ) : TelaRp
+    data class Criador(val idEditando: String?, val mundoId: String? = null, val depois: TelaRp? = null) : TelaRp
     data class Memoria(val cenaId: String) : TelaRp
     data class Conversa(val id: String) : TelaRp
     data class EditorMundo(val id: String?) : TelaRp
@@ -129,13 +135,17 @@ fun RoleplayScreen(onBack: () -> Unit) {
         is TelaRp.Editor -> EditorPersonagem(
             id = t.id,
             rascunho = t.rascunho,
-            onBack = voltar,
-            onSalvo = { tela = TelaRp.Conversa(it) },
-            onCriarConversando = { tela = TelaRp.Criador(t.id) },
+            onBack = { tela = t.depois ?: TelaRp.Lista },
+            onSalvo = { novo ->
+                t.mundoId?.let { com.ethan.orbitlab.data.roleplay.MundoRepository.adicionarAoElenco(it, novo) }
+                tela = t.depois ?: TelaRp.Conversa(novo)
+            },
+            onCriarConversando = { tela = TelaRp.Criador(t.id, t.mundoId, t.depois) },
         )
         is TelaRp.Criador -> CriadorConversando(
-            onBack = { tela = TelaRp.Editor(t.idEditando) },
-            onUsar = { r -> tela = TelaRp.Editor(t.idEditando, r) },
+            mundoInicial = t.mundoId,
+            onBack = { tela = if (t.idEditando == null && t.depois != null) t.depois else TelaRp.Editor(t.idEditando, null, t.mundoId, t.depois) },
+            onUsar = { r, mundo -> tela = TelaRp.Editor(t.idEditando, r, mundo, t.depois ?: mundo?.let { TelaRp.Sessao(it) }) },
         )
         is TelaRp.Conversa -> ConversaRoleplay(
             id = t.id,
@@ -147,12 +157,14 @@ fun RoleplayScreen(onBack: () -> Unit) {
             id = t.id,
             onBack = { tela = if (t.id != null) TelaRp.Sessao(t.id) else TelaRp.Lista },
             onSalvo = { tela = TelaRp.Sessao(it) },
+            onCriarPersonagem = { mundo -> tela = TelaRp.Criador(null, mundo, TelaRp.EditorMundo(mundo)) },
         )
         is TelaRp.Sessao -> SessaoMundo(
             id = t.id,
             onBack = voltar,
             onEditar = { tela = TelaRp.EditorMundo(t.id) },
             onMemoria = { tela = TelaRp.MemoriaMundo(t.id) },
+            onCriarPersonagem = { tela = TelaRp.Criador(null, t.id, TelaRp.Sessao(t.id)) },
         )
         is TelaRp.MemoriaMundo -> MemoriaMundoTela(
             id = t.id,
@@ -568,7 +580,7 @@ private fun ConversaRoleplay(id: String, onBack: () -> Unit, onEditar: () -> Uni
                     val parcial = gerando?.texto.orEmpty()
                     if (parcial.isBlank()) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            RotuloPersonagem(falanteAgora ?: p?.nome.orEmpty())
+                            falanteAgora?.let { RotuloPersonagem(it) }
                             PontosEscrevendo()
                         }
                     } else {
@@ -593,7 +605,7 @@ private fun ConversaRoleplay(id: String, onBack: () -> Unit, onEditar: () -> Uni
             if (!ocupado && elenco.size > 1) {
                 item(key = "vez") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Passar a vez para", color = OrbitTokens.textLowN, fontSize = 12.sp)
+                        Text("Quem fala é escolhido pela cena. Para chamar alguém agora:", color = OrbitTokens.textLowN, fontSize = 12.sp)
                         Row(
                             Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -768,6 +780,7 @@ private fun CabecalhoCena(
                 when {
                     escrevendo == null && lembrando -> "guardando na memória…"
                     escrevendo == null -> if (elenco.size > 1) "${elenco.size} em cena" else "em cena"
+                    escrevendo.isBlank() && elenco.size > 1 -> "a cena reage…"
                     escrevendo.isBlank() || elenco.size == 1 -> "escrevendo…"
                     else -> "$escrevendo está escrevendo…"
                 },
@@ -933,6 +946,22 @@ private fun AberturaCena(nome: String, persona: String, convidados: List<String>
 }
 
 @Composable
+internal fun ChipEscolha(texto: String, marcado: Boolean, onClick: () -> Unit) {
+    val forma = RoundedCornerShape(99.dp)
+    Text(
+        texto,
+        color = if (marcado) Color(0xFF111112) else OrbitTokens.textHiN,
+        fontSize = 13.sp,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(forma)
+            .then(if (marcado) Modifier.background(Perola) else Modifier.border(1.dp, OrbitTokens.graphiteHair, forma))
+            .orbitPressable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+    )
+}
+
+@Composable
 internal fun Chip(texto: String, onClick: () -> Unit) {
     val forma = RoundedCornerShape(99.dp)
     Text(
@@ -1008,10 +1037,16 @@ internal fun ComposerRp(
 
 @Composable
 private fun CriadorConversando(
+    mundoInicial: String?,
     onBack: () -> Unit,
-    onUsar: (RoleplayRepository.Rascunho) -> Unit,
+    onUsar: (RoleplayRepository.Rascunho, String?) -> Unit,
 ) {
-    LaunchedEffect(Unit) { RoleplayRepository.limparCriacao() }
+    LaunchedEffect(Unit) {
+        RoleplayRepository.limparCriacao()
+        RoleplayRepository.ligarCriacaoAoMundo(mundoInicial)
+    }
+    val mundos by com.ethan.orbitlab.data.roleplay.MundoRepository.mundos.collectAsState()
+    val mundoSel by RoleplayRepository.mundoCriacao.collectAsState()
     val falas by RoleplayRepository.criacao.collectAsState()
     val gerando by RoleplayRepository.criacaoGerando.collectAsState()
     val erro by RoleplayRepository.erro.collectAsState()
@@ -1032,7 +1067,27 @@ private fun CriadorConversando(
             .fillMaxSize()
             .imePadding(),
     ) {
-        Cabecalho("Criar personagem", "Conversando com o modelo", sair)
+        Cabecalho(
+            "Criar personagem",
+            mundos.firstOrNull { it.id == mundoSel }?.let { "Para o mundo ${it.titulo.ifBlank { "sem nome" }}" } ?: "Conversando com o modelo",
+            sair,
+        )
+        // Ligar a um mundo dá contexto à conversa e põe o personagem nele ao salvar.
+        if (mundos.isNotEmpty()) {
+            Row(
+                Modifier
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = OrbitMetrics.pagePadding, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Mundo", color = OrbitTokens.textLowN, fontSize = 12.sp)
+                ChipEscolha("Nenhum", mundoSel == null) { RoleplayRepository.ligarCriacaoAoMundo(null) }
+                mundos.forEach { m ->
+                    ChipEscolha(m.titulo.ifBlank { "Sem nome" }, mundoSel == m.id) { RoleplayRepository.ligarCriacaoAoMundo(m.id) }
+                }
+            }
+        }
         LazyColumn(
             state = lista,
             modifier = Modifier.weight(1f),
@@ -1057,7 +1112,13 @@ private fun CriadorConversando(
                 val visivel = if (f.doUsuario || ficha == null) f.texto else RoleplayRepository.semFicha(f.texto)
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (visivel.isNotBlank()) FalaRp(texto = visivel, doUsuario = f.doUsuario, onLongClick = {})
-                    if (ficha != null) CartaoFicha(ficha) { RoleplayRepository.limparCriacao(); onUsar(ficha) }
+                    if (ficha != null) {
+                        CartaoFicha(ficha) {
+                            val mundo = RoleplayRepository.mundoCriacao.value
+                            RoleplayRepository.limparCriacao()
+                            onUsar(ficha, mundo)
+                        }
+                    }
                 }
             }
             gerando?.let { g ->

@@ -250,6 +250,37 @@ object MundoRepository {
         gravar()
     }
 
+    fun adicionarAoElenco(mundoId: String, personagemId: String) {
+        _mundos.update { l -> l.map { if (it.id == mundoId) it.copy(elenco = (it.elenco + personagemId).distinct()) else it } }
+        gravar()
+    }
+
+    /** Resumo do mundo pra conversa de criação de personagem encaixar o personagem nele. */
+    fun contextoParaCriacao(mundoId: String): String? {
+        val m = _mundos.value.firstOrNull { it.id == mundoId } ?: return null
+        val mem = _memorias.value[mundoId]
+        val biblioteca = RoleplayRepository.personagens.value.associateBy { it.id }
+        return buildString {
+            append("O personagem que você está ajudando a criar vai viver no mundo abaixo. Use isso: sugira ")
+            append("alguém que combine com o lugar, a época e o tom, com rotina e motivos dentro desse mundo e uma ")
+            append("relação possível com o usuário e com quem já está lá. Não repita quem já existe. Pergunte se o ")
+            append("usuário quer encaixar o personagem em algo que está acontecendo.")
+            append("\n\nMundo: ").append(m.titulo.ifBlank { "(sem nome)" })
+            if (m.premissa.isNotBlank()) append("\n").append(m.premissa.take(2500))
+            if (m.voce.isNotBlank()) append("\n\nQuem é o usuário lá: ").append(m.voce.take(600))
+            val elenco = m.elenco.mapNotNull { biblioteca[it]?.nome }
+            if (elenco.isNotEmpty()) append("\n\nPersonagens já criados nesse mundo: ").append(elenco.joinToString(", "))
+            if (mem != null) {
+                if (mem.local.isNotBlank()) append("\nOnde a história está agora: ").append(mem.local)
+                if (mem.resumo.isNotBlank()) append("\nO que já aconteceu: ").append(mem.resumo.take(1500))
+                if (mem.personagens.isNotEmpty()) {
+                    append("\nGente que já apareceu na história:")
+                    mem.personagens.take(15).forEach { append("\n- ").append(it) }
+                }
+            }
+        }
+    }
+
     fun limparErro() {
         _erro.value = null
     }

@@ -128,7 +128,7 @@ internal fun LazyListScope.secaoMundos(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun EditorMundo(id: String?, onBack: () -> Unit, onSalvo: (String) -> Unit) {
+internal fun EditorMundo(id: String?, onBack: () -> Unit, onSalvo: (String) -> Unit, onCriarPersonagem: (String) -> Unit) {
     val existente = remember(id) { MundoRepository.mundos.value.firstOrNull { it.id == id } }
     val biblioteca by RoleplayRepository.personagens.collectAsState()
     var ideia by remember { mutableStateOf("") }
@@ -200,6 +200,16 @@ internal fun EditorMundo(id: String?, onBack: () -> Unit, onSalvo: (String) -> U
             )
             Campo("Quem é você aqui", voce, { voce = it }, "Seu personagem: nome, idade, o que faz, situação", linhas = 3)
             Campo("Abertura (opcional)", abertura, { abertura = it }, "A primeira cena. Vazio = o narrador cria", linhas = 4)
+            if (existente != null) {
+                Cartao(onClick = { onCriarPersonagem(existente.id) }) {
+                    Text("Criar personagem para este mundo", color = OrbitTokens.textHiN, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        "Conversa com a IA já sabendo do mundo e da história; ele entra aqui ao salvar.",
+                        color = OrbitTokens.textMidN,
+                        fontSize = 13.sp,
+                    )
+                }
+            }
             if (biblioteca.isNotEmpty()) {
                 TituloSecao("Personagens seus que vivem aqui")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -256,7 +266,13 @@ internal fun EditorMundo(id: String?, onBack: () -> Unit, onSalvo: (String) -> U
 // ───────────── Sessão ─────────────
 
 @Composable
-internal fun SessaoMundo(id: String, onBack: () -> Unit, onEditar: () -> Unit, onMemoria: () -> Unit) {
+internal fun SessaoMundo(
+    id: String,
+    onBack: () -> Unit,
+    onEditar: () -> Unit,
+    onMemoria: () -> Unit,
+    onCriarPersonagem: () -> Unit,
+) {
     val mundos by MundoRepository.mundos.collectAsState()
     val sessoes by MundoRepository.sessoes.collectAsState()
     val memorias by MundoRepository.memorias.collectAsState()
@@ -301,6 +317,7 @@ internal fun SessaoMundo(id: String, onBack: () -> Unit, onEditar: () -> Unit, o
             onMemoria = onMemoria,
             onEditar = onEditar,
             onRecomecar = { confirmarRecomecar = true },
+            onCriarPersonagem = onCriarPersonagem,
         )
         Box(Modifier.weight(1f)) {
             LazyColumn(
@@ -424,6 +441,7 @@ private fun CabecalhoMundo(
     onMemoria: () -> Unit,
     onEditar: () -> Unit,
     onRecomecar: () -> Unit,
+    onCriarPersonagem: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
     Row(
@@ -474,6 +492,7 @@ private fun CabecalhoMundo(
                 shape = RoundedCornerShape(18.dp),
             ) {
                 ItemMenuCena(Icons.Rounded.Psychology, "Memória do mundo") { menu = false; onMemoria() }
+                ItemMenuCena(Icons.Rounded.Add, "Criar personagem aqui") { menu = false; onCriarPersonagem() }
                 ItemMenuCena(Icons.Rounded.Settings, "Editar mundo") { menu = false; onEditar() }
                 ItemMenuCena(Icons.Rounded.Refresh, "Recomeçar a sessão") { menu = false; onRecomecar() }
             }
