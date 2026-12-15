@@ -414,6 +414,10 @@ object MundoRepository {
                     notas = o.optString("notas"),
                     contas = (o.optJSONArray("contas") ?: JSONArray()).let { arr ->
                         (0 until arr.length()).map { i -> arr.getJSONObject(i).let { Conta(it.optString("nome"), it.optLong("centavos")) } }
+                            .fold(emptyList<Conta>()) { acc, conta ->
+                                // Limpa contas duplicadas por nome parecido (bug de versões anteriores).
+                                if (acc.any { mesmaConta(it.nome, conta.nome) || (conta.centavos != 0L && it.centavos == conta.centavos) }) acc else acc + conta
+                            }
                     },
                     extrato = (o.optJSONArray("extrato") ?: JSONArray()).let { arr ->
                         (0 until arr.length()).map { i ->
@@ -922,10 +926,15 @@ object MundoRepository {
     }
 
     private fun mesmaConta(a: String, b: String): Boolean {
-        val x = a.lowercase()
-        val y = b.lowercase()
+        // «Conta secundária ▪▪4821» = «conta secundária»: tira números, pontos e símbolos.
+        fun limpo(t: String) = semAcento(t.lowercase()).replace(Regex("[^a-z ]"), " ").replace(Regex("\\s+"), " ").trim()
+        val x = limpo(a)
+        val y = limpo(b)
         if (x == y) return true
-        val chaves = listOf("carteira", "poupan", "principal", "corrente", "salário", "salario", "nubank", "inter", "itaú", "itau", "bradesco", "caixa")
+        val chaves = listOf(
+            "carteira", "poupan", "principal", "corrente", "salario", "secund", "reserva", "invest",
+            "nubank", "inter", "itau", "bradesco", "caixa", "santander",
+        )
         return chaves.any { x.contains(it) && y.contains(it) }
     }
 
@@ -974,9 +983,14 @@ object MundoRepository {
                     if (APROXIMADO.containsMatchIn(seg)) return@forEach
                     val v = centavosDe(seg) ?: return@forEach
                     val nome = nomeDaConta(seg)
+                    val naoCarteira = segmentos.count { !CARTEIRA.containsMatchIn(it) }
                     val existente = contas.firstOrNull { mesmaConta(it.nome, nome) }
+                        ?: contas.firstOrNull { it.centavos == v && v != 0L }
+                        // Só uma conta e o narrador chamou por outro nome: é a mesma.
+                        ?: if (nome != "Carteira" && naoCarteira == 1) contas.singleOrNull { it.nome != "Carteira" } else null
                     if (existente == null) {
-                        contas = contas + Conta(nome, v)
+                        // Conta nova só se a história citar mais contas do que o app já tem.
+                        if (segmentos.size > contas.size) contas = contas + Conta(nome, v)
                     } else if (existente.centavos != v && novo.dinheiro.isNotBlank()) {
                         // Mudou o saldo sem dizer o movimento: registra como ajuste da história.
                         extrato += Movimento(novaId(), existente.nome, v - existente.centavos, "Movimentação na história", novo.hora.ifBlank { e.hora })
