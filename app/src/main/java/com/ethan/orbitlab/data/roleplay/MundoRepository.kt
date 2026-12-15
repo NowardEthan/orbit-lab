@@ -42,6 +42,8 @@ object MundoRepository {
         val elenco: List<String> = emptyList(),
         /** Modo jogo: estado (lugar, hora, inventário, relações…), dado e ações sugeridas. */
         val jogo: Boolean = true,
+        /** Modo justo: só vale o que está no estado/premissa; o resto se conquista jogando. */
+        val justo: Boolean = false,
     )
 
     /**
@@ -68,6 +70,12 @@ object MundoRepository {
         val agenda: List<String>? = null,
         /** Mensagens que chegaram no celular neste turno («Isabella: tá onde?»). Não fica de um turno pro outro. */
         val mensagens: List<String> = emptyList(),
+        /** Trabalho/renda do usuário («Garçom no Union — R$15/h — seg, qua, sex 18h-22h»). */
+        val trabalho: String = "",
+        /** Casa, veículo, coisas grandes. null = não veio no bloco; vazia = não tem nada. */
+        val posses: List<String>? = null,
+        /** Conquistas novas deste turno. Não ficam no estado (o app guarda no progresso). */
+        val conquistas: List<String> = emptyList(),
     ) {
         val vazio: Boolean get() = local.isBlank() && hora.isBlank() && clima.isBlank() && inventario.isEmpty() && relacoes.isEmpty()
 
@@ -86,7 +94,12 @@ object MundoRepository {
             acoes = acoes,
             agenda = agenda ?: antes.agenda,
             mensagens = mensagens,
+            trabalho = trabalho.ifBlank { antes.trabalho },
+            posses = posses ?: antes.posses,
+            conquistas = conquistas,
         )
+
+        val bens: List<String> get() = posses.orEmpty()
 
         val compromissos: List<String> get() = agenda.orEmpty()
     }
@@ -101,6 +114,14 @@ object MundoRepository {
     ) {
         fun valor(nome: String) = atributos[nome] ?: 0
     }
+
+    /** O que fica da sessão: conquistas e lugares que você já conheceu. */
+    data class Progresso(
+        val conquistas: List<Conquista> = emptyList(),
+        val lugares: List<String> = emptyList(),
+    )
+
+    data class Conquista(val titulo: String, val quando: String = "")
 
     /** Uma mensagem no celular do jogo. */
     data class MsgCel(val deMim: Boolean, val texto: String, val hora: String = "")
@@ -168,6 +189,9 @@ object MundoRepository {
     private val _celulares = MutableStateFlow<Map<String, Celular>>(emptyMap())
     val celulares: StateFlow<Map<String, Celular>> = _celulares.asStateFlow()
 
+    private val _progressos = MutableStateFlow<Map<String, Progresso>>(emptyMap())
+    val progressos: StateFlow<Map<String, Progresso>> = _progressos.asStateFlow()
+
     /** Aviso rápido pra tela (ex.: «Carisma subiu para +2»). */
     private val _aviso = MutableStateFlow<String?>(null)
     val aviso: StateFlow<String?> = _aviso.asStateFlow()
@@ -198,6 +222,7 @@ object MundoRepository {
                     abertura = o.optString("abertura"),
                     elenco = lista(o.optJSONArray("elenco")),
                     jogo = o.optBoolean("jogo", true),
+                    justo = o.optBoolean("justo", false),
                 )
             }
             val ss = raiz.optJSONObject("sessoes") ?: JSONObject()
@@ -223,6 +248,8 @@ object MundoRepository {
                     objetivos = lista(o.optJSONArray("objetivos")),
                     acoes = lista(o.optJSONArray("acoes")),
                     agenda = lista(o.optJSONArray("agenda")),
+                    trabalho = o.optString("trabalho"),
+                    posses = lista(o.optJSONArray("posses")),
                 )
             }
             val js = raiz.optJSONObject("jogadores") ?: JSONObject()
@@ -233,6 +260,18 @@ object MundoRepository {
                     atributos = ATRIBUTOS.associate { it.first to 0 } + mapa(o.optJSONObject("atributos")),
                     pontos = o.optInt("pontos", 0),
                     xp = mapa(o.optJSONObject("xp")),
+                )
+            }
+            val ps = raiz.optJSONObject("progressos") ?: JSONObject()
+            _progressos.value = ps.keys().asSequence().associateWith { id ->
+                val o = ps.getJSONObject(id)
+                val cq = o.optJSONArray("conquistas") ?: JSONArray()
+                Progresso(
+                    conquistas = (0 until cq.length()).map { i ->
+                        val c = cq.getJSONObject(i)
+                        Conquista(c.optString("titulo"), c.optString("quando"))
+                    },
+                    lugares = lista(o.optJSONArray("lugares")),
                 )
             }
             val cs = raiz.optJSONObject("celulares") ?: JSONObject()
@@ -277,6 +316,7 @@ object MundoRepository {
         val es = _estados.value
         val js = _jogadores.value
         val cs = _celulares.value
+        val ps = _progressos.value
         scope.launch {
             val raiz = JSONObject()
             raiz.put(
@@ -291,7 +331,8 @@ object MundoRepository {
                                 .put("voce", it.voce)
                                 .put("abertura", it.abertura)
                                 .put("elenco", JSONArray(it.elenco))
-                                .put("jogo", it.jogo),
+                                .put("jogo", it.jogo)
+                                .put("justo", it.justo),
                         )
                     }
                 },
@@ -343,6 +384,8 @@ object MundoRepository {
                             .put("objetivos", JSONArray(e.objetivos))
                             .put("acoes", JSONArray(e.acoes))
                             .put("agenda", JSONArray(e.compromissos))
+                            .put("trabalho", e.trabalho)
+                            .put("posses", JSONArray(e.bens))
                         e.energia?.let { o.put("energia", it) }
                         put(id, o)
                     }
@@ -358,6 +401,22 @@ object MundoRepository {
                                 .put("atributos", JSONObject(j.atributos as Map<*, *>))
                                 .put("pontos", j.pontos)
                                 .put("xp", JSONObject(j.xp as Map<*, *>)),
+                        )
+                    }
+                },
+            )
+            raiz.put(
+                "progressos",
+                JSONObject().apply {
+                    ps.forEach { (id, p) ->
+                        put(
+                            id,
+                            JSONObject()
+                                .put(
+                                    "conquistas",
+                                    JSONArray().apply { p.conquistas.forEach { put(JSONObject().put("titulo", it.titulo).put("quando", it.quando)) } },
+                                )
+                                .put("lugares", JSONArray(p.lugares)),
                         )
                     }
                 },
@@ -397,9 +456,10 @@ object MundoRepository {
         abertura: String,
         elenco: List<String>,
         jogo: Boolean = true,
+        justo: Boolean = false,
     ): String {
         val novoId = id ?: novaId()
-        val m = Mundo(novoId, titulo.trim(), premissa.trim(), voce.trim(), abertura.trim(), elenco.distinct(), jogo)
+        val m = Mundo(novoId, titulo.trim(), premissa.trim(), voce.trim(), abertura.trim(), elenco.distinct(), jogo, justo)
         _mundos.update { l -> if (l.any { it.id == novoId }) l.map { if (it.id == novoId) m else it } else l + m }
         if (id == null && m.abertura.isNotBlank()) {
             _sessoes.update { it + (novoId to listOf(Fala(novaId(), false, m.abertura))) }
@@ -416,6 +476,7 @@ object MundoRepository {
         _estados.update { it - id }
         _jogadores.update { it - id }
         _celulares.update { it - id }
+        _progressos.update { it - id }
         gravar()
     }
 
@@ -428,6 +489,7 @@ object MundoRepository {
         _estados.update { it - id }
         _jogadores.update { it - id }
         _celulares.update { it - id }
+        _progressos.update { it - id }
         gravar()
     }
 
@@ -584,6 +646,31 @@ object MundoRepository {
 
     private fun semAcento(x: String) = java.text.Normalizer.normalize(x, java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}"), "")
 
+    // ───────────── Vida: conquistas e lugares ─────────────
+
+    /** «Student Union, mesa perto da janela» → «Student Union». */
+    fun lugarCurto(local: String): String =
+        local.substringBefore(" — ").substringBefore(" - ").substringBefore(",").substringBefore(" (").trim().trimEnd('.')
+
+    private fun registrarProgresso(mundoId: String, novo: Estado) {
+        val p = _progressos.value[mundoId] ?: Progresso()
+        var lugares = p.lugares
+        val aqui = lugarCurto(novo.local)
+        if (aqui.length in 2..60 && lugares.none { it.equals(aqui, ignoreCase = true) }) lugares = (lugares + aqui).takeLast(40)
+        val novas = novo.conquistas
+            .map { it.trim().trimStart('🏆', ' ').trimEnd('.') }
+            .filter { t -> t.length in 2..80 && p.conquistas.none { it.titulo.equals(t, ignoreCase = true) } }
+            .take(2)
+        if (novas.isNotEmpty()) _aviso.value = "🏆 " + novas.joinToString(" · ")
+        if (lugares == p.lugares && novas.isEmpty()) return
+        _progressos.update { it + (mundoId to p.copy(conquistas = p.conquistas + novas.map { Conquista(it, novo.hora) }, lugares = lugares)) }
+    }
+
+    /** Casa, apartamento, quarto…: dá pra ir pra lá e descansar. */
+    fun ehMoradia(posse: String) =
+        Regex("apartamento|\\bapto\\b|\\bap\\b|casa|quarto|kitnet|kitinete|rep[uú]blica|dormit[oó]rio|loft|est[uú]dio|sobrado", RegexOption.IGNORE_CASE)
+            .containsMatchIn(posse)
+
     // ───────────── Relógio ─────────────
 
     private val DIAS = listOf("domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado")
@@ -732,6 +819,7 @@ object MundoRepository {
                 lerMensagem(linha)?.let { (nome, msg) -> registrarMsg(mundoId, nome, MsgCel(false, msg, novo.hora), naoLida = true) }
             }
             if (novo.teste.isNotBlank()) ganharXp(mundoId, novo.teste)
+            registrarProgresso(mundoId, novo)
         }
         _sessoes.update { s -> s + (mundoId to s[mundoId].orEmpty() + Fala(novaId(), false, t)) }
         gravar()
@@ -765,6 +853,7 @@ object MundoRepository {
                 "energia" to "energia", "humor" to "humor", "invent[aá]rio" to "inventario",
                 "rela[cç][oõ]es" to "relacoes", "objetivos" to "objetivos", "teste" to "teste",
                 "a[cç][oõ]es" to "acoes", "agenda" to "agenda", "mensagens" to "mensagens",
+                "trabalho" to "trabalho", "posses" to "posses", "conquistas?" to "conquistas",
             ),
         )
         if (p.isEmpty()) return null
@@ -783,6 +872,9 @@ object MundoRepository {
             teste = v("teste"),
             acoes = l("acoes").take(4),
             agenda = if ("agenda" in p) l("agenda") else null,
+            trabalho = v("trabalho"),
+            posses = if ("posses" in p) l("posses") else null,
+            conquistas = l("conquistas").take(2),
             mensagens = p["mensagens"].orEmpty().lines().map { it.trim() }
                 .filter { it.isNotBlank() && it != "-" && it.contains(':') }.take(5),
         )
@@ -802,6 +894,14 @@ object MundoRepository {
             depois.inventario.filter { norm(it) !in a }.forEach { saida += "+ $it" }
             antes.inventario.filter { norm(it) !in d }.forEach { saida += "− $it" }
         }
+        if (antes.posses != null && depois.posses != null) {
+            fun chave(x: String) = norm(x.substringBefore(" — ").substringBefore(" ("))
+            val a = antes.bens.map(::chave).toSet()
+            val d = depois.bens.map(::chave).toSet()
+            depois.bens.filter { chave(it) !in a }.forEach { saida += "+ " + it.substringBefore(" — ") }
+            antes.bens.filter { chave(it) !in d }.forEach { saida += "− " + it.substringBefore(" — ") }
+        }
+        if (antes.trabalho.isBlank() && depois.trabalho.isNotBlank()) saida += "+ Trabalho: " + depois.trabalho.substringBefore(" — ")
         val da = antes.dinheiro.filter { it.isDigit() }
         val dd = depois.dinheiro.filter { it.isDigit() }
         if (da.isNotEmpty() && dd.isNotEmpty() && da != dd) saida += "Dinheiro ${antes.dinheiro} → ${depois.dinheiro}"
@@ -919,6 +1019,27 @@ object MundoRepository {
                 append("festa), ponha em «agenda» com dia e hora. Tire quando for cumprido, cancelado ou perdido. Se ")
                 append("a hora de um compromisso passar sem o usuário ir, isso tem consequência: alguém cobra, manda ")
                 append("mensagem, fica chateado, ele perde algo. O tempo anda de verdade.")
+                append("\n- Vida (slice of life): o usuário pode trabalhar, estudar, ganhar e gastar dinheiro, ")
+                append("alugar ou comprar um lugar, arrumar a casa, juntar coisas, crescer. Dinheiro vem de algum ")
+                append("lugar (salário, bico, freela, mesada, venda) e a vida custa: aluguel, comida, transporte, ")
+                append("contas. Um turno de trabalho leva horas, cansa (energia cai) e paga no combinado.")
+                append("\n- «trabalho»: o emprego ou fonte de renda atual, com quanto paga e quando (ou -).")
+                append("\n- «posses»: casa/apartamento/quarto, veículo e coisas grandes, cada uma com um detalhe curto ")
+                append("depois de « — » (ex.: Apartamento 2B no Ridgeway — quarto, cozinha pequena, aquecedor que range). ")
+                append("Quando o usuário estiver num lugar dele, descreva o que ele tem ali e deixe ele mexer, ")
+                append("arrumar, decorar, receber gente.")
+                append("\n- «conquistas»: só quando algo marcante e merecido acontece (primeiro salário, nota alta, ")
+                append("amizade firmada, casa nova). Título curto e com graça. Raro: a maioria dos turnos não tem (use -).")
+                if (mundo.justo) {
+                    append("\n- MODO JUSTO: o usuário só tem o que está no estado e na premissa. Se ele disser que tem ")
+                    append("dinheiro, coisas, acessos ou habilidades que não existem ali, o mundo não confirma: o app ")
+                    append("do banco mostra o saldo real, a porta não abre, ninguém o reconhece. Ele consegue as coisas ")
+                    append("jogando — trabalhando, comprando, pedindo, convencendo. Narre isso com naturalidade, sem sermão ")
+                    append("e sem quebrar a cena. Ações comuns (andar, falar, tentar) continuam livres.")
+                } else {
+                    append("\n- Modo livre: o que o usuário declarar sobre si mesmo (dinheiro, posses, habilidades, ")
+                    append("contatos) vale e entra no estado na hora.")
+                }
                 append("\n- Celular: o usuário tem um celular no jogo. Quando alguém que não está ali manda mensagem ")
                 append("pra ele, escreva em «mensagens» (uma por linha, «Nome: texto», curta e no jeito da pessoa). ")
                 append("Na narração, só diga que o celular vibrou ou apitou; o texto vai no bloco. Quem recebe ")
@@ -931,6 +1052,9 @@ object MundoRepository {
                 append("\nrelacoes: Nome 0-100 como está; Nome 0-100 como está")
                 append("\nobjetivos: objetivo; objetivo\nteste: Habilidade — N/20 — resultado (ou -)")
                 append("\nagenda: terça 14:00 aula de Cálculo; sexta 20:00 festa (ou -)")
+                append("\ntrabalho: emprego — quanto paga — quando (ou -)")
+                append("\nposses: Coisa — detalhe; Coisa — detalhe (ou -)")
+                append("\nconquistas: título curto (quase sempre -)")
                 append("\nmensagens:\nNome: texto da mensagem (uma por linha, ou -)")
                 append("\nacoes: ação; ação; ação\n</estado>")
                 if (!estado.vazio) {
@@ -945,6 +1069,14 @@ object MundoRepository {
                     append("\nrelacoes: ").append(estado.relacoes.joinToString("; "))
                     append("\nobjetivos: ").append(estado.objetivos.joinToString("; "))
                     append("\nagenda: ").append(estado.compromissos.joinToString("; ").ifBlank { "-" })
+                    append("\ntrabalho: ").append(estado.trabalho.ifBlank { "-" })
+                    append("\nposses: ").append(estado.bens.joinToString("; ").ifBlank { "-" })
+                }
+                _progressos.value[mundo.id]?.let { p ->
+                    if (p.conquistas.isNotEmpty()) {
+                        append("\nConquistas que ele já tem (não repita): ").append(p.conquistas.takeLast(15).joinToString("; ") { it.titulo })
+                    }
+                    if (p.lugares.isNotEmpty()) append("\nLugares que ele já conhece: ").append(p.lugares.takeLast(20).joinToString("; "))
                 }
                 val j = jogador(mundo.id)
                 append("\n\nAtributos do usuário (somam no dado): ")
@@ -1020,7 +1152,7 @@ object MundoRepository {
         return buildList {
             add(ChatMessage("system", sistema))
             addAll(turnos)
-            direcao(mundo.id, falas, mem, dado, mundo.jogo)?.let { add(ChatMessage("system", it)) }
+            direcao(mundo.id, falas, mem, dado, mundo.jogo, mundo.justo)?.let { add(ChatMessage("system", it)) }
         }
     }
 
@@ -1045,7 +1177,7 @@ object MundoRepository {
             "\\bconta\\b|poupan|cart[aã]o|troco|dinheiro|grana|sal[aá]rio|empr[eé]st",
     )
 
-    private fun direcao(mundoId: String, falas: List<Fala>, mem: Memoria, dado: Int?, jogo: Boolean): String? {
+    private fun direcao(mundoId: String, falas: List<Fala>, mem: Memoria, dado: Int?, jogo: Boolean, justo: Boolean = false): String? {
         val partes = mutableListOf<String>()
         val minhas = falas.filter { !it.doUsuario }.takeLast(8).map { semEstado(it.texto) }
         val ingles = minhas.lastOrNull()?.let { RoleplayRepository.palavrasEmIngles(it) }.orEmpty()
@@ -1077,7 +1209,8 @@ object MundoRepository {
             val ultima = falas.lastOrNull()?.takeIf { it.doUsuario }?.texto.orEmpty().lowercase()
             if (MEXE_DINHEIRO.containsMatchIn(ultima)) {
                 partes += "O usuário mexeu em dinheiro nesta jogada. Faça a conta com o valor exato que ele disse e " +
-                    "atualize «dinheiro» no estado (cada conta/lugar separado), mostrando o saldo novo. Não repita o saldo de antes."
+                    "atualize «dinheiro» no estado (cada conta/lugar separado), mostrando o saldo novo. Não repita o saldo de antes." +
+                    (if (justo) " Modo justo: confira com o saldo do estado; dinheiro que não existe ali não aparece." else "")
             }
             partes += "Termine com o bloco <estado> completo."
         }

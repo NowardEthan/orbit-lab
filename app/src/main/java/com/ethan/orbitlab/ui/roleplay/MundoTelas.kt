@@ -37,6 +37,12 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Casino
+import androidx.compose.material.icons.rounded.DirectionsCar
+import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.Bed
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.Work
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.Inventory2
@@ -176,6 +182,7 @@ internal fun EditorMundo(id: String?, onBack: () -> Unit, onSalvo: (String) -> U
     var abertura by remember { mutableStateOf(existente?.abertura.orEmpty()) }
     var elenco by remember { mutableStateOf(existente?.elenco.orEmpty().toSet()) }
     var jogo by remember { mutableStateOf(existente?.jogo ?: true) }
+    var justo by remember { mutableStateOf(existente?.justo ?: false) }
     var desenvolvendo by remember { mutableStateOf(false) }
     var aviso by remember { mutableStateOf<String?>(null) }
     var confirmarApagar by remember { mutableStateOf(false) }
@@ -329,9 +336,21 @@ internal fun EditorMundo(id: String?, onBack: () -> Unit, onSalvo: (String) -> U
                     ),
                 )
             }
+            if (jogo) {
+                LinhaSwitch(
+                    titulo = "Modo justo",
+                    dica = if (justo) {
+                        "Você só tem o que está no jogo. Dinheiro, casa e coisas se conquistam jogando: trabalhando, comprando, convencendo."
+                    } else {
+                        "Desligado: o que você declarar sobre seu personagem (dinheiro, posses, habilidades) vale na hora."
+                    },
+                    marcado = justo,
+                    onMudar = { justo = it },
+                )
+            }
             BotaoPilula("Salvar", cheio = true) {
                 if (titulo.isBlank() && premissa.isBlank()) return@BotaoPilula
-                onSalvo(MundoRepository.salvarMundo(id, titulo, premissa, voce, abertura, elenco.toList(), jogo))
+                onSalvo(MundoRepository.salvarMundo(id, titulo, premissa, voce, abertura, elenco.toList(), jogo, justo))
             }
             if (existente != null) {
                 BotaoPilula("Apagar mundo", cheio = false) { confirmarApagar = true }
@@ -379,6 +398,7 @@ internal fun SessaoMundo(
     val jogadores by MundoRepository.jogadores.collectAsState()
     val celulares by MundoRepository.celulares.collectAsState()
     val aviso by MundoRepository.aviso.collectAsState()
+    val progressos by MundoRepository.progressos.collectAsState()
     val mundo = mundos.firstOrNull { it.id == id }
     val falas = sessoes[id].orEmpty()
     val estado = estados[id] ?: MundoRepository.Estado()
@@ -507,7 +527,8 @@ internal fun SessaoMundo(
                             if (jogo && est != null) {
                                 val antes = locais.take(i).lastOrNull { it != null }
                                 val mud = remember(antes, est) { MundoRepository.mudancas(antes, est) }
-                                if (mud.isNotEmpty()) LinhaMudancas(mud)
+                                val tudo = mud + est.conquistas.map { "🏆 $it" }
+                                if (tudo.isNotEmpty()) LinhaMudancas(tudo)
                             }
                         }
                     }
@@ -578,6 +599,8 @@ internal fun SessaoMundo(
         PainelEstado(
             e = estado,
             jogador = jogador,
+            progresso = progressos[id] ?: MundoRepository.Progresso(),
+            justo = mundo?.justo == true,
             onFechar = { painelAberto = false },
             onAcao = if (ocupado) null else { acao -> painelAberto = false; MundoRepository.enviar(id, acao) },
             onAtributo = { nome, delta -> MundoRepository.ajustarAtributo(id, nome, delta) },
@@ -956,6 +979,8 @@ private fun BarrinhaEnergia(valor: Int, modifier: Modifier = Modifier) {
 private fun PainelEstado(
     e: MundoRepository.Estado,
     jogador: MundoRepository.Jogador,
+    progresso: MundoRepository.Progresso,
+    justo: Boolean,
     onFechar: () -> Unit,
     onAcao: ((String) -> Unit)?,
     onAtributo: (String, Int) -> Unit,
@@ -973,12 +998,21 @@ private fun PainelEstado(
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text("Você agora", color = OrbitTokens.textHiN, fontSize = 20.sp, fontFamily = FontFamily.Serif)
+            var aba by remember { mutableStateOf(0) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Você agora", color = OrbitTokens.textHiN, fontSize = 20.sp, fontFamily = FontFamily.Serif, modifier = Modifier.weight(1f))
+                if (justo) Text("modo justo", color = OrbitTokens.textLowN, fontSize = 11.sp)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("Você", "Vida", "Mapa").forEachIndexed { i, nome ->
+                    ChipEscolha(nome, marcado = aba == i) { aba = i }
+                }
+            }
+            if (aba == 0) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 LinhaEstado(Icons.Rounded.Place, e.local)
                 LinhaEstado(Icons.Rounded.Schedule, e.hora)
                 LinhaEstado(Icons.Rounded.Cloud, e.clima)
-                e.dinheiro.split(';').forEach { LinhaEstado(Icons.Rounded.Payments, it.trim()) }
                 LinhaEstado(Icons.Rounded.Mood, e.humor)
             }
             e.energia?.let { v ->
@@ -1034,23 +1068,6 @@ private fun PainelEstado(
                     lineHeight = 17.sp,
                 )
             }
-            if (e.inventario.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TituloSecao("Com você · ${e.inventario.size}")
-                    // Grade de itens: toque num item pra examinar, usar, mostrar ou deixar de lado.
-                    e.inventario.chunked(3).forEach { linha ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            linha.forEach { item ->
-                                Box(Modifier.weight(1f)) { CartaoItem(item, onAcao) }
-                            }
-                            repeat(3 - linha.size) { Spacer(Modifier.weight(1f)) }
-                        }
-                    }
-                    if (onAcao != null) {
-                        Text("Toque num item para usar.", color = OrbitTokens.textLowN, fontSize = 12.sp)
-                    }
-                }
-            }
             if (e.relacoes.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     TituloSecao("Relações")
@@ -1069,7 +1086,198 @@ private fun PainelEstado(
                     }
                 }
             }
+            }
+            if (aba == 1) {
+            if (e.dinheiro.isNotBlank()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TituloSecao("Dinheiro")
+                    e.dinheiro.split(';').forEach { LinhaEstado(Icons.Rounded.Payments, it.trim()) }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                TituloSecao("Trabalho")
+                if (e.trabalho.isNotBlank()) {
+                    LinhaEstado(Icons.Rounded.Work, e.trabalho)
+                    if (onAcao != null) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Chip("Ir trabalhar") { onAcao("*Vou trabalhar no meu turno (${e.trabalho.substringBefore(" — ")}).*") }
+                            Chip("Pedir mais horas") { onAcao("*Peço pra pegar mais horas no trabalho.*") }
+                        }
+                    }
+                } else {
+                    Text("Sem trabalho por enquanto.", color = OrbitTokens.textMidN, fontSize = 13.sp)
+                    if (onAcao != null) {
+                        Chip("Procurar trabalho") { onAcao("*Procuro um trabalho de meio período: olho anúncios, pergunto por aí e mando currículo.*") }
+                    }
+                }
+            }
+            if (e.bens.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TituloSecao("Seus lugares e coisas")
+                    e.bens.forEach { b -> CartaoPosse(b, onAcao) }
+                }
+            }
+            if (e.inventario.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TituloSecao("Com você · ${e.inventario.size}")
+                    // Grade de itens: toque num item pra examinar, usar, mostrar ou deixar de lado.
+                    e.inventario.chunked(3).forEach { linha ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            linha.forEach { item ->
+                                Box(Modifier.weight(1f)) { CartaoItem(item, onAcao) }
+                            }
+                            repeat(3 - linha.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                    if (onAcao != null) {
+                        Text("Toque num item para usar.", color = OrbitTokens.textLowN, fontSize = 12.sp)
+                    }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                TituloSecao(if (progresso.conquistas.isEmpty()) "Conquistas" else "Conquistas · ${progresso.conquistas.size}")
+                if (progresso.conquistas.isEmpty()) {
+                    Text("Nenhuma ainda. Elas chegam quando algo marcante acontece.", color = OrbitTokens.textMidN, fontSize = 13.sp)
+                }
+                progresso.conquistas.asReversed().forEach { c ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.EmojiEvents, contentDescription = null, tint = Perola, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(c.titulo, color = OrbitTokens.textHiN, fontSize = 14.sp)
+                            if (c.quando.isNotBlank()) Text(c.quando, color = OrbitTokens.textLowN, fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
+            }
+            if (aba == 2) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TituloSecao("Você está em")
+                    LinhaEstado(Icons.Rounded.Place, e.local.ifBlank { "—" })
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TituloSecao("Lugares que você conhece")
+                    val aqui = MundoRepository.lugarCurto(e.local)
+                    val lugares = progresso.lugares.filterNot { it.equals(aqui, ignoreCase = true) }.asReversed()
+                    if (lugares.isEmpty()) {
+                        Text("Conforme você anda pelo mundo, os lugares ficam aqui.", color = OrbitTokens.textMidN, fontSize = 13.sp)
+                    }
+                    lugares.forEach { l ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .orbitPressable(onClick = { onAcao?.invoke("*Vou até $l.*") })
+                                .padding(vertical = 10.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Rounded.Place, contentDescription = null, tint = OrbitTokens.textMidN, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(12.dp))
+                            Text(l, color = OrbitTokens.textHiN, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                            if (onAcao != null) Text("Ir", color = Perola, fontSize = 13.sp)
+                        }
+                    }
+                }
+            }
         }
+    }
+}
+
+/** Uma posse (apartamento, carro, bicicleta…) com ações que viram jogada. */
+@Composable
+private fun CartaoPosse(posse: String, onAcao: ((String) -> Unit)?) {
+    var menu by remember { mutableStateOf(false) }
+    val forma = RoundedCornerShape(16.dp)
+    val nome = posse.substringBefore(" — ").trim()
+    val detalhe = posse.substringAfter(" — ", "").trim()
+    val casa = MundoRepository.ehMoradia(nome)
+    Box {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .clip(forma)
+                .background(OrbitTokens.graphiteSurf)
+                .border(1.dp, OrbitTokens.graphiteHair, forma)
+                .orbitPressable(onClick = { if (onAcao != null) menu = true })
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(OrbitTokens.graphiteRaised),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(if (casa) Icons.Rounded.Home else iconeDaPosse(nome), contentDescription = null, tint = Perola, modifier = Modifier.size(18.dp))
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(nome, color = OrbitTokens.textHiN, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                if (detalhe.isNotBlank()) Text(detalhe, color = OrbitTokens.textMidN, fontSize = 12.sp, lineHeight = 17.sp)
+            }
+        }
+        if (onAcao != null) {
+            androidx.compose.material3.DropdownMenu(
+                expanded = menu,
+                onDismissRequest = { menu = false },
+                containerColor = OrbitTokens.graphiteRaised,
+                shape = RoundedCornerShape(18.dp),
+            ) {
+                val coisa = nome.replaceFirstChar { it.lowercase() }
+                if (casa) {
+                    ItemMenuCena(Icons.Rounded.Home, "Ir pra casa") { menu = false; onAcao("*Vou pra casa ($coisa).*") }
+                    ItemMenuCena(Icons.Rounded.Bed, "Descansar") { menu = false; onAcao("*Vou pra casa e descanso um pouco.*") }
+                    ItemMenuCena(Icons.Rounded.Search, "Olhar o que tem lá") { menu = false; onAcao("*Dou uma olhada em tudo que tenho no $coisa.*") }
+                    ItemMenuCena(Icons.Rounded.Edit, "Arrumar / decorar") { menu = false; onAcao("*Arrumo e dou um jeito no $coisa.*") }
+                    ItemMenuCena(Icons.Rounded.PersonAdd, "Chamar alguém pra lá") { menu = false; onAcao("*Penso em chamar alguém pra ir no $coisa.*") }
+                } else {
+                    ItemMenuCena(Icons.Rounded.TouchApp, "Usar") { menu = false; onAcao("*Uso $coisa.*") }
+                    ItemMenuCena(Icons.Rounded.Search, "Dar uma olhada") { menu = false; onAcao("*Dou uma olhada em $coisa.*") }
+                    ItemMenuCena(Icons.Rounded.Payments, "Tentar vender") { menu = false; onAcao("*Tento vender $coisa.*") }
+                }
+            }
+        }
+    }
+}
+
+private fun iconeDaPosse(nome: String): androidx.compose.ui.graphics.vector.ImageVector {
+    val t = nome.lowercase()
+    return when {
+        Regex("carro|moto|bicicleta|bike|patinete|scooter|ve[ií]culo").containsMatchIn(t) -> Icons.Rounded.DirectionsCar
+        else -> iconeDoItem(nome)
+    }
+}
+
+/** Linha com título, explicação e um interruptor (Editor do mundo). */
+@Composable
+private fun LinhaSwitch(titulo: String, dica: String, marcado: Boolean, onMudar: (Boolean) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(OrbitTokens.graphiteSurf)
+            .border(1.dp, OrbitTokens.graphiteHair, RoundedCornerShape(18.dp))
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(titulo, color = OrbitTokens.textHiN, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text(dica, color = OrbitTokens.textMidN, fontSize = 13.sp)
+        }
+        Spacer(Modifier.width(12.dp))
+        androidx.compose.material3.Switch(
+            checked = marcado,
+            onCheckedChange = onMudar,
+            colors = androidx.compose.material3.SwitchDefaults.colors(
+                checkedThumbColor = Color(0xFF111112),
+                checkedTrackColor = Perola,
+                uncheckedThumbColor = OrbitTokens.textMidN,
+                uncheckedTrackColor = OrbitTokens.graphiteRaised,
+                uncheckedBorderColor = OrbitTokens.graphiteHair,
+            ),
+        )
     }
 }
 
