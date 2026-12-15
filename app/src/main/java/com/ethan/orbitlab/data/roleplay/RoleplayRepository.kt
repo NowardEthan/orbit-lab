@@ -423,6 +423,10 @@ object RoleplayRepository {
             append("ao pé da letra do inglês. Cada fala precisa ter lógica com o que acabou de acontecer.")
             append("\n- Nunca saia do personagem para comentar como IA, explicar regras ou pedir desculpas.")
             append("\n- Mantenha a continuidade: lembre do que já aconteceu, do lugar e das relações.")
+            append("\n- Coerência de cena (MUITO importante): vocês estão exatamente onde as últimas falas ")
+            append("dizem, fazendo o que estavam fazendo. Não mude de lugar, de hora nem de situação por conta ")
+            append("própria, não pule o tempo e não traga gente ou compromisso que contradiga o que já foi ")
+            append("estabelecido sobre o usuário. Se a cena for mudar, é porque alguém sugeriu e o outro topou.")
             append("\n\nRealismo (o mais importante):")
             append("\n- Aja como uma pessoa real agiria, no mundo real e atual. Nada de magia, poderes, ")
             append("criaturas, profecias, destino ou coisas sobrenaturais — a menos que a ficha do personagem ")
@@ -500,15 +504,13 @@ object RoleplayRepository {
 
     private val toquesDiretor = listOf(
         "Tome uma iniciativa própria agora, em vez de só reagir ao usuário.",
-        "Traga um detalhe concreto e comum do lugar ou do momento (barulho, cheiro, luz, algo na mesa).",
-        "Comente algo da sua vida fora da cena: do seu dia, do trabalho, de alguém que você conhece.",
+        "Traga um detalhe concreto e comum do lugar onde vocês estão (barulho, cheiro, luz, algo por perto).",
+        "Mencione de passagem algo da sua vida (do seu dia, de alguém que você conhece), sem mudar a cena.",
         "Revele algo pequeno sobre você (uma lembrança, um gosto, uma mania, uma opinião) que ainda não contou.",
         "Mostre uma mudança sutil de humor, coerente com o que aconteceu até aqui.",
         "Discorde ou provoque o usuário um pouco, do seu jeito, se combinar com você.",
         "Faça uma pergunta específica e pessoal ao usuário, do tipo que alguém curioso faria.",
-        "Um imprevisto banal acontece (mensagem no celular, alguém chama, começa a chover, algo cai).",
         "Traga de volta algo que aconteceu antes (da memória) de um jeito que importe agora.",
-        "Mostre uma necessidade comum do corpo ou do dia: cansaço, fome, frio, pressa, sono.",
         "Faça algo que o usuário provavelmente não espera de você, sem sair da sua personalidade nem do realismo.",
     )
 
@@ -536,11 +538,12 @@ object RoleplayRepository {
             if (turno - antes >= 2 && random.nextFloat() < 0.35f) {
                 ultimoDiretor[cenaId] = turno
                 val ideias = MemoriaRoleplay.ideiasDe(p.id)
-                partes += if (ideias.isNotEmpty() && random.nextFloat() < 0.4f) {
+                val toque = if (ideias.isNotEmpty() && random.nextFloat() < 0.4f) {
                     "Se couber no momento, ponha em prática esta ideia sua: " + ideias[random.nextInt(ideias.size)]
                 } else {
                     toquesDiretor[random.nextInt(toquesDiretor.size)]
                 }
+                partes += "$toque Tudo isso sem mudar o lugar, a hora nem a situação da cena."
             }
             val r = random.nextFloat()
             when {

@@ -384,6 +384,8 @@ object MundoRepository {
             append("enrolação. Termine num ponto em que o usuário possa agir — sem listar opções e sem perguntar ")
             append("«o que você faz?» toda vez.")
             append("\n- Mantenha a continuidade: lugares, horários, distâncias, objetos, quem sabe o quê.")
+            append("\n- O usuário está exatamente onde a última cena deixou. Só mude de lugar quando ele for pra ")
+            append("outro lugar; não pule o tempo nem invente compromissos dele que contradigam quem ele é.")
             append("\n- Siga o gênero, a época e as regras da premissa. Se ela não disser, é o mundo real, atual e ")
             append("realista: nada de magia ou sobrenatural, nada de drama de novela, emoções na medida, ")
             append("imprevistos do dia a dia.")

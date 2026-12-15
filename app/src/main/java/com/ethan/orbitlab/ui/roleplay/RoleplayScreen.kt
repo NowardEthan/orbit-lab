@@ -1142,6 +1142,7 @@ private fun MemoriaTela(cenaId: String, onBack: () -> Unit) {
     // Recarrega os campos quando a memória muda (ex.: terminou de atualizar).
     var resumo by remember(cena) { mutableStateOf(cena.resumo) }
     var fatos by remember(cena) { mutableStateOf(cena.fatos.joinToString("\n")) }
+    var local by remember(cena) { mutableStateOf(cena.local) }
     var aviso by remember { mutableStateOf("") }
     val campos = remember(memPersonagens, elenco) {
         elenco.associate { p ->
@@ -1167,13 +1168,14 @@ private fun MemoriaTela(cenaId: String, onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(
-                "A memória se atualiza sozinha a cada 10 falas. O que estiver aqui entra em toda resposta, " +
+                "A memória se atualiza sozinha a cada 6 falas. O que estiver aqui entra em toda resposta, " +
                     "então mesmo o começo da história não se perde. Uma linha por item.",
                 color = OrbitTokens.textLowN,
                 fontSize = 12.sp,
                 lineHeight = 17.sp,
             )
             TituloSecao("Esta cena")
+            Campo("Onde e quando a cena está agora", local, { local = it }, "Lugar, hora, quem está presente", linhas = 2)
             Campo("Resumo da história", resumo, { resumo = it }, "Ainda vazio", linhas = 5)
             Campo("Fatos que não podem se perder", fatos, { fatos = it }, "Um por linha", linhas = 5)
             elenco.forEach { p ->
@@ -1188,7 +1190,7 @@ private fun MemoriaTela(cenaId: String, onBack: () -> Unit) {
                 Campo("Ideias e vontades próprias", ideias.value, { ideias.value = it }, "Um por linha", linhas = 3)
             }
             BotaoPilula("Salvar", cheio = true) {
-                MemoriaRoleplay.salvarCena(cenaId, resumo, fatos.lines())
+                MemoriaRoleplay.salvarCena(cenaId, resumo, fatos.lines(), local)
                 elenco.forEach { p ->
                     val (relacao, sobre, ideias) = campos[p.id] ?: return@forEach
                     MemoriaRoleplay.salvarPersonagem(p.id, relacao.value, sobre.value.lines(), ideias.value.lines())

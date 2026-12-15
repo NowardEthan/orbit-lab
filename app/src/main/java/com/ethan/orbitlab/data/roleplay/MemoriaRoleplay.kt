@@ -33,6 +33,8 @@ object MemoriaRoleplay {
         val fatos: List<String> = emptyList(),
         /** Quantas falas da cena já entraram na memória. */
         val falasLembradas: Int = 0,
+        /** Onde e quando a cena está agora, e quem está presente. */
+        val local: String = "",
     )
 
     data class Personagem(
@@ -44,7 +46,7 @@ object MemoriaRoleplay {
     }
 
     private const val ARQUIVO = "roleplay_memoria.json"
-    private const val INTERVALO = 10
+    private const val INTERVALO = 6
     private const val SOBREPOSICAO = 4
     private const val MAX_CARACTERES = 30_000
 
@@ -74,7 +76,7 @@ object MemoriaRoleplay {
             val cs = raiz.optJSONObject("cenas") ?: JSONObject()
             _cenas.value = cs.keys().asSequence().associateWith { id ->
                 val o = cs.getJSONObject(id)
-                Cena(o.optString("resumo"), lista(o.optJSONArray("fatos")), o.optInt("falasLembradas"))
+                Cena(o.optString("resumo"), lista(o.optJSONArray("fatos")), o.optInt("falasLembradas"), o.optString("local"))
             }
             val ps = raiz.optJSONObject("personagens") ?: JSONObject()
             _personagens.value = ps.keys().asSequence().associateWith { id ->
@@ -102,7 +104,8 @@ object MemoriaRoleplay {
                             JSONObject()
                                 .put("resumo", c.resumo)
                                 .put("fatos", JSONArray(c.fatos))
-                                .put("falasLembradas", c.falasLembradas),
+                                .put("falasLembradas", c.falasLembradas)
+                                .put("local", c.local),
                         )
                     }
                 },
@@ -131,10 +134,16 @@ object MemoriaRoleplay {
 
     // ───────────── Edição à mão ─────────────
 
-    fun salvarCena(cenaId: String, resumo: String, fatos: List<String>) {
+    fun salvarCena(cenaId: String, resumo: String, fatos: List<String>, local: String) {
         _cenas.update { m ->
             val atual = m[cenaId] ?: Cena()
-            m + (cenaId to atual.copy(resumo = resumo.trim(), fatos = fatos.map { it.trim() }.filter { it.isNotBlank() }))
+            m + (
+                cenaId to atual.copy(
+                    resumo = resumo.trim(),
+                    fatos = fatos.map { it.trim() }.filter { it.isNotBlank() },
+                    local = local.trim(),
+                )
+                )
         }
         gravar()
     }
@@ -177,6 +186,10 @@ object MemoriaRoleplay {
     fun blocoPrompt(cenaId: String, falanteId: String, falanteNome: String): String = buildString {
         val c = _cenas.value[cenaId]
         val p = _personagens.value[falanteId]
+        if (c != null && c.local.isNotBlank()) {
+            append("\n\nOnde e quando a cena está agora (as falas mais recentes valem mais, se mudou depois): ")
+            append(c.local)
+        }
         if (c != null && (c.resumo.isNotBlank() || c.fatos.isNotEmpty())) {
             append("\n\nMemória da cena (o que já aconteceu, mesmo que não esteja nas falas abaixo):")
             if (c.resumo.isNotBlank()) append("\n").append(c.resumo)
@@ -268,9 +281,12 @@ object MemoriaRoleplay {
             Você mantém a memória de um roleplay de ficção entre o usuário e personagens. Atualize a
             memória juntando a memória atual com as falas novas. Responda SOMENTE com um JSON válido,
             sem texto antes ou depois, neste formato:
-            {"resumo": "...", "fatos": ["..."], "personagens": {"Nome do personagem": {"relacao": "...", "sobre_usuario": ["..."], "ideias": ["..."]}}}
+            {"local": "...", "resumo": "...", "fatos": ["..."], "personagens": {"Nome do personagem": {"relacao": "...", "sobre_usuario": ["..."], "ideias": ["..."]}}}
 
             Regras:
+            - local: onde a cena está AGORA (lugar exato), quando (hora/dia) e quem está presente, pelo
+              estado mais recente das falas. Ex.: "Recepção do prédio de Letras, antes da aula das 10h;
+              só os dois, sentados no sofá".
             - resumo: até 12 frases, no passado, com o essencial da história e onde a cena está agora.
             - fatos: até 25 itens curtos e concretos: nomes, relações, promessas, segredos revelados,
               ferimentos, objetos, lugares, combinados, gostos e limites do usuário. Tire o que deixou
@@ -316,6 +332,7 @@ object MemoriaRoleplay {
             resumo = o.optString("resumo").trim().ifBlank { atual.resumo },
             fatos = lista(o.optJSONArray("fatos")).ifEmpty { atual.fatos }.take(30),
             falasLembradas = total,
+            local = o.optString("local").trim().ifBlank { atual.local },
         )
         _cenas.update { it + (cenaId to novaCena) }
 
