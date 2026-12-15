@@ -324,7 +324,8 @@ object RoleplayRepository {
                     "frequency_penalty" to 0.05,
                     "presence_penalty" to 0.1,
                     "min_p" to 0.05,
-                    "max_tokens" to 700,
+                    "max_tokens" to 900,
+                    "reasoning" to semRaciocinio(),
                 ),
             ).collect { ev ->
                 when (ev) {
@@ -335,7 +336,9 @@ object RoleplayRepository {
                     is OpenRouterClient.StreamEvent.Done -> {
                         if (_gerando.value != null) {
                             _gerando.value = null
-                            anexarResposta(cenaId, falante.id, ev.fullText.ifBlank { texto.toString() })
+                            val final = ev.fullText.ifBlank { texto.toString() }
+                            if (final.isBlank()) _erro.value = RESPOSTA_VAZIA
+                            anexarResposta(cenaId, falante.id, final)
                         }
                     }
                     is OpenRouterClient.StreamEvent.Error -> {
@@ -633,13 +636,23 @@ object RoleplayRepository {
         _criacaoGerando.value = ""
         jobCriacao = scope.launch {
             val buf = StringBuilder()
-            OpenRouterClient.streamComChave(chave, modelo, mensagens, temperatura = 0.8).collect { ev ->
+            OpenRouterClient.streamComChave(
+                chave,
+                modelo,
+                mensagens,
+                temperatura = 0.8,
+                extras = mapOf("max_tokens" to 2500, "reasoning" to semRaciocinio()),
+            ).collect { ev ->
                 when (ev) {
                     is OpenRouterClient.StreamEvent.Delta -> {
                         buf.append(ev.text)
                         _criacaoGerando.value = buf.toString()
                     }
-                    is OpenRouterClient.StreamEvent.Done -> fecharCriacao(ev.fullText.ifBlank { buf.toString() }, conferir = true)
+                    is OpenRouterClient.StreamEvent.Done -> {
+                        val final = ev.fullText.ifBlank { buf.toString() }
+                        if (final.isBlank()) _erro.value = RESPOSTA_VAZIA
+                        fecharCriacao(final, conferir = true)
+                    }
                     is OpenRouterClient.StreamEvent.Error -> {
                         fecharCriacao(buf.toString())
                         _erro.value = ev.message
@@ -711,7 +724,7 @@ object RoleplayRepository {
                         m,
                         listOf(ChatMessage("system", SISTEMA_FICHA), ChatMessage("user", conversa)),
                         temperatura = 0.4,
-                        extras = mapOf("max_tokens" to 2500),
+                        extras = mapOf("max_tokens" to 2500, "reasoning" to semRaciocinio()),
                     )
                 }
                 r.exceptionOrNull()?.let { falha = it.message }
@@ -796,4 +809,13 @@ object RoleplayRepository {
         texto.replace(Regex("<personagem>[\\s\\S]*?(</personagem>|$)", RegexOption.IGNORE_CASE), "").trim()
 
     private fun novaId(): String = UUID.randomUUID().toString()
+
+    /**
+     * Modelos «que pensam» (GLM, DeepSeek…) gastam o teto de tokens raciocinando e devolvem
+     * resposta vazia. Roleplay não precisa disso: pede pra responder direto.
+     */
+    internal fun semRaciocinio(): JSONObject = JSONObject().put("enabled", false)
+
+    private const val RESPOSTA_VAZIA =
+        "O modelo não devolveu texto. Toca em Refazer; se continuar, troca o modelo em Configurar."
 }

@@ -246,7 +246,7 @@ object MemoriaRoleplay {
                     modelo,
                     montarPedido(cenaId, cenaAtual, memPersonagens, nomes, novas),
                     temperatura = 0.3,
-                    extras = mapOf("max_tokens" to 1800),
+                    extras = mapOf("max_tokens" to 1800, "reasoning" to RoleplayRepository.semRaciocinio()),
                 )
                 aplicar(cenaId, total, resposta, nomes)
             } catch (e: Exception) {
