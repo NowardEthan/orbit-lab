@@ -64,6 +64,27 @@ object OpenRouterClient {
      * Stream com a chave que o próprio usuário colou no aparelho (roleplay privado).
      * Não passa pelo luna-core: nada de cota nem de prompt da Luna — só o que vier em [messages].
      */
+    /** Modelos que recusam «reasoning desligado» (GLM, gpt-oss…): aprendido no primeiro HTTP 400. */
+    private val raciocinioObrigatorio: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    private fun ehRaciocinioObrigatorio(code: Int, corpo: String): Boolean {
+        val c = corpo.lowercase()
+        return code == 400 && c.contains("reasoning") &&
+            (c.contains("mandatory") || c.contains("cannot be disabled") || c.contains("required") || c.contains("must be enabled"))
+    }
+
+    /**
+     * Se o modelo exige raciocínio, troca «reasoning desligado» por raciocínio curto e escondido, e dá
+     * mais espaço de tokens (o raciocínio também gasta do max_tokens).
+     */
+    private fun extrasPara(model: String, extras: Map<String, Any>): Map<String, Any> {
+        if (model !in raciocinioObrigatorio || "reasoning" !in extras) return extras
+        val m = extras.toMutableMap()
+        m["reasoning"] = JSONObject().put("effort", "low").put("exclude", true)
+        (m["max_tokens"] as? Int)?.let { m["max_tokens"] = it + 2500 }
+        return m
+    }
+
     fun streamComChave(
         apiKey: String,
         model: String,
@@ -78,26 +99,29 @@ object OpenRouterClient {
             return@callbackFlow
         }
 
-        val body = JSONObject().apply {
-            put("model", model)
-            put("stream", true)
-            put("temperature", temperatura)
-            extras.forEach { (k, v) -> put(k, v) }
-            put("messages", messagesToJson(messages))
+        fun pedido(): Request {
+            val body = JSONObject().apply {
+                put("model", model)
+                put("stream", true)
+                put("temperature", temperatura)
+                extrasPara(model, extras).forEach { (k, v) -> put(k, v) }
+                put("messages", messagesToJson(messages))
+            }
+            return Request.Builder()
+                .url(OpenRouterConfig.CHAT_URL)
+                .header("Authorization", "Bearer $apiKey")
+                .header("Content-Type", "application/json")
+                .header("HTTP-Referer", "https://orbitlab.local")
+                .header("X-Title", "OrbitLab")
+                .post(body.toString().toRequestBody("application/json".toMediaType()))
+                .build()
         }
-
-        val request = Request.Builder()
-            .url(OpenRouterConfig.CHAT_URL)
-            .header("Authorization", "Bearer $apiKey")
-            .header("Content-Type", "application/json")
-            .header("HTTP-Referer", "https://orbitlab.local")
-            .header("X-Title", "OrbitLab")
-            .post(body.toString().toRequestBody("application/json".toMediaType()))
-            .build()
 
         val full = StringBuilder()
         val factory = EventSources.createFactory(http)
-        val source = factory.newEventSource(request, object : EventSourceListener() {
+        var tentouDeNovo = false
+        var source: EventSource? = null
+        val ouvinte = object : EventSourceListener() {
             override fun onEvent(
                 eventSource: EventSource,
                 id: String?,
@@ -133,8 +157,15 @@ object OpenRouterClient {
                 t: Throwable?,
                 response: okhttp3.Response?,
             ) {
+                val corpo = response?.let { r -> runCatching { r.body?.string() }.getOrNull().orEmpty() }.orEmpty()
+                // Modelo que não deixa desligar o raciocínio: tenta de novo, uma vez, com raciocínio curto.
+                if (response != null && !tentouDeNovo && full.isEmpty() && ehRaciocinioObrigatorio(response.code, corpo)) {
+                    tentouDeNovo = true
+                    raciocinioObrigatorio += model
+                    source = factory.newEventSource(pedido(), this)
+                    return
+                }
                 val detalhe = response?.let { r ->
-                    val corpo = runCatching { r.body?.string() }.getOrNull().orEmpty()
                     val erro = runCatching {
                         JSONObject(corpo).optJSONObject("error")?.optString("message")
                     }.getOrNull()
@@ -151,9 +182,10 @@ object OpenRouterClient {
                 }
                 close()
             }
-        })
+        }
+        source = factory.newEventSource(pedido(), ouvinte)
 
-        awaitClose { source.cancel() }
+        awaitClose { source?.cancel() }
     }
 
     /** Chamada única (sem stream) com a chave do próprio usuário — usada pra memória do roleplay. */
@@ -168,7 +200,7 @@ object OpenRouterClient {
             put("model", model)
             put("stream", false)
             put("temperature", temperatura)
-            extras.forEach { (k, v) -> put(k, v) }
+            extrasPara(model, extras).forEach { (k, v) -> put(k, v) }
             put("messages", messagesToJson(messages))
         }
         val request = Request.Builder()
@@ -181,7 +213,13 @@ object OpenRouterClient {
             .build()
         http.newCall(request).execute().use { response ->
             val raw = response.body?.string().orEmpty()
-            if (!response.isSuccessful) throw IOException("OpenRouter HTTP ${response.code}: ${raw.take(200)}")
+            if (!response.isSuccessful) {
+                if (model !in raciocinioObrigatorio && ehRaciocinioObrigatorio(response.code, raw)) {
+                    raciocinioObrigatorio += model
+                    return@withContext chatComChave(apiKey, model, messages, temperatura, extras)
+                }
+                throw IOException("OpenRouter HTTP ${response.code}: ${raw.take(200)}")
+            }
             JSONObject(raw)
                 .optJSONArray("choices")
                 ?.optJSONObject(0)
