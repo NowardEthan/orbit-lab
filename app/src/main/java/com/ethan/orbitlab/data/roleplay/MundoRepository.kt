@@ -1834,6 +1834,10 @@ object MundoRepository {
                 append("nome no começo, ex.: «pega o celular por baixo da mesa, lê e segura o riso, sem olhar pra você»]. ")
                 append("Às vezes o gesto basta (um olhar, um chute de leve no pé, um bilhete), sem mensagem nenhuma. ")
                 append("Se fizer mais sentido falar baixinho em vez de digitar, use o gesto pra isso (ex.: «se inclina e cochicha: …»).")
+                append(" Tudo o que você FALA em voz alta pra quem está ali (cumprimentar quem chegou, pedir comida, ")
+                append("brincar com a mesa) é cena, não mensagem: vai dentro do gesto (ex.: «chega na mesa e diz: ai, que bom ver ")
+                append("vocês»). Nas linhas de mensagem, só o que você digitaria no celular escondido. Se agora faz mais sentido ")
+                append("falar pessoalmente do que digitar, responda só com o gesto.")
             }
             if (recentes.isNotBlank()) {
                 append("\n\nO que aconteceu na história, em ordem, até agora. «[O usuário]» é o que ele disse e fez na cena. ")
@@ -1943,6 +1947,15 @@ object MundoRepository {
             add(ChatMessage("system", contextoDoContato(mundo, contato, email = false, lembra = lembra)))
             val fotos = celular(mundoId).fotos
             historico.forEach { m -> add(ChatMessage(if (m.deMim) "user" else "assistant", msgParaModelo(m, fotos))) }
+            if (!iniciativa && pertoDeVoce(mundoId, contato)) {
+                add(
+                    ChatMessage(
+                        "user",
+                        "[Lembrete: vocês estão no mesmo lugar agora. O que você diria em voz alta vai em [gesto: …]; " +
+                            "mensagem é só o que você digitaria no celular, escondido de quem está em volta.]",
+                    ),
+                )
+            }
             if (iniciativa) {
                 val hora = _estados.value[mundoId]?.hora.orEmpty()
                 add(
