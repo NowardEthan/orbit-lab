@@ -198,6 +198,8 @@ object MundoRepository {
         val aparencia: Aparencia = Aparencia(),
         /** Só quem você tem o número de verdade. */
         val contatos: List<String> = emptyList(),
+        /** O que ficou estabelecido em conversas com cada pessoa (pra não contradizer depois). */
+        val fatosContato: Map<String, List<String>> = emptyMap(),
     ) {
         val saldoTotal: Long get() = contas.sumOf { it.centavos }
         val totalNaoLidas: Int get() = naoLidas.values.sum() + emails.count { !it.lido }
@@ -419,6 +421,12 @@ object MundoRepository {
                     } ?: Aparencia(),
                     contatos = o.optJSONArray("contatos")?.let { arr -> (0 until arr.length()).map { arr.getString(it) } }
                         ?: conv.keys().asSequence().toList(),
+                    fatosContato = (o.optJSONObject("fatosContato") ?: JSONObject()).let { fc ->
+                        fc.keys().asSequence().associateWith { n ->
+                            val arr = fc.getJSONArray(n)
+                            (0 until arr.length()).map { arr.getString(it) }
+                        }
+                    },
                 )
             }
             val mem = raiz.optJSONObject("memorias") ?: JSONObject()
@@ -612,6 +620,12 @@ object MundoRepository {
                                     },
                                 )
                                 .put("contatos", JSONArray().apply { c.contatos.forEach { put(it) } })
+                                .put(
+                                    "fatosContato",
+                                    JSONObject().apply {
+                                        c.fatosContato.forEach { (n, l) -> put(n, JSONArray().apply { l.takeLast(20).forEach { put(it) } }) }
+                                    },
+                                )
                                 .put(
                                     "aparencia",
                                     JSONObject().put("papel", c.aparencia.papel).put("coloridos", c.aparencia.coloridos)
@@ -1056,7 +1070,7 @@ object MundoRepository {
         val m = rel?.let { Regex("^(.+?)\\s*[:—–-]?\\s*(\\d{1,3})\\b\\s*[:—–-]?\\s*(.*)$").find(it.trim()) }
         val sobre = linha?.substringAfter(" — ", linha)?.trim()
             ?: p?.persona?.let { RoleplayRepository.primeiraFrase(it) ?: it.take(240) }.orEmpty()
-        val fatos = mem?.fatos.orEmpty().filter { it.contains(primeiro, ignoreCase = true) }.take(5)
+        val fatos = (fatosDe(mundoId, nome) + mem?.fatos.orEmpty().filter { it.contains(primeiro, ignoreCase = true) }).take(10)
         return Perfil(nome, sobre, m?.groupValues?.get(2)?.toIntOrNull(), m?.groupValues?.get(3)?.trim().orEmpty(), fatos)
     }
 
@@ -1082,6 +1096,30 @@ object MundoRepository {
         gravar()
     }
 
+    private fun fatosDe(mundoId: String, contato: String): List<String> {
+        val primeiro = contato.substringBefore(' ')
+        return celular(mundoId).fatosContato.entries
+            .filter { it.key.substringBefore(' ').equals(primeiro, ignoreCase = true) }
+            .flatMap { it.value }
+    }
+
+    /** Guarda o que a pessoa estabeleceu na conversa ([lembrar: …]); a versão nova de algo substitui a antiga. */
+    private fun lembrarFato(mundoId: String, contato: String, fato: String) {
+        val f = fato.trim().trimEnd('.').take(200).ifBlank { return }
+        val c = celular(mundoId)
+        val chave = c.fatosContato.keys.firstOrNull { it.equals(contato, ignoreCase = true) } ?: contato
+        val antes = c.fatosContato[chave].orEmpty()
+        val palavras = f.lowercase().split(' ').filter { it.length > 4 }.toSet()
+        // Se o fato novo fala quase da mesma coisa que um antigo, é atualização: tira o antigo.
+        val semVelho = antes.filterNot { velho ->
+            velho.equals(f, ignoreCase = true) ||
+                (palavras.size >= 2 && velho.lowercase().split(' ').count { it.length > 4 && it in palavras } >= (palavras.size * 0.6).toInt().coerceAtLeast(2))
+        }
+        _celulares.update { it + (mundoId to c.copy(fatosContato = c.fatosContato + (chave to (semVelho + f).takeLast(20)))) }
+    }
+
+    private val LEMBRAR = Regex("\\[lembrar:\\s*(.+?)\\]", RegexOption.IGNORE_CASE)
+
     /** Quem é essa pessoa, pelo que o mundo sabe dela. */
     private fun quemE(mundo: Mundo, contato: String): String {
         val biblioteca = RoleplayRepository.personagens.value
@@ -1098,12 +1136,37 @@ object MundoRepository {
 
     private fun contextoDoContato(mundo: Mundo, contato: String, email: Boolean): String {
         val e = _estados.value[mundo.id] ?: Estado()
-        val recentes = _sessoes.value[mundo.id].orEmpty().filter { !it.doUsuario }.takeLast(2)
-            .joinToString("\n\n") { semEstado(it.texto).takeLast(900) }
+        val narracoes = _sessoes.value[mundo.id].orEmpty().filter { !it.doUsuario }
+        val recentes = narracoes.takeLast(2).joinToString("\n\n") { semEstado(it.texto).takeLast(900) }
+        val primeiro = contato.substringBefore(' ')
+        val nomeRe = Regex("\\b" + Regex.escape(primeiro) + "\\b", RegexOption.IGNORE_CASE)
+        // Cenas em que essa pessoa apareceu de verdade (fora as duas últimas, que já vão abaixo).
+        val cenas = narracoes.dropLast(2).filter { nomeRe.containsMatchIn(it.texto) }.takeLast(4)
+            .joinToString("\n…\n") { f ->
+                val t = semEstado(f.texto)
+                val i = nomeRe.find(t)?.range?.first ?: 0
+                t.substring((i - 350).coerceAtLeast(0), (i + 550).coerceAtMost(t.length))
+            }
+        val historico = celular(mundo.id).conversas.entries.firstOrNull { it.key.equals(contato, ignoreCase = true) }?.value.orEmpty()
+        val primeiraVez = historico.none { !it.deMim }
+        val fatos = fatosDe(mundo.id, contato) +
+            _memorias.value[mundo.id]?.fatos.orEmpty().filter { nomeRe.containsMatchIn(it) }.take(6)
         return buildString {
             append("Você é ").append(contato).append(", ")
             append(if (email) "respondendo um e-mail do usuário." else "trocando mensagens de celular com o usuário.")
             append("\n\nQuem você é:\n").append(quemE(mundo, contato))
+            if (cenas.isNotBlank()) append("\n\nCenas da história em que você apareceu (aconteceram assim; não contradiga):\n").append(cenas)
+            if (fatos.isNotEmpty()) {
+                append("\n\nO que já ficou estabelecido (é verdade nesta história; não contradiga, só mude se algo na ")
+                append("história der motivo):")
+                fatos.forEach { append("\n- ").append(it) }
+            }
+            if (!email && primeiraVez) {
+                append("\n\nIMPORTANTE: esta é a PRIMEIRA vez que vocês trocam mensagens. Não existe conversa anterior ")
+                append("entre vocês. Aja de acordo com o que aconteceu de fato nas cenas: se mal se conhecem, seja como ")
+                append("alguém que mal conhece (pode estranhar, perguntar quem é, ser mais formal). Nunca finja ")
+                append("intimidade, apelidos, piadas internas ou papos antigos que não aconteceram.")
+            }
             append("\n\nO mundo: ").append(mundo.titulo).append("\n").append(mundo.premissa.take(1500))
             if (mundo.voce.isNotBlank()) append("\n\nQuem é o usuário: ").append(mundo.voce.take(500))
             if (e.hora.isNotBlank()) append("\n\nAgora na história: ").append(e.hora)
@@ -1127,6 +1190,10 @@ object MundoRepository {
                 append("\n- Pra responder uma mensagem específica (útil quando o usuário mandou várias), comece a linha com ")
                 append("[re: algumas palavras exatas daquela mensagem] e depois o texto. Use isso de vez em quando, não sempre.")
                 append("\n- Se o usuário respondeu uma mensagem específica ou reagiu a algo, leve isso em conta.")
+                append("\n- Continuidade: não invente um passado de vocês que não está acima. Pode criar coisas novas ")
+                append("(um plano, um detalhe da sua vida, um lugar, um horário), e aí elas viram verdade: registre cada ")
+                append("uma numa linha só, no fim: [lembrar: o fato, curto e concreto]. Se algo já estabelecido mudar, ")
+                append("registre a versão nova. Essas linhas não aparecem pro usuário.")
             }
             append("\n- Português do Brasil, sem palavras em inglês soltas.")
         }
@@ -1164,6 +1231,7 @@ object MundoRepository {
             val todas = RoleplayRepository.semOutrosAlfabetos(resposta).lines()
                 .map { it.trim().removePrefix("$contato:").trim().trim('"', '“', '”').trim() }
                 .filter { it.isNotBlank() && !it.startsWith("*") }
+            todas.forEach { l -> LEMBRAR.findAll(l).forEach { lembrarFato(mundoId, contato, it.groupValues[1]) } }
             // Reações: aplicadas na última mensagem minha, sem virar texto.
             val reacao = Regex("^\\[reage:\\s*(.+?)\\]$", RegexOption.IGNORE_CASE)
             todas.firstNotNullOfOrNull { reacao.find(it)?.groupValues?.get(1)?.trim()?.take(8) }?.let { emoji ->
@@ -1173,7 +1241,7 @@ object MundoRepository {
                 }
                 gravar()
             }
-            val linhas = todas.filterNot { reacao.matches(it) }.take(4)
+            val linhas = todas.map { LEMBRAR.replace(it, "").trim() }.filter { it.isNotBlank() && !reacao.matches(it) }.take(4)
             if (linhas.isEmpty() || (linhas.first().startsWith("[") &&
                     !linhas.first().startsWith("[foto", ignoreCase = true) && !linhas.first().startsWith("[re:", ignoreCase = true))
             ) {
@@ -1234,7 +1302,9 @@ object MundoRepository {
                     )
                 }
             }.getOrNull().orEmpty()
-            val corpo = RoleplayRepository.semOutrosAlfabetos(resposta).trim()
+            val bruto = RoleplayRepository.semOutrosAlfabetos(resposta)
+            LEMBRAR.findAll(bruto).forEach { lembrarFato(mundoId, enviado.contato, it.groupValues[1]) }
+            val corpo = LEMBRAR.replace(bruto, "").trim()
                 .removePrefix("Assunto:").let { if (it.startsWith(" ")) it.substringAfter('\n') else it }.trim()
             if (corpo.isBlank()) return@launch
             val assunto = if (enviado.assunto.startsWith("Re:", ignoreCase = true)) enviado.assunto else "Re: " + enviado.assunto
@@ -1926,6 +1996,11 @@ object MundoRepository {
                 val agenda = celular(mundo.id).contatos
                 append("\n\nContatos salvos no celular do usuário: ")
                 append(if (agenda.isEmpty()) "nenhum ainda" else agenda.joinToString(", "))
+                val combinados = celular(mundo.id).fatosContato.filterValues { it.isNotEmpty() }
+                if (combinados.isNotEmpty()) {
+                    append("\n\nO que ficou estabelecido em conversas por celular (é verdade; respeite e use na história):")
+                    combinados.forEach { (n, l) -> append("\n").append(n).append(": ").append(l.takeLast(8).joinToString("; ")) }
+                }
                 val emails = celular(mundo.id).emails.takeLast(4)
                 if (emails.isNotEmpty()) {
                     append("\n\nE-mails recentes do usuário:")
