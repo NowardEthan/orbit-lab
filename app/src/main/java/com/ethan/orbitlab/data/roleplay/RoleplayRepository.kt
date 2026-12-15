@@ -302,5 +302,112 @@ object RoleplayRepository {
         }
     }
 
+    // ───────────── Criar personagem conversando ─────────────
+
+    /** Ficha que o modelo devolve ao fim da conversa de criação. */
+    data class Rascunho(val nome: String, val persona: String, val saudacao: String)
+
+    private val _criacao = MutableStateFlow<List<Fala>>(emptyList())
+    val criacao: StateFlow<List<Fala>> = _criacao.asStateFlow()
+
+    private val _criacaoGerando = MutableStateFlow<String?>(null)
+    val criacaoGerando: StateFlow<String?> = _criacaoGerando.asStateFlow()
+
+    private var jobCriacao: Job? = null
+
+    private val SISTEMA_CRIACAO = """
+        Você ajuda o usuário a criar um personagem para um roleplay de ficção. Converse em português
+        do Brasil, de forma curta e natural. Faça poucas perguntas por vez (no máximo duas) sobre o que
+        faltar: quem é o personagem, aparência, personalidade, jeito de falar, história, cenário,
+        relação com o usuário e o tom da cena. Sugira ideias quando o usuário não souber.
+        Quando tiver o suficiente, ou quando o usuário pedir para finalizar, escreva a ficha completa
+        NESTE formato exato, e nada depois dela:
+        <personagem>
+        {"nome": "...", "persona": "...", "saudacao": "..."}
+        </personagem>
+        Em "persona", escreva em segunda pessoa e em detalhes ("Você é…"): identidade, aparência,
+        personalidade, jeito de falar com exemplos, história, cenário e como trata o usuário.
+        Em "saudacao", a primeira fala do personagem abrindo a cena, já no personagem.
+        Depois de mostrar a ficha, se o usuário pedir mudanças, mande a ficha inteira de novo.
+    """.trimIndent()
+
+    fun conversarCriacao(texto: String) {
+        val t = texto.trim()
+        if (t.isEmpty() || _criacaoGerando.value != null) return
+        _criacao.update { it + Fala(novaId(), true, t) }
+        val chave = PrefsRepository.roleplayChave()
+        val modelo = PrefsRepository.roleplayModelo.value
+        if (chave.isBlank() || modelo.isBlank()) {
+            _erro.value = "Cola a chave do OpenRouter e o modelo em Configurar."
+            return
+        }
+        _erro.value = null
+        val mensagens = buildList {
+            add(ChatMessage("system", SISTEMA_CRIACAO))
+            _criacao.value.forEach { add(ChatMessage(if (it.doUsuario) "user" else "assistant", it.texto)) }
+        }
+        _criacaoGerando.value = ""
+        jobCriacao = scope.launch {
+            val buf = StringBuilder()
+            OpenRouterClient.streamComChave(chave, modelo, mensagens, temperatura = 0.8).collect { ev ->
+                when (ev) {
+                    is OpenRouterClient.StreamEvent.Delta -> {
+                        buf.append(ev.text)
+                        _criacaoGerando.value = buf.toString()
+                    }
+                    is OpenRouterClient.StreamEvent.Done -> fecharCriacao(ev.fullText.ifBlank { buf.toString() })
+                    is OpenRouterClient.StreamEvent.Error -> {
+                        fecharCriacao(buf.toString())
+                        _erro.value = ev.message
+                    }
+                    is OpenRouterClient.StreamEvent.Reasoning -> Unit
+                }
+            }
+            fecharCriacao(buf.toString())
+        }
+    }
+
+    private fun fecharCriacao(texto: String) {
+        if (_criacaoGerando.value == null) return
+        _criacaoGerando.value = null
+        val t = texto.trim()
+        if (t.isNotEmpty()) _criacao.update { it + Fala(novaId(), false, t) }
+    }
+
+    fun pararCriacao() {
+        jobCriacao?.cancel()
+        jobCriacao = null
+        fecharCriacao(_criacaoGerando.value.orEmpty())
+    }
+
+    fun limparCriacao() {
+        pararCriacao()
+        _criacao.value = emptyList()
+        _erro.value = null
+    }
+
+    /** A última ficha que o modelo escreveu na conversa de criação, se houver. */
+    fun rascunhoDaCriacao(): Rascunho? =
+        _criacao.value.asReversed().firstNotNullOfOrNull { f -> if (f.doUsuario) null else extrairRascunho(f.texto) }
+
+    internal fun extrairRascunho(texto: String): Rascunho? {
+        val bloco = Regex("<personagem>([\\s\\S]*?)(</personagem>|$)").find(texto)?.groupValues?.get(1)
+            ?: return null
+        val json = bloco.substringAfter('{', "").substringBeforeLast('}', "")
+        if (json.isBlank()) return null
+        return runCatching {
+            val o = JSONObject("{$json}")
+            Rascunho(
+                nome = o.optString("nome").trim(),
+                persona = o.optString("persona").trim(),
+                saudacao = o.optString("saudacao").trim(),
+            ).takeIf { it.nome.isNotBlank() || it.persona.isNotBlank() }
+        }.getOrNull()
+    }
+
+    /** Texto da fala sem o bloco técnico da ficha (pra mostrar na tela). */
+    fun semFicha(texto: String): String =
+        texto.replace(Regex("<personagem>[\\s\\S]*?(</personagem>|$)"), "").trim()
+
     private fun novaId(): String = UUID.randomUUID().toString()
 }

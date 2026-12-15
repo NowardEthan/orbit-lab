@@ -74,7 +74,8 @@ private val Perola = Color(0xFFE8E4DA)
 private sealed interface TelaRp {
     data object Lista : TelaRp
     data object Config : TelaRp
-    data class Editor(val id: String?) : TelaRp
+    data class Editor(val id: String?, val rascunho: RoleplayRepository.Rascunho? = null) : TelaRp
+    data class Criador(val idEditando: String?) : TelaRp
     data class Conversa(val id: String) : TelaRp
 }
 
@@ -107,8 +108,14 @@ fun RoleplayScreen(onBack: () -> Unit) {
         TelaRp.Config -> ConfigRoleplay(onBack = voltar)
         is TelaRp.Editor -> EditorPersonagem(
             id = t.id,
+            rascunho = t.rascunho,
             onBack = voltar,
             onSalvo = { tela = TelaRp.Conversa(it) },
+            onCriarConversando = { tela = TelaRp.Criador(t.id) },
+        )
+        is TelaRp.Criador -> CriadorConversando(
+            onBack = { tela = TelaRp.Editor(t.idEditando) },
+            onUsar = { r -> tela = TelaRp.Editor(t.idEditando, r) },
         )
         is TelaRp.Conversa -> ConversaRoleplay(
             id = t.id,
@@ -347,11 +354,18 @@ private fun BotaoPilula(texto: String, cheio: Boolean, onClick: () -> Unit) {
 // ───────────── Editor ─────────────
 
 @Composable
-private fun EditorPersonagem(id: String?, onBack: () -> Unit, onSalvo: (String) -> Unit) {
+private fun EditorPersonagem(
+    id: String?,
+    rascunho: RoleplayRepository.Rascunho?,
+    onBack: () -> Unit,
+    onSalvo: (String) -> Unit,
+    onCriarConversando: () -> Unit,
+) {
     val existente = remember(id) { RoleplayRepository.personagens.value.firstOrNull { it.id == id } }
-    var nome by remember { mutableStateOf(existente?.nome.orEmpty()) }
-    var persona by remember { mutableStateOf(existente?.persona.orEmpty()) }
-    var saudacao by remember { mutableStateOf(existente?.saudacao.orEmpty()) }
+    // Ficha vinda da conversa de criação preenche os campos (o que veio vazio mantém o atual).
+    var nome by remember { mutableStateOf(rascunho?.nome?.ifBlank { null } ?: existente?.nome.orEmpty()) }
+    var persona by remember { mutableStateOf(rascunho?.persona?.ifBlank { null } ?: existente?.persona.orEmpty()) }
+    var saudacao by remember { mutableStateOf(rascunho?.saudacao?.ifBlank { null } ?: existente?.saudacao.orEmpty()) }
     var confirmarApagar by remember { mutableStateOf(false) }
     Column(
         Modifier
@@ -364,6 +378,22 @@ private fun EditorPersonagem(id: String?, onBack: () -> Unit, onSalvo: (String) 
             Modifier.padding(horizontal = OrbitMetrics.pagePadding, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            Cartao(onClick = onCriarConversando) {
+                Text(
+                    if (existente == null) "Criar conversando com a IA" else "Refazer conversando com a IA",
+                    color = OrbitTokens.textHiN,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                Text(
+                    "Conta a ideia e o modelo pergunta o resto e escreve a ficha pra você.",
+                    color = OrbitTokens.textMidN,
+                    fontSize = 13.sp,
+                )
+            }
+            if (rascunho != null) {
+                Text("Ficha preenchida pela conversa. Ajuste o que quiser e salve.", color = OrbitTokens.textLowN, fontSize = 12.sp)
+            }
             Campo("Nome", nome, { nome = it }, "Como o personagem se chama")
             Campo(
                 "Persona",
@@ -615,5 +645,122 @@ private fun ComposerRp(
                 modifier = Modifier.size(20.dp),
             )
         }
+    }
+}
+
+// ───────────── Criar conversando ─────────────
+
+@Composable
+private fun CriadorConversando(
+    onBack: () -> Unit,
+    onUsar: (RoleplayRepository.Rascunho) -> Unit,
+) {
+    LaunchedEffect(Unit) { RoleplayRepository.limparCriacao() }
+    val falas by RoleplayRepository.criacao.collectAsState()
+    val gerando by RoleplayRepository.criacaoGerando.collectAsState()
+    val erro by RoleplayRepository.erro.collectAsState()
+    var texto by remember { mutableStateOf("") }
+    val lista = rememberLazyListState()
+    LaunchedEffect(falas.size, gerando != null, gerando?.length) {
+        val total = falas.size + if (gerando != null) 1 else 0
+        if (total > 0) lista.scrollToItem(total - 1, Int.MAX_VALUE / 2)
+    }
+    val sair = {
+        RoleplayRepository.limparCriacao()
+        onBack()
+    }
+    BackHandler(onBack = sair)
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .imePadding(),
+    ) {
+        Cabecalho("Criar personagem", "Conversando com o modelo", sair)
+        LazyColumn(
+            state = lista,
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(horizontal = OrbitMetrics.pagePadding, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (falas.isEmpty() && gerando == null) {
+                item(key = "dica") {
+                    Text(
+                        "Conta a ideia do personagem do jeito que vier: quem é, o cenário, o clima da história. " +
+                            "O modelo pergunta o que faltar e, no fim, escreve a ficha. " +
+                            "Se quiser fechar antes, é só dizer «pode finalizar».",
+                        color = OrbitTokens.textMidN,
+                        fontSize = 14.sp,
+                        lineHeight = 20.sp,
+                    )
+                }
+            }
+            items(falas, key = { it.id }) { f ->
+                val ficha = if (f.doUsuario) null else RoleplayRepository.extrairRascunho(f.texto)
+                val visivel = if (f.doUsuario) f.texto else RoleplayRepository.semFicha(f.texto)
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (visivel.isNotBlank()) FalaRp(texto = visivel, doUsuario = f.doUsuario, onLongClick = {})
+                    if (ficha != null) CartaoFicha(ficha) { RoleplayRepository.limparCriacao(); onUsar(ficha) }
+                }
+            }
+            gerando?.let { g ->
+                item(key = "gerando") {
+                    val visivel = RoleplayRepository.semFicha(g)
+                    val escrevendoFicha = g.contains("<personagem>")
+                    FalaRp(
+                        texto = when {
+                            visivel.isNotBlank() -> visivel
+                            escrevendoFicha -> "Escrevendo a ficha…"
+                            else -> "…"
+                        },
+                        doUsuario = false,
+                        onLongClick = {},
+                    )
+                }
+            }
+            if (gerando == null && falas.isNotEmpty() && RoleplayRepository.rascunhoDaCriacao() == null) {
+                item(key = "finalizar") {
+                    Chip("Pode finalizar") { RoleplayRepository.conversarCriacao("Pode finalizar e escrever a ficha.") }
+                }
+            }
+            if (erro != null) {
+                item(key = "erro") { Text(erro.orEmpty(), color = Color(0xFFE8968A), fontSize = 13.sp) }
+            }
+        }
+        ComposerRp(
+            texto = texto,
+            onTexto = { texto = it },
+            gerando = gerando != null,
+            habilitado = true,
+            onEnviar = {
+                RoleplayRepository.conversarCriacao(texto)
+                texto = ""
+            },
+            onParar = { RoleplayRepository.pararCriacao() },
+        )
+    }
+}
+
+@Composable
+private fun CartaoFicha(r: RoleplayRepository.Rascunho, onUsar: () -> Unit) {
+    val forma = RoundedCornerShape(18.dp)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(forma)
+            .background(OrbitTokens.graphiteSurf)
+            .border(1.dp, OrbitTokens.graphiteHair, forma)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(r.nome.ifBlank { "Personagem" }, color = OrbitTokens.textHiN, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        if (r.persona.isNotBlank()) {
+            Text(r.persona, color = OrbitTokens.textMidN, fontSize = 13.sp, lineHeight = 19.sp, maxLines = 8, overflow = TextOverflow.Ellipsis)
+        }
+        if (r.saudacao.isNotBlank()) {
+            Text("Primeira fala: ${r.saudacao}", color = OrbitTokens.textLowN, fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        }
+        BotaoPilula("Usar esta ficha", cheio = true, onClick = onUsar)
+        Text("Ou peça mudanças aqui embaixo.", color = OrbitTokens.textLowN, fontSize = 12.sp)
     }
 }
