@@ -557,6 +557,13 @@ internal fun SessaoMundo(
                 itemsIndexed(falas, key = { _, f -> f.id }) { i, f ->
                     if (f.doUsuario) {
                         FalaRp(texto = f.texto, doUsuario = true, onLongClick = { if (!ocupado) falaApagar = f })
+                    } else if (f.falanteId == MundoRepository.CELULAR) {
+                        // Mensagens de celular na linha do tempo: um registro discreto, toque abre a conversa.
+                        RegistroCelular(
+                            f.texto,
+                            onAbrir = { nome -> celularAberto = MundoRepository.contatoPorNome(id, nome) },
+                            onLongClick = { if (!ocupado) falaApagar = f },
+                        )
                     } else if (f.falanteId == MundoRepository.GESTO) {
                         // Reação de quem está na cena a uma mensagem discreta.
                         Row(
@@ -1447,7 +1454,7 @@ private fun CartaoPessoa(p: MundoRepository.Pessoa, msgs: List<MundoRepository.M
 
 /** Mensagens de celular dentro da narração: um mini chat, pra não confundir com fala em voz alta. */
 @Composable
-private fun MiniChatCelular(msgs: List<Pair<String, String>>) {
+private fun MiniChatCelular(msgs: List<Pair<String, String>>, contatos: List<String>? = null) {
     val forma = RoundedCornerShape(18.dp)
     Column(
         Modifier
@@ -1459,7 +1466,7 @@ private fun MiniChatCelular(msgs: List<Pair<String, String>>) {
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        val outros = msgs.map { it.first }.filterNot { ehVoce(it) }.distinct()
+        val outros = contatos ?: msgs.map { it.first }.filterNot { ehVoce(it) }.distinct()
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, tint = OrbitTokens.textLowN, modifier = Modifier.size(13.dp))
             Spacer(Modifier.width(6.dp))
@@ -1491,6 +1498,21 @@ private fun MiniChatCelular(msgs: List<Pair<String, String>>) {
 }
 
 private fun ehVoce(nome: String) = nome.trim().lowercase() in setOf("você", "voce", "eu", "usuário", "usuario")
+
+/**
+ * Mensagens trocadas pelo celular, registradas na linha do tempo da sessão (fala CELULAR).
+ * Mostra como o mini chat da narração; toque abre a conversa com a pessoa.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun RegistroCelular(texto: String, onAbrir: (String) -> Unit, onLongClick: () -> Unit) {
+    val linhas = remember(texto) { texto.lines().mapNotNull { MundoRepository.lerLinhaCelular(it) } }
+    if (linhas.isEmpty()) return
+    val contatos = linhas.map { it.first }.distinct()
+    Box(Modifier.combinedClickable(onClick = { onAbrir(contatos.last()) }, onLongClick = onLongClick)) {
+        MiniChatCelular(linhas.map { (contato, minha, t) -> (if (minha) "Você" else contato) to t }, contatos)
+    }
+}
 
 /** Uma posse (apartamento, carro, bicicleta…) com ações que viram jogada. */
 @Composable

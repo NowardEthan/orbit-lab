@@ -540,7 +540,8 @@ private fun AppConversa(
     val perto = remember(falasMundo.size, contato) { MundoRepository.pertoDeVoce(mundoId, contato) }
     // Último gesto dela na cena (depois da última narração), pra ver a reação ali do lado.
     val gesto = remember(falasMundo.size, contato) {
-        falasMundo.takeLastWhile { it.falanteId == MundoRepository.GESTO }
+        falasMundo.takeLastWhile { it.falanteId == MundoRepository.GESTO || it.falanteId == MundoRepository.CELULAR }
+            .filter { it.falanteId == MundoRepository.GESTO }
             .lastOrNull { it.texto.contains(contato.substringBefore(' '), ignoreCase = true) }
             ?.texto?.trim('*', ' ')
     }

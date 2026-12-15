@@ -808,11 +808,13 @@ object MundoRepository {
 
     private fun celular(mundoId: String) = _celulares.value[mundoId] ?: Celular()
 
-    /** Mensagens trocadas desde a última narração (o narrador precisa saber que aconteceram). */
-    private val msgsDesdeCena = mutableMapOf<String, MutableList<Pair<String, MsgCel>>>()
-
-    private fun registrarMsg(mundoId: String, contato: String, msg: MsgCel, naoLida: Boolean) {
-        synchronized(msgsDesdeCena) { msgsDesdeCena.getOrPut(mundoId) { mutableListOf() }.add(contato to msg) }
+    /**
+     * Guarda a mensagem no celular. Com [naLinha], ela também entra na linha do tempo da sessão
+     * (uma fala [CELULAR]), pra o narrador e as pessoas saberem que a troca aconteceu e em que
+     * ordem. Fica de fora só o que já está escrito na narração (o narrador que mandou chegar).
+     */
+    private fun registrarMsg(mundoId: String, contato: String, msg: MsgCel, naoLida: Boolean, naLinha: Boolean = true) {
+        if (naLinha) registrarNaLinha(mundoId, contato, msg)
         semMensagemDesde = 0
         // Quem te manda mensagem tem seu número e aparece no seu celular.
         if (!msg.deMim) salvarContato(mundoId, contato)
@@ -823,6 +825,21 @@ object MundoRepository {
             naoLidas = if (naoLida) c.naoLidas + (chave to (c.naoLidas[chave] ?: 0) + 1) else c.naoLidas,
         )
         _celulares.update { it + (mundoId to novo) }
+    }
+
+    /** Põe a mensagem na linha do tempo; mensagens seguidas se juntam na mesma fala [CELULAR]. */
+    private fun registrarNaLinha(mundoId: String, contato: String, msg: MsgCel) {
+        val linha = linhaCelular(contato, msg.deMim, msg.texto, msg.hora)
+        _sessoes.update { s ->
+            val falas = s[mundoId].orEmpty()
+            val ultima = falas.lastOrNull()
+            val nova = if (ultima?.falanteId == CELULAR) {
+                falas.dropLast(1) + ultima.copy(texto = ultima.texto + "\n" + linha)
+            } else {
+                falas + Fala(novaId(), false, linha, falanteId = CELULAR)
+            }
+            s + (mundoId to nova)
+        }
     }
 
     /** Salva um número na agenda do celular (sem repetir). */
@@ -1619,7 +1636,7 @@ object MundoRepository {
         val primeiro = contato.trim().substringBefore(' ').ifBlank { return false }
         val re = Regex("\\b" + Regex.escape(primeiro) + "\\b", RegexOption.IGNORE_CASE)
         val falas = _sessoes.value[mundoId].orEmpty()
-        val iUlt = falas.indexOfLast { !it.doUsuario && it.falanteId != GESTO }
+        val iUlt = falas.indexOfLast { ehNarracao(it) }
         if (iUlt < 0) return false
         val ult = semEstado(falas[iUlt].texto)
         // Saiu de cena no fim da narração? («Isabella vai embora», «se despede»)
@@ -1637,14 +1654,94 @@ object MundoRepository {
     /** Marca das falas curtas de gesto (quem está na cena reagindo a uma mensagem). */
     const val GESTO = "gesto"
 
+    /** Marca das falas que registram mensagens de celular na linha do tempo da sessão. */
+    const val CELULAR = "celular"
+
+    /** Narração de verdade: não é fala sua, nem gesto, nem registro de mensagem de celular. */
+    fun ehNarracao(f: Fala): Boolean = !f.doUsuario && f.falanteId != GESTO && f.falanteId != CELULAR
+
+    /** Uma linha da fala [CELULAR]: «📱 [hora] Você → Isabella: texto». */
+    internal fun linhaCelular(contato: String, deMim: Boolean, texto: String, hora: String): String =
+        "📱 " + (if (hora.isNotBlank()) "[$hora] " else "") +
+            (if (deMim) "Você → $contato" else "$contato → você") + ": " +
+            texto.replace('\n', ' ').trim().take(400)
+
+    private val LINHA_CELULAR = Regex("^📱\\s*(?:\\[[^\\]]*\\]\\s*)?(.+?)\\s*→\\s*(.+?):\\s*(.*)$")
+
+    /** Lê uma linha de [linhaCelular]: (contato, foi você que mandou, texto). */
+    fun lerLinhaCelular(linha: String): Triple<String, Boolean, String>? {
+        val m = LINHA_CELULAR.find(linha.trim()) ?: return null
+        val de = m.groupValues[1].trim()
+        val minha = de.equals("Você", ignoreCase = true)
+        return Triple(if (minha) m.groupValues[2].trim() else de, minha, m.groupValues[3].trim())
+    }
+
+    /** Rótulo de uma fala no texto que vai pros modelos de memória. */
+    internal fun rotulo(f: Fala): String = when {
+        f.doUsuario -> "[Usuário]: "
+        f.falanteId == CELULAR -> "[Celular]: "
+        else -> "[Narrador]: "
+    }
+
+    /**
+     * O que uma pessoa do celular precisa saber da história pra responder: a última cena em que ela
+     * apareceu (com o que o usuário disse e fez logo antes e depois) e o fim da história até agora.
+     * Entram as falas do usuário, não só a narração. Mensagens de celular ficam de fora (cada conversa
+     * é privada; a dela já vai como histórico). Devolve o texto e a primeira fala usada.
+     */
+    internal fun trechoParaContato(falas: List<Fala>, contato: String, orcamento: Int = 5000): Pair<String, Int> {
+        val primeiro = contato.trim().substringBefore(' ')
+        if (falas.isEmpty() || primeiro.isBlank()) return "" to falas.size
+        val nomeRe = Regex("\\b" + Regex.escape(primeiro) + "\\b", RegexOption.IGNORE_CASE)
+        val iPresenca = falas.indexOfLast { !it.doUsuario && it.falanteId != CELULAR && nomeRe.containsMatchIn(semEstado(it.texto)) }
+        val indices = sortedSetOf<Int>()
+        if (iPresenca >= 0) ((iPresenca - 1)..(iPresenca + 1)).filter { it in falas.indices }.forEach { indices += it }
+        ((falas.size - 4).coerceAtLeast(0) until falas.size).forEach { indices += it }
+        fun texto(i: Int): String? {
+            val f = falas[i]
+            val t = when {
+                f.falanteId == CELULAR -> return null
+                f.doUsuario -> "[O usuário]: " + f.texto.trim().take(800)
+                else -> {
+                    val n = MSG_NA_NARRACAO.replace(semEstado(f.texto), "").trim()
+                    if (n.length <= 1800) n else {
+                        // Narração longa: o pedaço em volta dela, se ela aparece; senão o fim.
+                        val k = nomeRe.find(n)?.range?.first
+                        if (k == null) n.takeLast(1800) else n.substring((k - 600).coerceAtLeast(0), (k + 1200).coerceAtMost(n.length))
+                    }
+                }
+            }
+            return t.takeIf { it.isNotBlank() }
+        }
+        // Do mais novo pro mais velho, até o orçamento: o agora sempre entra.
+        val escolhidos = ArrayList<Pair<Int, String>>()
+        var total = 0
+        for (i in indices.toList().asReversed()) {
+            val t = texto(i) ?: continue
+            if (total + t.length > orcamento && escolhidos.isNotEmpty()) break
+            total += t.length
+            escolhidos += i to t
+        }
+        escolhidos.reverse()
+        if (escolhidos.isEmpty()) return "" to falas.size
+        val saida = StringBuilder()
+        escolhidos.forEachIndexed { k, (i, t) ->
+            if (k > 0) saida.append(if (i - escolhidos[k - 1].first > 1) "\n\n[…mais tarde…]\n\n" else "\n\n")
+            saida.append(t)
+        }
+        return saida.toString() to escolhidos.first().first
+    }
+
     private fun contextoDoContato(mundo: Mundo, contato: String, email: Boolean, lembra: String = ""): String {
         val e = _estados.value[mundo.id] ?: Estado()
-        val narracoes = _sessoes.value[mundo.id].orEmpty().filter { !it.doUsuario }
-        val recentes = narracoes.takeLast(2).joinToString("\n\n") { MSG_NA_NARRACAO.replace(semEstado(it.texto), "").takeLast(900) }
+        val falasMundo = _sessoes.value[mundo.id].orEmpty()
+        val narracoes = falasMundo.filter { ehNarracao(it) }
+        // A última cena com ela e o fim da história, com o que o usuário disse e fez (não só o narrador).
+        val (recentes, inicioRecentes) = trechoParaContato(falasMundo, contato)
         val primeiro = contato.substringBefore(' ')
         val nomeRe = Regex("\\b" + Regex.escape(primeiro) + "\\b", RegexOption.IGNORE_CASE)
-        // Cenas em que essa pessoa apareceu de verdade (fora as duas últimas, que já vão abaixo).
-        val cenas = narracoes.dropLast(2).filter { nomeRe.containsMatchIn(it.texto) }.takeLast(4)
+        // Cenas mais antigas em que essa pessoa apareceu de verdade (as recentes já vão inteiras abaixo).
+        val cenas = falasMundo.take(inicioRecentes).filter { ehNarracao(it) && nomeRe.containsMatchIn(it.texto) }.takeLast(3)
             .joinToString("\n…\n") { f ->
                 val t = semEstado(f.texto)
                 val i = nomeRe.find(t)?.range?.first ?: 0
@@ -1704,8 +1801,10 @@ object MundoRepository {
                 append("Se fizer mais sentido falar baixinho em vez de digitar, use o gesto pra isso (ex.: «se inclina e cochicha: …»).")
             }
             if (recentes.isNotBlank()) {
-                append("\n\nO que acabou de acontecer na história (você só sabe disso se estava lá ou ficou sabendo; ")
-                append("não comente o que não viu):\n").append(recentes)
+                append("\n\nO que aconteceu na história, em ordem, até agora. «[O usuário]» é o que ele disse e fez na cena. ")
+                append("Se você aparece num trecho, você estava lá: lembra do que viu e ouviu e pode falar disso com naturalidade ")
+                append("(quando ele fala «o que rolou agora há pouco», é disso). Do que aconteceu longe de você, você não sabe, a não ser que ")
+                append("tenham te contado:\n").append(recentes)
             }
             append("\n\nComo escrever:")
             if (email) {
@@ -2284,11 +2383,17 @@ object MundoRepository {
     fun refazer(mundoId: String) {
         if (_gerando.value != null) return
         val falas = _sessoes.value[mundoId].orEmpty()
-        val semGestos = falas.dropLastWhile { it.falanteId == GESTO }
-        val ultima = semGestos.lastOrNull() ?: return comecar(mundoId)
-        if (!ultima.doUsuario) Lembrancas.esquecerDesde(mundoId, semGestos.size - 1)
-        if (!ultima.doUsuario) _sessoes.update { it + (mundoId to semGestos.dropLast(1)) }
-        if (_sessoes.value[mundoId].orEmpty().isEmpty()) comecar(mundoId) else narrar(mundoId)
+        val i = falas.indexOfLast { it.doUsuario || ehNarracao(it) }
+        if (i < 0) return comecar(mundoId)
+        val ultima = falas[i]
+        if (!ultima.doUsuario) {
+            // Sai a narração e os gestos que reagiam a ela. Mensagens de celular ficam: elas aconteceram.
+            Lembrancas.esquecerDesde(mundoId, i)
+            _sessoes.update { s ->
+                s + (mundoId to s[mundoId].orEmpty().filterIndexed { k, f -> k < i || (k > i && f.falanteId != GESTO) })
+            }
+        }
+        if (_sessoes.value[mundoId].orEmpty().none { it.doUsuario || ehNarracao(it) }) comecar(mundoId) else narrar(mundoId)
     }
 
     fun parar() {
@@ -2310,7 +2415,7 @@ object MundoRepository {
         _erro.value = null
         val falas = _sessoes.value[mundoId].orEmpty()
         // Dado do turno: o narrador usa se a ação do usuário tiver chance real de dar errado.
-        val dado = if (mundo.jogo && falas.lastOrNull()?.doUsuario == true) 1 + random.nextInt(20) else null
+        val dado = if (mundo.jogo && falas.lastOrNull { it.doUsuario || ehNarracao(it) }?.doUsuario == true) 1 + random.nextInt(20) else null
         _gerando.value = Gerando(mundoId, "")
         job = scope.launch {
             // Memória com busca: com lembranças guardadas, vai menos história bruta e só o que importa.
@@ -2391,9 +2496,8 @@ object MundoRepository {
         if (novo != null) aplicarEstado(mundoId, novo)
         else if (_mundos.value.firstOrNull { it.id == mundoId }?.jogo == true) completarEstado(mundoId, t)
         sincronizarMensagensDaNarracao(mundoId, t)
-        val falaUsuario = _sessoes.value[mundoId].orEmpty().lastOrNull()?.takeIf { it.doUsuario }?.texto.orEmpty()
+        val falaUsuario = _sessoes.value[mundoId].orEmpty().lastOrNull { it.doUsuario || ehNarracao(it) }?.takeIf { it.doUsuario }?.texto.orEmpty()
         _sessoes.update { s -> s + (mundoId to s[mundoId].orEmpty() + Fala(novaId(), false, t)) }
-        synchronized(msgsDesdeCena) { msgsDesdeCena.remove(mundoId) }
         atualizarPessoas(mundoId, t, falaUsuario)
         gravar()
         val total = _sessoes.value[mundoId].orEmpty().size
@@ -2456,7 +2560,7 @@ object MundoRepository {
     /** Banco vazio: lê a última narração pra achar quanto ele tem (e cai no estado, se nada). */
     fun atualizarBancoPelaHistoria(mundoId: String) {
         if (saldoDefinido(celular(mundoId)) || mundoId in _buscandoSaldo.value) return
-        val ultima = _sessoes.value[mundoId].orEmpty().lastOrNull { !it.doUsuario }?.texto
+        val ultima = _sessoes.value[mundoId].orEmpty().lastOrNull { ehNarracao(it) }?.texto
         if (ultima == null) {
             _estados.value[mundoId]?.let { e -> _estados.update { it + (mundoId to sincronizarDinheiro(mundoId, Estado(), e)) } }
             gravar()
@@ -2481,11 +2585,17 @@ object MundoRepository {
      */
     private fun sincronizarMensagensDaNarracao(mundoId: String, narracao: String) {
         val hora = _estados.value[mundoId]?.hora.orEmpty()
+        // Mensagem «sua» na narração só vale se você pediu pra mandar. Senão é o narrador falando por você,
+        // e ela fica só na cena: não vai pro celular como se você tivesse digitado.
+        val suaJogada = _sessoes.value[mundoId].orEmpty().lastOrNull { it.doUsuario || ehNarracao(it) }?.takeIf { it.doUsuario }?.texto.orEmpty()
+        val pediuMensagem = PEDIU_MENSAGEM.containsMatchIn(suaJogada)
+        val esperandoResposta = mutableSetOf<String>()
         MSG_NA_NARRACAO.findAll(semEstado(narracao)).toList().take(8).forEach { m ->
             val nome = m.groupValues[1].trim()
             val texto = m.groupValues[2].trim().trim('"', '“', '”', '«', '»').replace("**", "").trim()
             if (texto.isBlank()) return@forEach
             val minha = nome.lowercase() in setOf("você", "voce", "eu", "usuário", "usuario")
+            if (minha && !pediuMensagem) return@forEach
             // Mensagem minha na narração: vai pra conversa com quem aparece por perto na mesma linha/cena.
             val contato = if (minha) {
                 val anterior = narracao.substring(0, m.range.first)
@@ -2498,9 +2608,18 @@ object MundoRepository {
             val chave = (c.conversas.keys + c.contatos).firstOrNull { it.substringBefore(' ').equals(contato.substringBefore(' '), ignoreCase = true) } ?: contato
             val conversa = c.conversas[chave].orEmpty()
             if (repetida(texto, conversa.takeLast(20).map { it.texto })) return@forEach
-            registrarMsg(mundoId, chave, MsgCel(minha, texto, hora, vista = minha), naoLida = !minha)
+            registrarMsg(mundoId, chave, MsgCel(minha, texto, hora, vista = minha), naoLida = !minha, naLinha = false)
+            if (minha) esperandoResposta += chave else esperandoResposta -= chave
         }
+        // Você mandou pela narração e a pessoa ainda não respondeu nela: responde no celular.
+        esperandoResposta.forEach { responderPeloCelular(mundoId, it) }
     }
+
+    /** A jogada do usuário fala em mandar mensagem («mando msg pra ela», «respondo no zap»…). */
+    private val PEDIU_MENSAGEM = Regex(
+        "mensag|\\bmsg|\\bmand[oaei]|escrev|digit|\\btext|zap|whats|respond|\\bdm\\b|direct|\\bpix",
+        RegexOption.IGNORE_CASE,
+    )
 
     /** Em que narração o narrador mandou a última mensagem (por mundo). */
     private val ultimaMsgDoNarrador = mutableMapOf<String, Int>()
@@ -2521,7 +2640,7 @@ object MundoRepository {
         if (repetida(msg, conversa.takeLast(15).map { it.texto })) return false
         // Já tem mensagem dela sem resposta? Não manda outra por cima.
         if (conversa.lastOrNull()?.deMim == false && conversa.takeLast(2).all { !it.deMim }) return false
-        val n = _sessoes.value[mundoId].orEmpty().count { !it.doUsuario }
+        val n = _sessoes.value[mundoId].orEmpty().count { ehNarracao(it) }
         val ult = ultimaMsgDoNarrador[mundoId]
         if (ult != null && n - ult < 4) return false
         ultimaMsgDoNarrador[mundoId] = n
@@ -2539,7 +2658,7 @@ object MundoRepository {
                 if (aceitarMensagemDoNarrador(mundoId, nome, msg)) {
                     val c = celular(mundoId)
                     val chave = (c.conversas.keys + c.contatos).firstOrNull { it.substringBefore(' ').equals(nome.substringBefore(' '), ignoreCase = true) } ?: nome
-                    registrarMsg(mundoId, chave, MsgCel(false, msg, novo.hora), naoLida = true)
+                    registrarMsg(mundoId, chave, MsgCel(false, msg, novo.hora), naoLida = true, naLinha = false)
                 }
             }
             if (novo.teste.isNotBlank()) ganharXp(mundoId, novo.teste)
@@ -2733,7 +2852,7 @@ object MundoRepository {
             .distinctBy { it.ordem }
             .take(quantas)
             .mapNotNull { l ->
-                val f = falas.getOrNull(l.ordem)?.takeIf { !it.doUsuario } ?: falas.getOrNull(l.ordem + 1)?.takeIf { !it.doUsuario }
+                val f = falas.getOrNull(l.ordem)?.takeIf { ehNarracao(it) } ?: falas.getOrNull(l.ordem + 1)?.takeIf { ehNarracao(it) }
                     ?: return@mapNotNull null
                 val t = semEstado(f.texto)
                 val alvo = (listOfNotNull(soDe) + l.quem).map { it.substringBefore(' ') }.firstNotNullOfOrNull { n ->
@@ -3009,8 +3128,14 @@ object MundoRepository {
         historico.reverse()
         val turnos = ArrayList<ChatMessage>()
         historico.forEach { f ->
-            val papel = if (f.doUsuario) "user" else "assistant"
-            val conteudo = if (f.doUsuario) f.texto else semEstado(f.texto)
+            // Mensagens de celular são coisas que o usuário viveu fora da narração: entram do lado dele, marcadas.
+            val doCelular = f.falanteId == CELULAR
+            val papel = if (f.doUsuario || doCelular) "user" else "assistant"
+            val conteudo = when {
+                f.doUsuario -> f.texto
+                doCelular -> "[Celular: mensagens trocadas, não é narração]\n" + f.texto
+                else -> semEstado(f.texto)
+            }
             val anterior = turnos.lastOrNull()
             if (anterior != null && anterior.role == papel) {
                 turnos[turnos.lastIndex] = ChatMessage(papel, anterior.content + "\n\n" + conteudo)
@@ -3066,7 +3191,7 @@ object MundoRepository {
 
     private fun direcao(mundoId: String, falas: List<Fala>, mem: Memoria, dado: Int?, jogo: Boolean, justo: Boolean = false): String? {
         val partes = mutableListOf<String>()
-        val minhas = falas.filter { !it.doUsuario }.takeLast(8).map { semEstado(it.texto) }
+        val minhas = falas.filter { ehNarracao(it) }.takeLast(8).map { semEstado(it.texto) }
         val ingles = minhas.lastOrNull()?.let { RoleplayRepository.palavrasEmIngles(it) }.orEmpty()
         if (ingles.isNotEmpty()) {
             partes += "Na última narração escaparam palavras em inglês (" + ingles.joinToString(", ") +
@@ -3093,7 +3218,7 @@ object MundoRepository {
             }
         }
         if (jogo) {
-            val ultima = falas.lastOrNull()?.takeIf { it.doUsuario }?.texto.orEmpty().lowercase()
+            val ultima = falas.lastOrNull { it.doUsuario || ehNarracao(it) }?.takeIf { it.doUsuario }?.texto.orEmpty().lowercase()
             if (MEXE_DINHEIRO.containsMatchIn(ultima)) {
                 partes += "O usuário mexeu em dinheiro nesta jogada. Liste em «movimentos» cada entrada/saída com o valor " +
                     "exato (o app atualiza o saldo). Não mexa em «dinheiro»." +
@@ -3114,15 +3239,17 @@ object MundoRepository {
             }
             partes += "Fatos fixos agora (confira antes de narrar; não contradiga): " + ficha.joinToString(" · ") + "."
             partes += "Moeda do mundo: ${moeda(mundoId)} (use sempre ela nos preços e saldos)."
-            val trocadas = synchronized(msgsDesdeCena) { msgsDesdeCena[mundoId].orEmpty().toList() }.takeLast(14)
-            if (trocadas.isNotEmpty()) {
-                partes += "MENSAGENS DE CELULAR TROCADAS DESDE A ÚLTIMA CENA (aconteceram de verdade: chegaram, foram " +
-                    "lidas, e quem respondeu sabe o que respondeu; nunca diga que não chegou ou que a pessoa não sabe):\n" +
-                    trocadas.joinToString("\n") { (c, m) -> (if (m.deMim) "usuário → $c: " else "$c → usuário: ") + m.texto.take(200) } +
-                    "\nSe quem trocou mensagem está na cena, foi um papo escondido ali mesmo: continue a cena a partir disso " +
-                    "(olhares, risadas contidas, alguém percebendo, o professor chamando atenção) sem repetir as mensagens."
-            }
             partes += "Termine com o bloco <estado> completo."
+        }
+        // Mensagens de celular desde a última narração: já estão no histórico (linhas 📱), em ordem.
+        val iNarr = falas.indexOfLast { ehNarracao(it) }
+        val trocadas = falas.drop(iNarr + 1).filter { it.falanteId == CELULAR }.flatMap { it.texto.lines() }.filter { it.isNotBlank() }
+        if (trocadas.isNotEmpty()) {
+            partes += "Desde a última cena ele trocou mensagens de celular (as linhas 📱 no fim do histórico, " +
+                "${trocadas.size} no total). Aconteceram de verdade: chegaram, foram lidas, e cada um sabe o que mandou e " +
+                "recebeu. Nunca diga que não chegou ou que a pessoa não sabe. Quem trocou mensagem e aparece na cena age de " +
+                "acordo com o que foi dito; se estavam no mesmo lugar, foi um papo escondido ali mesmo: continue a partir disso " +
+                "(olhares, risadas contidas, alguém percebendo) sem repetir as mensagens."
         }
         run {
             val recente = (falas.takeLast(3).joinToString(" ") { it.texto }).takeLast(6000)
@@ -3207,7 +3334,7 @@ object MundoRepository {
         val b = StringBuilder()
         falasTodas.take(ate.coerceAtLeast(0)).forEachIndexed { i, f ->
             if (f.falanteId == GESTO) return@forEachIndexed
-            b.append(if (f.doUsuario) "[Usuário]: " else "[Narrador]: ").append(semEstado(f.texto)).append("\n\n")
+            b.append(rotulo(f)).append(semEstado(f.texto)).append("\n\n")
             if (b.length > 12_000) { blocos += b.toString() to i; b.clear() }
         }
         if (b.isNotBlank()) blocos += b.toString() to (ate - 1).coerceAtLeast(0)
@@ -3302,7 +3429,7 @@ object MundoRepository {
         fun palavras(t: String) = Regex("[\\p{L}][\\p{L}\\p{N}]{3,}").findAll(t.lowercase()).map { it.value }.filter { it !in vazias }.toSet()
         val chave = palavras(agora)
         if (chave.isEmpty()) return ""
-        val antigas = falas.take(foraDoHistorico).withIndex().filter { !it.value.doUsuario && it.value.falanteId != GESTO }
+        val antigas = falas.take(foraDoHistorico).withIndex().filter { ehNarracao(it.value) }
         val notas = antigas.map { (i, f) ->
             val ps = palavras(semEstado(f.texto))
             // Palavra rara pesa mais (nome próprio, objeto específico).
@@ -3356,7 +3483,7 @@ object MundoRepository {
                     append("ganchos: ").append(atual.ganchos.joinToString(" | ").ifBlank { "(vazio)" }).append("\n\n")
                     append("FALAS NOVAS\n")
                     novas.forEach { f ->
-                        append(if (f.doUsuario) "[Usuário]: " else "[Narrador]: ").append(semEstado(f.texto)).append("\n\n")
+                        append(rotulo(f)).append(semEstado(f.texto)).append("\n\n")
                     }
                 }
                 val resposta = OpenRouterClient.chatComChave(
@@ -3500,7 +3627,7 @@ object MundoRepository {
                 mundoId to s[mundoId].orEmpty().map { f ->
                     if (f.id != falaId) return@map f
                     val i = f.texto.indexOf("<estado", ignoreCase = true)
-                    f.copy(texto = if (i >= 0 && !f.doUsuario) t + "\n\n" + f.texto.substring(i) else t)
+                    f.copy(texto = if (i >= 0 && ehNarracao(f)) t + "\n\n" + f.texto.substring(i) else t)
                 }
                 )
         }
