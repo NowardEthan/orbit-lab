@@ -238,6 +238,8 @@ object MundoRepository {
         /** Fios soltos, planos e ganchos que o mestre quer puxar. */
         val ganchos: List<String> = emptyList(),
         val lembradas: Int = 0,
+        /** Linha do tempo: um capítulo detalhado por atualização da memória. Nunca é reescrita. */
+        val capitulos: List<String> = emptyList(),
     )
 
     data class Gerando(val mundoId: String, val texto: String)
@@ -462,6 +464,7 @@ object MundoRepository {
                     personagens = lista(o.optJSONArray("personagens")),
                     ganchos = lista(o.optJSONArray("ganchos")),
                     lembradas = o.optInt("lembradas"),
+                    capitulos = lista(o.optJSONArray("capitulos")),
                 )
             }
         }
@@ -527,7 +530,8 @@ object MundoRepository {
                                 .put("fatos", JSONArray(m.fatos))
                                 .put("personagens", JSONArray(m.personagens))
                                 .put("ganchos", JSONArray(m.ganchos))
-                                .put("lembradas", m.lembradas),
+                                .put("lembradas", m.lembradas)
+                                .put("capitulos", JSONArray(m.capitulos)),
                         )
                     }
                 },
@@ -738,6 +742,7 @@ object MundoRepository {
                     personagens = limpa(mem.personagens),
                     ganchos = limpa(mem.ganchos),
                     lembradas = atual.lembradas,
+                    capitulos = atual.capitulos,
                 )
                 )
         }
@@ -2876,6 +2881,10 @@ object MundoRepository {
                     mem.ganchos.forEach { append("\n- ").append(it) }
                 }
             }
+            linhaDoTempo(mem).takeIf { it.isNotBlank() }?.let {
+                append("\n\nLINHA DO TEMPO DA HISTÓRIA (do começo até agora; tudo isso aconteceu e os personagens lembram ")
+                append("do que viveram ou souberam; nunca contradiga nem trate como novidade o que já foi descoberto):\n").append(it)
+            }
         }
         val historico = ArrayList<Fala>()
         var total = 0
@@ -2905,8 +2914,16 @@ object MundoRepository {
             }
         }
         if (turnos.isEmpty()) turnos.add(ChatMessage("user", "[Comece a sessão.]"))
+        reconstruirCapitulos(mundo.id)
+        val lembrancas = cenasRelevantes(falas, falas.size - historico.size)
         return buildList {
-            add(ChatMessage("system", sistema))
+            add(
+                ChatMessage(
+                    "system",
+                    if (lembrancas.isBlank()) sistema else sistema + "\n\nCENAS ANTIGAS QUE TÊM A VER COM O MOMENTO (aconteceram " +
+                        "assim; os personagens lembram; não contradiga nem repita como se fosse novo):\n" + lembrancas,
+                ),
+            )
             addAll(turnos)
             direcao(mundo.id, falas, mem, dado, mundo.jogo, mundo.justo)?.let { add(ChatMessage("system", it)) }
         }
@@ -3030,6 +3047,90 @@ object MundoRepository {
 
     // ───────────── Memória do mundo ─────────────
 
+    /**
+     * Mundos antigos (de antes da linha do tempo): reconstrói os capítulos lendo a história do começo,
+     * em blocos. Roda uma vez, em segundo plano.
+     */
+    private val reconstruindo = mutableSetOf<String>()
+
+    private fun reconstruirCapitulos(mundoId: String) {
+        val mem = _memorias.value[mundoId] ?: return
+        if (mem.capitulos.isNotEmpty() || mem.lembradas < 12) return
+        if (!synchronized(reconstruindo) { reconstruindo.add(mundoId) }) return
+        val chave = PrefsRepository.roleplayChave()
+        val modelo = PrefsRepository.roleplayModeloMemoria.value.ifBlank { PrefsRepository.roleplayModelo.value }
+        if (chave.isBlank() || modelo.isBlank()) return
+        val antigas = _sessoes.value[mundoId].orEmpty().take(mem.lembradas).filter { it.falanteId != GESTO }
+        val blocos = mutableListOf<String>()
+        val b = StringBuilder()
+        antigas.forEach { f ->
+            b.append(if (f.doUsuario) "[Usuário]: " else "[Narrador]: ").append(semEstado(f.texto)).append("\n\n")
+            if (b.length > 14_000) { blocos += b.toString(); b.clear() }
+        }
+        if (b.isNotBlank()) blocos += b.toString()
+        scope.launch {
+            val caps = mutableListOf<String>()
+            for (bloco in blocos.take(16)) {
+                val pedido = "Resuma este trecho de um roleplay como um capítulo de 4 a 8 frases no passado, com os detalhes " +
+                    "concretos que não podem se perder (nomes, objetos, descobertas, segredos, quem sabe o quê, combinados, " +
+                    "lugares). O usuário é «você». Só o texto do capítulo, em português do Brasil.\n\n" +
+                    (caps.lastOrNull()?.let { "Capítulo anterior (pra continuidade): $it\n\n" } ?: "") + "Trecho:\n" + bloco
+                val r = runCatching {
+                    kotlinx.coroutines.withTimeoutOrNull(90_000) {
+                        OpenRouterClient.chatComChave(
+                            chave, modelo, listOf(ChatMessage("user", pedido)), temperatura = 0.2,
+                            extras = mapOf("max_tokens" to 600, "reasoning" to RoleplayRepository.semRaciocinio()),
+                        )
+                    }
+                }.getOrNull()?.let { RoleplayRepository.semOutrosAlfabetos(it).trim() }.orEmpty()
+                if (r.length > 20) caps += r
+            }
+            if (caps.isNotEmpty()) {
+                _memorias.update { m -> m[mundoId]?.let { a -> m + (mundoId to a.copy(capitulos = caps + a.capitulos)) } ?: m }
+                gravar()
+            }
+        }
+    }
+
+    /** Linha do tempo pro narrador: os capítulos mais novos inteiros, os mais velhos encurtados. */
+    private fun linhaDoTempo(mem: Memoria): String {
+        val caps = mem.capitulos
+        if (caps.isEmpty()) return ""
+        val inteiros = 6
+        return caps.mapIndexed { i, c ->
+            val texto = if (caps.size - i > inteiros) c.split(Regex("(?<=[.!?])\\s+")).take(2).joinToString(" ") else c
+            "${i + 1}. $texto"
+        }.joinToString("\n").takeLast(9000)
+    }
+
+    /**
+     * Cenas antigas (fora do histórico que vai inteiro) que têm a ver com o que está rolando agora:
+     * busca por palavras do momento (nomes, objetos) e devolve os trechos mais parecidos.
+     */
+    private fun cenasRelevantes(falas: List<Fala>, foraDoHistorico: Int): String {
+        if (foraDoHistorico <= 0) return ""
+        val agora = falas.takeLast(3).joinToString(" ") { semEstado(it.texto) }
+        val vazias = setOf("para", "pra", "porque", "quando", "ainda", "sobre", "depois", "antes", "aqui", "agora", "então",
+            "isso", "essa", "esse", "isto", "você", "voce", "ele", "ela", "eles", "elas", "como", "mais", "muito", "tudo",
+            "nada", "onde", "qual", "quem", "mesmo", "pelo", "pela", "seus", "suas", "dele", "dela", "está", "estava",
+            "tinha", "foi", "era", "uma", "umas", "uns", "com", "sem", "que", "não", "sim", "the", "olhos", "mão", "mãos")
+        fun palavras(t: String) = Regex("[\\p{L}][\\p{L}\\p{N}]{3,}").findAll(t.lowercase()).map { it.value }.filter { it !in vazias }.toSet()
+        val chave = palavras(agora)
+        if (chave.isEmpty()) return ""
+        val antigas = falas.take(foraDoHistorico).withIndex().filter { !it.value.doUsuario && it.value.falanteId != GESTO }
+        val notas = antigas.map { (i, f) ->
+            val ps = palavras(semEstado(f.texto))
+            // Palavra rara pesa mais (nome próprio, objeto específico).
+            val nota = (ps intersect chave).sumOf { p -> 1.0 / (1 + antigas.count { a -> p in a.value.texto.lowercase() }) }
+            Triple(i, f, nota)
+        }.filter { it.third > 0.6 }.sortedByDescending { it.third }.take(3).sortedBy { it.first }
+        if (notas.isEmpty()) return ""
+        return notas.joinToString("\n…\n") { (i, f, _) ->
+            val anterior = falas.getOrNull(i - 1)?.takeIf { it.doUsuario }?.texto?.take(200)
+            (anterior?.let { "[usuário]: $it\n" } ?: "") + semEstado(f.texto).take(1200)
+        }
+    }
+
     fun atualizarMemoria(mundoId: String) {
         if (mundoId in _lembrando.value) return
         val mundo = _mundos.value.firstOrNull { it.id == mundoId } ?: return
@@ -3048,7 +3149,9 @@ object MundoRepository {
                 val sistema = """
                     Você mantém a memória de um roleplay de mundo aberto (um narrador e o usuário). Junte a
                     memória atual com as falas novas. Responda SOMENTE com um JSON válido, sem nada antes ou depois:
-                    {"resumo": "...", "local": "...", "fatos": ["..."], "personagens": ["..."], "ganchos": ["..."]}
+                    {"capitulo": "...", "resumo": "...", "local": "...", "fatos": ["..."], "personagens": ["..."], "ganchos": ["..."]}
+                    - capitulo: o que aconteceu SÓ nas FALAS NOVAS, de 4 a 8 frases no passado, com detalhes concretos
+                      que não podem se perder: nomes, objetos, descobertas, segredos, quem sabe o quê, combinados, lugares.
                     - resumo: até 12 frases, no passado, com o essencial da história até agora.
                     - local: onde o usuário está agora, quando (hora/dia) e com quem.
                     - fatos: até 25 itens curtos e concretos (o que o usuário tem, combinados, segredos, lugares
@@ -3088,6 +3191,8 @@ object MundoRepository {
                     personagens = lista(o.optJSONArray("personagens")).ifEmpty { atual.personagens }.take(24),
                     ganchos = lista(o.optJSONArray("ganchos")).ifEmpty { atual.ganchos }.take(8),
                     lembradas = total,
+                    capitulos = (_memorias.value[mundoId]?.capitulos ?: atual.capitulos) +
+                        listOfNotNull(o.optString("capitulo").trim().takeIf { it.length > 20 }),
                 )
                 _memorias.update { it + (mundoId to nova) }
                 gravar()
