@@ -889,10 +889,18 @@ object MundoRepository {
         val saida = mutableListOf<String>()
         fun norm(x: String) = x.lowercase().trim().trimEnd('.')
         if (antes.inventario.isNotEmpty() && depois.inventario.isNotEmpty()) {
-            val a = antes.inventario.map(::norm).toSet()
-            val d = depois.inventario.map(::norm).toSet()
-            depois.inventario.filter { norm(it) !in a }.forEach { saida += "+ $it" }
-            antes.inventario.filter { norm(it) !in d }.forEach { saida += "− $it" }
+            // Compara pelo nome do item: «celular (0%)» → «celular (7%)» é o mesmo celular, só mudou o estado.
+            val a = antes.inventario.associateBy { norm(nomeDoItem(it)) }
+            val d = depois.inventario.associateBy { norm(nomeDoItem(it)) }
+            d.forEach { (k, item) ->
+                val velho = a[k]
+                when {
+                    velho == null -> saida += "+ " + nomeDoItem(item)
+                    norm(detalheDoItem(velho)) != norm(detalheDoItem(item)) && detalheDoItem(item).isNotBlank() ->
+                        saida += nomeDoItem(item) + ": " + detalheDoItem(item)
+                }
+            }
+            a.forEach { (k, item) -> if (k !in d) saida += "− " + nomeDoItem(item) }
         }
         if (antes.posses != null && depois.posses != null) {
             fun chave(x: String) = norm(x.substringBefore(" — ").substringBefore(" ("))
@@ -914,6 +922,16 @@ object MundoRepository {
             if (v != antesV) saida += nome.replaceFirstChar { it.uppercase() } + " " + (if (v > antesV) "↑" else "↓") + kotlin.math.abs(v - antesV)
         }
         return saida.take(8)
+    }
+
+    /** «celular (6%, modo economia)» → «celular». */
+    fun nomeDoItem(item: String): String =
+        item.substringBefore(" (").substringBefore(" — ").substringBefore(" - ").trim().ifBlank { item.trim() }
+
+    /** «celular (6%, modo economia)» → «6%, modo economia». */
+    fun detalheDoItem(item: String): String {
+        val dentro = Regex("\\(([^)]*)\\)").find(item)?.groupValues?.get(1)
+        return (dentro ?: item.substringAfter(" — ", "")).trim()
     }
 
     private fun relacoesEmMapa(l: List<String>): Map<String, Int> = l.mapNotNull { r ->
@@ -1008,6 +1026,8 @@ object MundoRepository {
                 append("Se ele tiver mais de um lugar com dinheiro, liste cada um em «dinheiro» (ex.: R$34 na carteira; ")
                 append("R$1.250 na conta principal; R$400 na poupança). Faça a conta certa; nunca repita o saldo antigo ")
                 append("quando houve movimentação. Se ele não tiver o valor, a operação falha e a narração mostra isso.")
+                append("\n- Inventário: mantenha o MESMO nome do item de um turno pro outro; o estado dele vai entre ")
+                append("parênteses e pode mudar (ex.: celular (7%, carregando)). Nunca liste o mesmo item duas vezes.")
                 append("\n- Energia cai com esforço, sono e fome e sobe com descanso e comida. Relações vão de 0 a 100.")
                 append("\n- Em «acoes», sugira de 2 a 4 próximos passos curtos e concretos que fazem sentido agora ")
                 append("(em primeira pessoa do usuário, ex.: «Perguntar pra Isabella sobre a aula»). Varie; inclua ")

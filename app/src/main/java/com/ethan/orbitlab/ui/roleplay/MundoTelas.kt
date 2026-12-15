@@ -1387,14 +1387,14 @@ private fun CartaoItem(item: String, onAcao: ((String) -> Unit)?) {
         Column(
             Modifier
                 .fillMaxWidth()
-                .height(92.dp)
+                .height(100.dp)
                 .clip(forma)
                 .background(OrbitTokens.graphiteSurf)
                 .border(1.dp, OrbitTokens.graphiteHair, forma)
                 .orbitPressable(onClick = { if (onAcao != null) menu = true })
                 .padding(horizontal = 8.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+            verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically),
         ) {
             Box(
                 Modifier
@@ -1406,7 +1406,7 @@ private fun CartaoItem(item: String, onAcao: ((String) -> Unit)?) {
                 Icon(iconeDoItem(item), contentDescription = null, tint = Perola, modifier = Modifier.size(18.dp))
             }
             Text(
-                item.replaceFirstChar { it.uppercase() },
+                MundoRepository.nomeDoItem(item).replaceFirstChar { it.uppercase() },
                 color = OrbitTokens.textHiN,
                 fontSize = 12.sp,
                 lineHeight = 15.sp,
@@ -1414,6 +1414,17 @@ private fun CartaoItem(item: String, onAcao: ((String) -> Unit)?) {
                 overflow = TextOverflow.Ellipsis,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
+            MundoRepository.detalheDoItem(item).takeIf { it.isNotBlank() }?.let { d ->
+                Text(
+                    d,
+                    color = OrbitTokens.textLowN,
+                    fontSize = 10.sp,
+                    lineHeight = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+            }
         }
         if (onAcao != null) {
             androidx.compose.material3.DropdownMenu(
@@ -1422,7 +1433,7 @@ private fun CartaoItem(item: String, onAcao: ((String) -> Unit)?) {
                 containerColor = OrbitTokens.graphiteRaised,
                 shape = RoundedCornerShape(18.dp),
             ) {
-                val coisa = item.replaceFirstChar { it.lowercase() }
+                val coisa = MundoRepository.nomeDoItem(item).replaceFirstChar { it.lowercase() }
                 ItemMenuCena(Icons.Rounded.Search, "Examinar") { menu = false; onAcao("*Examino $coisa com calma.*") }
                 ItemMenuCena(Icons.Rounded.TouchApp, "Usar") { menu = false; onAcao("*Uso $coisa.*") }
                 ItemMenuCena(Icons.Rounded.PanTool, "Mostrar pra alguém") { menu = false; onAcao("*Mostro $coisa pra quem está comigo.*") }
