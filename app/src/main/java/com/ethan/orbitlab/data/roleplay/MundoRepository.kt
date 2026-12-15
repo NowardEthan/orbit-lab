@@ -40,7 +40,48 @@ object MundoRepository {
         val abertura: String,
         /** Personagens da biblioteca que vivem neste mundo. */
         val elenco: List<String> = emptyList(),
+        /** Modo jogo: estado (lugar, hora, inventário, relações…), dado e ações sugeridas. */
+        val jogo: Boolean = true,
     )
+
+    /**
+     * Estado do jogo, mantido pelo narrador num bloco `<estado>` no fim de cada narração
+     * (o app esconde o bloco e mostra isto no painel). Campos vazios = sem mudança.
+     */
+    data class Estado(
+        val local: String = "",
+        val hora: String = "",
+        val clima: String = "",
+        val dinheiro: String = "",
+        /** 0 a 100. */
+        val energia: Int? = null,
+        val humor: String = "",
+        val inventario: List<String> = emptyList(),
+        /** «Nome 0-100 descrição», ex.: «Derek 70 amigo de sempre». */
+        val relacoes: List<String> = emptyList(),
+        val objetivos: List<String> = emptyList(),
+        /** Teste deste turno, ex.: «Persuasão — 14/20 — sucesso». Não fica de um turno pro outro. */
+        val teste: String = "",
+        /** Ações sugeridas pro próximo passo. Não fica de um turno pro outro. */
+        val acoes: List<String> = emptyList(),
+    ) {
+        val vazio: Boolean get() = local.isBlank() && hora.isBlank() && clima.isBlank() && inventario.isEmpty() && relacoes.isEmpty()
+
+        /** Junta com o anterior: o que veio vazio mantém o que já se sabia. */
+        fun sobre(antes: Estado) = Estado(
+            local = local.ifBlank { antes.local },
+            hora = hora.ifBlank { antes.hora },
+            clima = clima.ifBlank { antes.clima },
+            dinheiro = dinheiro.ifBlank { antes.dinheiro },
+            energia = energia ?: antes.energia,
+            humor = humor.ifBlank { antes.humor },
+            inventario = inventario.ifEmpty { antes.inventario },
+            relacoes = relacoes.ifEmpty { antes.relacoes },
+            objetivos = objetivos.ifEmpty { antes.objetivos },
+            teste = teste,
+            acoes = acoes,
+        )
+    }
 
     data class Memoria(
         val resumo: String = "",
@@ -79,6 +120,9 @@ object MundoRepository {
     private val _gerando = MutableStateFlow<Gerando?>(null)
     val gerando: StateFlow<Gerando?> = _gerando.asStateFlow()
 
+    private val _estados = MutableStateFlow<Map<String, Estado>>(emptyMap())
+    val estados: StateFlow<Map<String, Estado>> = _estados.asStateFlow()
+
     private val _lembrando = MutableStateFlow<Set<String>>(emptySet())
     val lembrando: StateFlow<Set<String>> = _lembrando.asStateFlow()
 
@@ -104,6 +148,7 @@ object MundoRepository {
                     voce = o.optString("voce"),
                     abertura = o.optString("abertura"),
                     elenco = lista(o.optJSONArray("elenco")),
+                    jogo = o.optBoolean("jogo", true),
                 )
             }
             val ss = raiz.optJSONObject("sessoes") ?: JSONObject()
@@ -113,6 +158,22 @@ object MundoRepository {
                     val o = arr.getJSONObject(i)
                     Fala(o.getString("id"), o.optBoolean("usuario"), o.optString("texto"))
                 }
+            }
+            val es = raiz.optJSONObject("estados") ?: JSONObject()
+            _estados.value = es.keys().asSequence().associateWith { id ->
+                val o = es.getJSONObject(id)
+                Estado(
+                    local = o.optString("local"),
+                    hora = o.optString("hora"),
+                    clima = o.optString("clima"),
+                    dinheiro = o.optString("dinheiro"),
+                    energia = if (o.has("energia")) o.optInt("energia") else null,
+                    humor = o.optString("humor"),
+                    inventario = lista(o.optJSONArray("inventario")),
+                    relacoes = lista(o.optJSONArray("relacoes")),
+                    objetivos = lista(o.optJSONArray("objetivos")),
+                    acoes = lista(o.optJSONArray("acoes")),
+                )
             }
             val mem = raiz.optJSONObject("memorias") ?: JSONObject()
             _memorias.value = mem.keys().asSequence().associateWith { id ->
@@ -137,6 +198,7 @@ object MundoRepository {
         val ms = _mundos.value
         val ss = _sessoes.value
         val mem = _memorias.value
+        val es = _estados.value
         scope.launch {
             val raiz = JSONObject()
             raiz.put(
@@ -150,7 +212,8 @@ object MundoRepository {
                                 .put("premissa", it.premissa)
                                 .put("voce", it.voce)
                                 .put("abertura", it.abertura)
-                                .put("elenco", JSONArray(it.elenco)),
+                                .put("elenco", JSONArray(it.elenco))
+                                .put("jogo", it.jogo),
                         )
                     }
                 },
@@ -187,6 +250,25 @@ object MundoRepository {
                     }
                 },
             )
+            raiz.put(
+                "estados",
+                JSONObject().apply {
+                    es.forEach { (id, e) ->
+                        val o = JSONObject()
+                            .put("local", e.local)
+                            .put("hora", e.hora)
+                            .put("clima", e.clima)
+                            .put("dinheiro", e.dinheiro)
+                            .put("humor", e.humor)
+                            .put("inventario", JSONArray(e.inventario))
+                            .put("relacoes", JSONArray(e.relacoes))
+                            .put("objetivos", JSONArray(e.objetivos))
+                            .put("acoes", JSONArray(e.acoes))
+                        e.energia?.let { o.put("energia", it) }
+                        put(id, o)
+                    }
+                },
+            )
             synchronized(this@MundoRepository) {
                 val tmp = File(f.parentFile, "$ARQUIVO.tmp")
                 tmp.writeText(raiz.toString())
@@ -197,9 +279,17 @@ object MundoRepository {
 
     // ───────────── Mundos ─────────────
 
-    fun salvarMundo(id: String?, titulo: String, premissa: String, voce: String, abertura: String, elenco: List<String>): String {
+    fun salvarMundo(
+        id: String?,
+        titulo: String,
+        premissa: String,
+        voce: String,
+        abertura: String,
+        elenco: List<String>,
+        jogo: Boolean = true,
+    ): String {
         val novoId = id ?: novaId()
-        val m = Mundo(novoId, titulo.trim(), premissa.trim(), voce.trim(), abertura.trim(), elenco.distinct())
+        val m = Mundo(novoId, titulo.trim(), premissa.trim(), voce.trim(), abertura.trim(), elenco.distinct(), jogo)
         _mundos.update { l -> if (l.any { it.id == novoId }) l.map { if (it.id == novoId) m else it } else l + m }
         if (id == null && m.abertura.isNotBlank()) {
             _sessoes.update { it + (novoId to listOf(Fala(novaId(), false, m.abertura))) }
@@ -213,6 +303,7 @@ object MundoRepository {
         _mundos.update { l -> l.filterNot { it.id == id } }
         _sessoes.update { it - id }
         _memorias.update { it - id }
+        _estados.update { it - id }
         gravar()
     }
 
@@ -222,6 +313,7 @@ object MundoRepository {
         val m = _mundos.value.firstOrNull { it.id == id } ?: return
         _sessoes.update { it + (id to if (m.abertura.isNotBlank()) listOf(Fala(novaId(), false, m.abertura)) else emptyList()) }
         _memorias.update { it - id }
+        _estados.update { it - id }
         gravar()
     }
 
@@ -333,7 +425,9 @@ object MundoRepository {
         }
         _erro.value = null
         val falas = _sessoes.value[mundoId].orEmpty()
-        val mensagens = montarPrompt(mundo, falas, pedido)
+        // Dado do turno: o narrador usa se a ação do usuário tiver chance real de dar errado.
+        val dado = if (mundo.jogo && falas.lastOrNull()?.doUsuario == true) 1 + random.nextInt(20) else null
+        val mensagens = montarPrompt(mundo, falas, pedido, dado)
         _gerando.value = Gerando(mundoId, "")
         job = scope.launch {
             val texto = StringBuilder()
@@ -347,7 +441,7 @@ object MundoRepository {
                     "frequency_penalty" to 0.05,
                     "presence_penalty" to 0.1,
                     "min_p" to 0.05,
-                    "max_tokens" to 1100,
+                    "max_tokens" to 1400,
                     "reasoning" to RoleplayRepository.semRaciocinio(),
                 ),
             ).collect { ev ->
@@ -382,8 +476,11 @@ object MundoRepository {
     }
 
     private fun anexar(mundoId: String, texto: String) {
-        val t = texto.trim()
+        val t = RoleplayRepository.semOutrosAlfabetos(texto).trim()
         if (t.isEmpty()) return
+        lerEstado(t)?.let { novo ->
+            _estados.update { it + (mundoId to novo.sobre(it[mundoId] ?: Estado())) }
+        }
         _sessoes.update { s -> s + (mundoId to s[mundoId].orEmpty() + Fala(novaId(), false, t)) }
         gravar()
         val total = _sessoes.value[mundoId].orEmpty().size
@@ -391,9 +488,90 @@ object MundoRepository {
         if (total - lembradas >= INTERVALO_MEMORIA) atualizarMemoria(mundoId)
     }
 
+    // ───────────── Estado do jogo ─────────────
+
+    private val blocoEstado = Regex("<estado>([\\s\\S]*?)(</estado>|$)", RegexOption.IGNORE_CASE)
+
+    /** Texto pra mostrar/copiar: sem o bloco de estado (nem o pedaço que ainda está chegando). */
+    fun semEstado(texto: String): String {
+        val i = texto.indexOf("<estado", ignoreCase = true)
+        val corte = if (i >= 0) texto.substring(0, i) else {
+            // Durante o stream: «<est», «<e»… no finzinho ainda não formam a tag.
+            val j = texto.lastIndexOf('<')
+            if (j >= 0 && j >= texto.length - 8 && "<estado".startsWith(texto.substring(j).lowercase())) texto.substring(0, j) else texto
+        }
+        return corte.trimEnd()
+    }
+
+    /** Lê o bloco `<estado>` de uma narração (null se não tiver). */
+    fun lerEstado(texto: String): Estado? {
+        val bloco = blocoEstado.find(texto)?.groupValues?.get(1) ?: return null
+        val p = RoleplayRepository.rotulos(
+            bloco,
+            mapOf(
+                "local" to "local", "hora" to "hora", "clima" to "clima", "dinheiro" to "dinheiro",
+                "energia" to "energia", "humor" to "humor", "invent[aá]rio" to "inventario",
+                "rela[cç][oõ]es" to "relacoes", "objetivos" to "objetivos", "teste" to "teste",
+                "a[cç][oõ]es" to "acoes",
+            ),
+        )
+        if (p.isEmpty()) return null
+        fun l(k: String) = p[k].orEmpty().split(';', '\n').map { it.trim().trimStart('-', '•', ' ') }.filter { it.isNotBlank() && it != "-" }
+        fun v(k: String) = p[k].orEmpty().lineSequence().firstOrNull().orEmpty().trim().takeUnless { it == "-" }.orEmpty()
+        return Estado(
+            local = v("local"),
+            hora = v("hora"),
+            clima = v("clima"),
+            dinheiro = v("dinheiro"),
+            energia = Regex("\\d{1,3}").find(v("energia"))?.value?.toIntOrNull()?.coerceIn(0, 100),
+            humor = v("humor"),
+            inventario = l("inventario"),
+            relacoes = l("relacoes"),
+            objetivos = l("objetivos"),
+            teste = v("teste"),
+            acoes = l("acoes").take(4),
+        )
+    }
+
+    // ───────────── Exportar ─────────────
+
+    /** A sessão inteira em Markdown (pra salvar num arquivo). */
+    fun exportarMarkdown(mundoId: String): String {
+        val m = _mundos.value.firstOrNull { it.id == mundoId } ?: return ""
+        val e = _estados.value[mundoId]
+        val mem = _memorias.value[mundoId]
+        return buildString {
+            append("# ").append(m.titulo.ifBlank { "Mundo" }).append("\n\n")
+            if (m.premissa.isNotBlank()) append(m.premissa.lines().joinToString("\n") { "> $it" }).append("\n\n")
+            if (m.voce.isNotBlank()) append("**Você:** ").append(m.voce.replace("\n", " ")).append("\n\n")
+            append("---\n\n")
+            _sessoes.value[mundoId].orEmpty().forEach { f ->
+                if (f.doUsuario) {
+                    append("> **Você:** ").append(f.texto.replace("\n", "\n> ")).append("\n\n")
+                } else {
+                    val est = lerEstado(f.texto)
+                    if (!est?.teste.isNullOrBlank()) append("*🎲 ").append(est!!.teste).append("*\n\n")
+                    append(semEstado(f.texto)).append("\n\n")
+                }
+            }
+            if (e != null && !e.vazio) {
+                append("---\n\n## Estado\n\n")
+                listOf("Lugar" to e.local, "Hora" to e.hora, "Clima" to e.clima, "Dinheiro" to e.dinheiro, "Humor" to e.humor)
+                    .filter { it.second.isNotBlank() }
+                    .forEach { (k, v) -> append("- **").append(k).append(":** ").append(v).append('\n') }
+                e.energia?.let { append("- **Energia:** ").append(it).append("/100\n") }
+                if (e.inventario.isNotEmpty()) append("- **Inventário:** ").append(e.inventario.joinToString(", ")).append('\n')
+                if (e.relacoes.isNotEmpty()) append("- **Relações:** ").append(e.relacoes.joinToString("; ")).append('\n')
+                if (e.objetivos.isNotEmpty()) append("- **Objetivos:** ").append(e.objetivos.joinToString("; ")).append('\n')
+            }
+            if (mem != null && mem.resumo.isNotBlank()) append("\n## Resumo\n\n").append(mem.resumo).append('\n')
+        }
+    }
+
     // ───────────── Prompt do narrador ─────────────
 
-    private fun montarPrompt(mundo: Mundo, falas: List<Fala>, pedido: String?): List<ChatMessage> {
+    private fun montarPrompt(mundo: Mundo, falas: List<Fala>, pedido: String?, dado: Int?): List<ChatMessage> {
+        val estado = _estados.value[mundo.id] ?: Estado()
         val biblioteca = RoleplayRepository.personagens.value.associateBy { it.id }
         val elenco = mundo.elenco.mapNotNull { biblioteca[it] }
         val mem = _memorias.value[mundo.id] ?: Memoria()
@@ -421,6 +599,41 @@ object MundoRepository {
             append("realista: nada de magia ou sobrenatural, nada de drama de novela, emoções na medida, ")
             append("imprevistos do dia a dia.")
             append("\n- Nunca saia da narração para comentar como IA nem explicar regras.")
+            append("\n- Língua: TUDO em português do Brasil, inclusive as falas de quem é de outro país (a cena ")
+            append("está «traduzida»). Nada de palavras soltas em inglês e nunca caracteres de outros alfabetos ")
+            append("(chinês, japonês, coreano…). Nomes próprios de lugares podem ficar como são.")
+            append("\n- Tempo: a hora e o dia são os que a cena já estabeleceu; avance devagar e de forma coerente ")
+            append("com o que acontece (uma conversa leva minutos, não horas).")
+            if (mundo.jogo) {
+                append("\n\nSistema de jogo (o usuário vê isso num painel, não na narração):")
+                append("\n- Ao FINAL de cada narração, escreva o bloco de estado abaixo, completo e atualizado. Só ")
+                append("mude o que mudou de verdade na cena (gastou dinheiro, pegou ou perdeu algo, a hora andou, ")
+                append("alguém passou a gostar mais ou menos do usuário, um objetivo surgiu ou foi cumprido).")
+                append("\n- Energia cai com esforço, sono e fome e sobe com descanso e comida. Relações vão de 0 a 100.")
+                append("\n- Em «acoes», sugira de 2 a 4 próximos passos curtos e concretos que fazem sentido agora ")
+                append("(em primeira pessoa do usuário, ex.: «Perguntar pra Isabella sobre a aula»). Varie; inclua ")
+                append("às vezes algo ousado ou inesperado.")
+                append("\n- «teste» só quando o usuário tentou algo com chance real de dar errado; senão, «-».")
+                append("\n\nFormato do bloco (sempre no fim, depois da narração):")
+                append("\n<estado>\nlocal: lugar exato\nhora: dia da semana e hora (ex.: terça, 14:52)")
+                append("\nclima: tempo e temperatura\ndinheiro: quanto o usuário tem\nenergia: 0-100")
+                append("\nhumor: uma palavra ou duas\ninventario: item; item; item")
+                append("\nrelacoes: Nome 0-100 como está; Nome 0-100 como está")
+                append("\nobjetivos: objetivo; objetivo\nteste: Habilidade — N/20 — resultado (ou -)")
+                append("\nacoes: ação; ação; ação\n</estado>")
+                if (!estado.vazio) {
+                    append("\n\nEstado atual do jogo (é a verdade; parta dele):")
+                    append("\nlocal: ").append(estado.local)
+                    append("\nhora: ").append(estado.hora)
+                    append("\nclima: ").append(estado.clima)
+                    append("\ndinheiro: ").append(estado.dinheiro)
+                    append("\nenergia: ").append(estado.energia?.toString().orEmpty())
+                    append("\nhumor: ").append(estado.humor)
+                    append("\ninventario: ").append(estado.inventario.joinToString("; "))
+                    append("\nrelacoes: ").append(estado.relacoes.joinToString("; "))
+                    append("\nobjetivos: ").append(estado.objetivos.joinToString("; "))
+                }
+            }
             append("\n\nO mundo: ").append(mundo.titulo.ifBlank { "(sem nome)" })
             if (mundo.premissa.isNotBlank()) append("\n").append(mundo.premissa)
             if (mundo.voce.isNotBlank()) append("\n\nQuem é o usuário aqui:\n").append(mundo.voce)
@@ -462,11 +675,12 @@ object MundoRepository {
         val turnos = ArrayList<ChatMessage>()
         historico.forEach { f ->
             val papel = if (f.doUsuario) "user" else "assistant"
+            val conteudo = if (f.doUsuario) f.texto else semEstado(f.texto)
             val anterior = turnos.lastOrNull()
             if (anterior != null && anterior.role == papel) {
-                turnos[turnos.lastIndex] = ChatMessage(papel, anterior.content + "\n\n" + f.texto)
+                turnos[turnos.lastIndex] = ChatMessage(papel, anterior.content + "\n\n" + conteudo)
             } else {
-                turnos.add(ChatMessage(papel, f.texto))
+                turnos.add(ChatMessage(papel, conteudo))
             }
         }
         if (pedido != null) {
@@ -481,7 +695,7 @@ object MundoRepository {
         return buildList {
             add(ChatMessage("system", sistema))
             addAll(turnos)
-            direcao(mundo.id, falas, mem)?.let { add(ChatMessage("system", it)) }
+            direcao(mundo.id, falas, mem, dado, mundo.jogo)?.let { add(ChatMessage("system", it)) }
         }
     }
 
@@ -499,9 +713,20 @@ object MundoRepository {
         "Deixe o tempo andar um pouco: mostre a hora, o movimento, o lugar mudando.",
     )
 
-    private fun direcao(mundoId: String, falas: List<Fala>, mem: Memoria): String? {
+    private fun direcao(mundoId: String, falas: List<Fala>, mem: Memoria, dado: Int?, jogo: Boolean): String? {
         val partes = mutableListOf<String>()
-        val minhas = falas.filter { !it.doUsuario }.takeLast(8).map { it.texto }
+        val minhas = falas.filter { !it.doUsuario }.takeLast(8).map { semEstado(it.texto) }
+        val ingles = minhas.lastOrNull()?.let { RoleplayRepository.palavrasEmIngles(it) }.orEmpty()
+        if (ingles.isNotEmpty()) {
+            partes += "Na última narração escaparam palavras em inglês (" + ingles.joinToString(", ") +
+                "). Escreva tudo em português do Brasil."
+        }
+        if (dado != null) {
+            partes += "Dado do turno (d20): $dado. Se a ação do usuário tiver chance real de dar errado, o " +
+                "resultado é esse: 1-5 dá errado feio, 6-10 não dá certo, 11-15 dá certo com um custo, 16-19 dá " +
+                "certo, 20 dá muito certo. Narre a consequência e registre em «teste». Se não houver risco, ignore."
+        }
+        if (jogo) partes += "Termine com o bloco <estado> completo."
         val batidas = RoleplayRepository.expressoesBatidas(minhas)
         if (batidas.isNotEmpty()) {
             partes += "Você anda repetindo estas expressões; NÃO use nenhuma delas: " + batidas.joinToString("; ") { "«$it»" } + "."
@@ -564,7 +789,7 @@ object MundoRepository {
                     append("ganchos: ").append(atual.ganchos.joinToString(" | ").ifBlank { "(vazio)" }).append("\n\n")
                     append("FALAS NOVAS\n")
                     novas.forEach { f ->
-                        append(if (f.doUsuario) "[Usuário]: " else "[Narrador]: ").append(f.texto).append("\n\n")
+                        append(if (f.doUsuario) "[Usuário]: " else "[Narrador]: ").append(semEstado(f.texto)).append("\n\n")
                     }
                 }
                 val resposta = OpenRouterClient.chatComChave(

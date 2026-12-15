@@ -447,7 +447,7 @@ object RoleplayRepository {
 
     private fun anexarResposta(cenaId: String, falanteId: String, texto: String) {
         val nome = _personagens.value.firstOrNull { it.id == falanteId }?.nome.orEmpty()
-        val t = semRotulo(texto.trim(), nome)
+        val t = semRotulo(semOutrosAlfabetos(texto).trim(), nome)
         if (t.isEmpty()) return
         val gravadoComo = falanteId.takeIf { it != cenaId }
         _conversas.update { mapa ->
@@ -610,6 +610,11 @@ object RoleplayRepository {
     private fun direcao(cenaId: String, p: RoleplayRepository.Personagem, falas: List<Fala>, continuar: Boolean): String? {
         val partes = mutableListOf<String>()
         val minhas = falas.filter { !it.doUsuario && falanteDe(cenaId, it) == p.id }.takeLast(8)
+        val ingles = minhas.lastOrNull()?.let { palavrasEmIngles(it.texto) }.orEmpty()
+        if (ingles.isNotEmpty()) {
+            partes += "Na sua última fala escaparam palavras em inglês (" + ingles.joinToString(", ") +
+                "). Fale tudo em português do Brasil."
+        }
         val batidas = expressoesBatidas(minhas.map { it.texto })
         if (batidas.isNotEmpty()) {
             partes += "Você anda repetindo estas expressões; NÃO use nenhuma delas nem variações próximas: " +
@@ -923,6 +928,20 @@ object RoleplayRepository {
         texto.replace(Regex("<personagem>[\\s\\S]*?(</personagem>|$)", RegexOption.IGNORE_CASE), "").trim()
 
     private fun novaId(): String = UUID.randomUUID().toString()
+
+    /** Modelos chineses às vezes soltam ideogramas no meio do português: some com eles. */
+    internal fun semOutrosAlfabetos(texto: String): String =
+        texto.replace(Regex("[\\p{IsHan}\\p{IsHiragana}\\p{IsKatakana}\\p{IsHangul}]+"), "")
+
+    private val INGLES = setOf(
+        "though", "saying", "semester", "actually", "anyway", "whatever", "really", "gonna", "wanna",
+        "because", "maybe", "yeah", "the", "you", "what", "just", "basically", "literally", "honestly",
+        "seriously", "sorry", "please", "something", "nothing", "everything", "alright",
+    )
+
+    /** Palavras em inglês que escaparam no texto (pra direção pedir português na próxima). */
+    internal fun palavrasEmIngles(texto: String): List<String> =
+        Regex("[A-Za-z']+").findAll(texto.lowercase()).map { it.value }.filter { it in INGLES }.distinct().take(6).toList()
 
     /**
      * Modelos «que pensam» (GLM, DeepSeek…) gastam o teto de tokens raciocinando e devolvem
