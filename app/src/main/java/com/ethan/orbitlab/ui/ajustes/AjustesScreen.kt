@@ -480,7 +480,6 @@ fun AjustesScreen(
                 onClick = { tela = AjustesTela.ClaudePessoal },
             )
         }
-        }
 
         Grupo(titulo = "Privacidade e dados") {
             Linha(
