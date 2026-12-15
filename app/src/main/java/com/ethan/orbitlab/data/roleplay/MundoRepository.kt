@@ -78,6 +78,10 @@ object MundoRepository {
         val conquistas: List<String> = emptyList(),
         /** E-mails que chegaram neste turno: «Remetente — Assunto — texto». */
         val emails: List<String> = emptyList(),
+        /** Entradas e saídas de dinheiro deste turno: «-38,00 Lanche no Union». */
+        val movimentos: List<String> = emptyList(),
+        /** Fotos tiradas/recebidas neste turno (descrição). */
+        val fotos: List<String> = emptyList(),
     ) {
         val vazio: Boolean get() = local.isBlank() && hora.isBlank() && clima.isBlank() && inventario.isEmpty() && relacoes.isEmpty()
 
@@ -100,6 +104,8 @@ object MundoRepository {
             posses = posses ?: antes.posses,
             conquistas = conquistas,
             emails = emails,
+            movimentos = movimentos,
+            fotos = fotos,
         )
 
         val bens: List<String> get() = posses.orEmpty()
@@ -149,12 +155,34 @@ object MundoRepository {
         val lido: Boolean = true,
     )
 
+    /** Conta do banco (ou a carteira), com saldo exato em centavos. */
+    data class Conta(val nome: String, val centavos: Long)
+
+    /** Uma linha do extrato. Valor negativo = saída. */
+    data class Movimento(val id: String, val conta: String, val centavos: Long, val descricao: String, val hora: String)
+
+    /** Foto da galeria (descrita em texto). [deQuem] vazio = foi você que tirou. */
+    data class Foto(val id: String, val descricao: String, val hora: String, val local: String, val deQuem: String = "")
+
+    /** Como o celular está personalizado. */
+    data class Aparencia(
+        val papel: Int = 0,
+        val coloridos: Boolean = true,
+        val esconderSaldo: Boolean = false,
+        val nomeDono: String = "",
+    )
+
     data class Celular(
         val conversas: Map<String, List<MsgCel>> = emptyMap(),
         val naoLidas: Map<String, Int> = emptyMap(),
         val emails: List<Email> = emptyList(),
         val notas: String = "",
+        val contas: List<Conta> = emptyList(),
+        val extrato: List<Movimento> = emptyList(),
+        val fotos: List<Foto> = emptyList(),
+        val aparencia: Aparencia = Aparencia(),
     ) {
+        val saldoTotal: Long get() = contas.sumOf { it.centavos }
         val totalNaoLidas: Int get() = naoLidas.values.sum() + emails.count { !it.lido }
         val emailsNaoLidos: Int get() = emails.count { !it.lido }
         val mensagensNaoLidas: Int get() = naoLidas.values.sum()
@@ -345,6 +373,26 @@ object MundoRepository {
                         }
                     },
                     notas = o.optString("notas"),
+                    contas = (o.optJSONArray("contas") ?: JSONArray()).let { arr ->
+                        (0 until arr.length()).map { i -> arr.getJSONObject(i).let { Conta(it.optString("nome"), it.optLong("centavos")) } }
+                    },
+                    extrato = (o.optJSONArray("extrato") ?: JSONArray()).let { arr ->
+                        (0 until arr.length()).map { i ->
+                            arr.getJSONObject(i).let {
+                                Movimento(it.optString("id").ifBlank { novaId() }, it.optString("conta"), it.optLong("centavos"), it.optString("descricao"), it.optString("hora"))
+                            }
+                        }
+                    },
+                    fotos = (o.optJSONArray("fotos") ?: JSONArray()).let { arr ->
+                        (0 until arr.length()).map { i ->
+                            arr.getJSONObject(i).let {
+                                Foto(it.optString("id").ifBlank { novaId() }, it.optString("descricao"), it.optString("hora"), it.optString("local"), it.optString("deQuem"))
+                            }
+                        }
+                    },
+                    aparencia = o.optJSONObject("aparencia")?.let {
+                        Aparencia(it.optInt("papel"), it.optBoolean("coloridos", true), it.optBoolean("esconderSaldo"), it.optString("nomeDono"))
+                    } ?: Aparencia(),
                 )
             }
             val mem = raiz.optJSONObject("memorias") ?: JSONObject()
@@ -513,7 +561,29 @@ object MundoRepository {
                         put(
                             id,
                             JSONObject().put("conversas", conv).put("naoLidas", JSONObject(c.naoLidas as Map<*, *>))
-                                .put("emails", emails).put("notas", c.notas),
+                                .put("emails", emails).put("notas", c.notas)
+                                .put("contas", JSONArray().apply { c.contas.forEach { put(JSONObject().put("nome", it.nome).put("centavos", it.centavos)) } })
+                                .put(
+                                    "extrato",
+                                    JSONArray().apply {
+                                        c.extrato.takeLast(200).forEach {
+                                            put(JSONObject().put("id", it.id).put("conta", it.conta).put("centavos", it.centavos).put("descricao", it.descricao).put("hora", it.hora))
+                                        }
+                                    },
+                                )
+                                .put(
+                                    "fotos",
+                                    JSONArray().apply {
+                                        c.fotos.takeLast(150).forEach {
+                                            put(JSONObject().put("id", it.id).put("descricao", it.descricao).put("hora", it.hora).put("local", it.local).put("deQuem", it.deQuem))
+                                        }
+                                    },
+                                )
+                                .put(
+                                    "aparencia",
+                                    JSONObject().put("papel", c.aparencia.papel).put("coloridos", c.aparencia.coloridos)
+                                        .put("esconderSaldo", c.aparencia.esconderSaldo).put("nomeDono", c.aparencia.nomeDono),
+                                ),
                         )
                     }
                 },
@@ -686,29 +756,216 @@ object MundoRepository {
         responderPeloCelular(mundoId, contato)
     }
 
-    /** Pix pelo app do banco: mexe no saldo na hora e a pessoa reage no chat. Devolve o erro, se tiver. */
-    fun fazerPix(mundoId: String, contato: String, valor: String): String? {
-        val v = valorEmReais(valor) ?: return "Valor inválido."
-        if (v <= 0) return "Valor inválido."
-        val mundo = _mundos.value.firstOrNull { it.id == mundoId } ?: return "Mundo não encontrado."
-        val e = _estados.value[mundoId] ?: Estado()
-        val partes = e.dinheiro.split(';').map { it.trim() }.filter { it.isNotBlank() }
-        val i = partes.indexOfFirst { CONTA.containsMatchIn(it) && VALOR.containsMatchIn(it) }
-            .takeIf { it >= 0 } ?: partes.indexOfFirst { VALOR.containsMatchIn(it) }
-        if (i >= 0) {
-            val m = VALOR.find(partes[i])!!
-            val saldo = valorEmReais(m.value) ?: 0.0
-            if (saldo < v) return "Saldo insuficiente (${emReais(saldo)})."
-            val novo = partes[i].replaceRange(m.range, emReais(saldo - v))
-            val dinheiro = partes.toMutableList().also { it[i] = novo }.joinToString("; ")
-            _estados.update { it + (mundoId to e.copy(dinheiro = dinheiro)) }
-        } else if (mundo.justo) {
-            return "Seu saldo ainda não apareceu no jogo."
+    // ───────────── Banco (saldo exato, em centavos) ─────────────
+
+    /** «R$ 1.234,56», «134», «38,9», «12.90» → centavos. Null se não tiver número. */
+    fun centavosDe(texto: String): Long? {
+        val m = Regex("\\d{1,3}(?:\\.\\d{3})+(?:,\\d{1,2})?|\\d+,\\d{1,2}|\\d+\\.\\d{1,2}(?!\\d)|\\d+").find(texto.replace(" ", "")) ?: return null
+        val v = m.value
+        val (inteiro, frac) = when {
+            v.contains(',') -> v.substringBefore(',').replace(".", "") to v.substringAfter(',')
+            Regex("^\\d+\\.\\d{1,2}$").matches(v) -> v.substringBefore('.') to v.substringAfter('.')
+            else -> v.replace(".", "") to ""
         }
-        registrarMsg(mundoId, contato, MsgCel(true, "💸 Pix de ${emReais(v)}", e.hora), naoLida = false)
+        val c = (frac + "00").take(2)
+        return (inteiro.toLongOrNull() ?: return null) * 100 + (c.toLongOrNull() ?: 0)
+    }
+
+    fun emReais(centavos: Long): String {
+        val f = java.text.NumberFormat.getNumberInstance(java.util.Locale("pt", "BR"))
+        f.minimumFractionDigits = 2
+        f.maximumFractionDigits = 2
+        return (if (centavos < 0) "−R$ " else "R$ ") + f.format(kotlin.math.abs(centavos) / 100.0)
+    }
+
+    private val APROXIMADO = Regex("~|aprox|uns |umas |cerca|quase|mais ou menos|por volta", RegexOption.IGNORE_CASE)
+    private val CARTEIRA = Regex("carteira|dinheiro vivo|esp[eé]cie|em notas|no bolso", RegexOption.IGNORE_CASE)
+
+    /** «R$ 134 (banco principal)» → «Banco principal». */
+    private fun nomeDaConta(segmento: String): String {
+        val limpo = segmento.replace(Regex("~?\\s*R\\$\\s*[\\d.,]+|[\\d.,]+\\s*reais|\\b\\d[\\d.,]*\\b"), " ")
+            .replace(Regex("[()~:—–-]"), " ")
+            .replace(Regex("^\\s*(na|no|em|de|da|do)\\s+", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\s+"), " ").trim()
+        return when {
+            limpo.isBlank() -> "Conta principal"
+            CARTEIRA.containsMatchIn(limpo) -> "Carteira"
+            else -> limpo.replaceFirstChar { it.uppercase() }
+        }
+    }
+
+    private fun mesmaConta(a: String, b: String): Boolean {
+        val x = a.lowercase()
+        val y = b.lowercase()
+        if (x == y) return true
+        val chaves = listOf("carteira", "poupan", "principal", "corrente", "salário", "salario", "nubank", "inter", "itaú", "itau", "bradesco", "caixa")
+        return chaves.any { x.contains(it) && y.contains(it) }
+    }
+
+    /** Escreve o «dinheiro» do estado a partir das contas (o app é a verdade). */
+    private fun textoDinheiro(contas: List<Conta>) = contas.joinToString("; ") { "${emReais(it.centavos)} (${it.nome})" }
+
+    /**
+     * O dinheiro é do app: contas com centavos e extrato. O narrador só manda «movimentos»
+     * (entradas/saídas com valor exato); se ainda não houver contas, elas nascem do «dinheiro».
+     */
+    private fun sincronizarDinheiro(mundoId: String, novo: Estado, e: Estado): Estado {
+        val c = celular(mundoId)
+        var contas = c.contas
+        val extrato = c.extrato.toMutableList()
+        val segmentos = e.dinheiro.split(';').map { it.trim() }.filter { it.isNotBlank() && Regex("\\d").containsMatchIn(it) }
+        if (contas.isEmpty()) {
+            contas = segmentos.mapNotNull { seg -> centavosDe(seg)?.let { Conta(nomeDaConta(seg), it) } }
+                .distinctBy { it.nome.lowercase() }
+            if (contas.isEmpty()) return e
+        } else {
+            novo.movimentos.forEach { linha ->
+                val valor = centavosDe(linha) ?: return@forEach
+                val t = linha.trim()
+                val entrada = t.startsWith("+") || (!t.startsWith("-") && !t.startsWith("−") &&
+                    Regex("receb|sal[aá]rio|ganh|entrada|dep[oó]sito|pagaram|reembolso|achei", RegexOption.IGNORE_CASE).containsMatchIn(t))
+                val descricao = t.trimStart('+', '-', '−', ' ').replace(Regex("^R\\$\\s*"), "")
+                    .replace(Regex("^[\\d.,]+\\s*"), "").trim().trimStart('—', '-', ':', ' ')
+                    .ifBlank { if (entrada) "Entrada" else "Gasto" }
+                val alvo = contas.firstOrNull { conta -> descricao.contains(conta.nome, ignoreCase = true) || (CARTEIRA.containsMatchIn(descricao) && conta.nome == "Carteira") }
+                    ?: if (CARTEIRA.containsMatchIn(descricao)) null else contas.firstOrNull { it.nome != "Carteira" } ?: contas.first()
+                val nomeAlvo = alvo?.nome ?: "Carteira"
+                if (alvo == null) contas = contas + Conta("Carteira", 0)
+                val delta = if (entrada) valor else -valor
+                contas = contas.map { if (it.nome == nomeAlvo) it.copy(centavos = it.centavos + delta) else it }
+                extrato += Movimento(novaId(), nomeAlvo, delta, descricao.replaceFirstChar { it.uppercase() }, novo.hora.ifBlank { e.hora })
+            }
+            // Conta nova que o narrador citou com valor exato.
+            if (novo.movimentos.isEmpty()) {
+                segmentos.forEach { seg ->
+                    if (APROXIMADO.containsMatchIn(seg)) return@forEach
+                    val v = centavosDe(seg) ?: return@forEach
+                    val nome = nomeDaConta(seg)
+                    val existente = contas.firstOrNull { mesmaConta(it.nome, nome) }
+                    if (existente == null) {
+                        contas = contas + Conta(nome, v)
+                    } else if (existente.centavos != v && novo.dinheiro.isNotBlank()) {
+                        // Mudou o saldo sem dizer o movimento: registra como ajuste da história.
+                        extrato += Movimento(novaId(), existente.nome, v - existente.centavos, "Movimentação na história", novo.hora.ifBlank { e.hora })
+                        contas = contas.map { if (it.nome == existente.nome) it.copy(centavos = v) else it }
+                    }
+                }
+            }
+        }
+        _celulares.update { it + (mundoId to c.copy(contas = contas, extrato = extrato)) }
+        return e.copy(dinheiro = textoDinheiro(contas))
+    }
+
+    private fun aplicarBanco(mundoId: String, contas: List<Conta>, extrato: List<Movimento>) {
+        _celulares.update { it + (mundoId to celular(mundoId).copy(contas = contas, extrato = extrato)) }
+        _estados.update { m -> m[mundoId]?.let { m + (mundoId to it.copy(dinheiro = textoDinheiro(contas))) } ?: m }
+        gravar()
+    }
+
+    /** Pix pelo app do banco: saldo exato, extrato, e a pessoa reage no chat. Devolve o erro, se tiver. */
+    fun fazerPix(mundoId: String, contato: String, valor: String, deConta: String? = null, mensagem: String = ""): String? {
+        val v = centavosDe(valor)?.takeIf { it > 0 } ?: return "Valor inválido."
+        val c = celular(mundoId)
+        if (c.contas.isEmpty()) return "Você ainda não tem conta no banco. Defina o saldo em «Ajustar»."
+        val conta = c.contas.firstOrNull { it.nome == deConta } ?: c.contas.firstOrNull { it.nome != "Carteira" } ?: c.contas.first()
+        if (conta.nome == "Carteira") return "Pix sai de uma conta, não da carteira."
+        if (conta.centavos < v) return "Saldo insuficiente em ${conta.nome} (${emReais(conta.centavos)})."
+        val hora = _estados.value[mundoId]?.hora.orEmpty()
+        aplicarBanco(
+            mundoId,
+            c.contas.map { if (it.nome == conta.nome) it.copy(centavos = it.centavos - v) else it },
+            c.extrato + Movimento(novaId(), conta.nome, -v, "Pix enviado · $contato", hora),
+        )
+        registrarMsg(mundoId, contato, MsgCel(true, "💸 Pix de ${emReais(v)}" + (if (mensagem.isNotBlank()) " — $mensagem" else ""), hora), naoLida = false)
         gravar()
         responderPeloCelular(mundoId, contato)
         return null
+    }
+
+    fun transferir(mundoId: String, de: String, para: String, valor: String): String? {
+        val v = centavosDe(valor)?.takeIf { it > 0 } ?: return "Valor inválido."
+        if (de == para) return "Escolha contas diferentes."
+        val c = celular(mundoId)
+        val origem = c.contas.firstOrNull { it.nome == de } ?: return "Conta não encontrada."
+        if (origem.centavos < v) return "Saldo insuficiente em ${origem.nome}."
+        val hora = _estados.value[mundoId]?.hora.orEmpty()
+        aplicarBanco(
+            mundoId,
+            c.contas.map {
+                when (it.nome) {
+                    de -> it.copy(centavos = it.centavos - v)
+                    para -> it.copy(centavos = it.centavos + v)
+                    else -> it
+                }
+            },
+            c.extrato + Movimento(novaId(), de, -v, "Transferência pra $para", hora) + Movimento(novaId(), para, v, "Transferência de $de", hora),
+        )
+        return null
+    }
+
+    /** Ajuste manual (modo livre): define o saldo exato de uma conta, cria ou apaga. */
+    fun ajustarConta(mundoId: String, nomeAntigo: String?, nome: String, valor: String): String? {
+        if (_mundos.value.firstOrNull { it.id == mundoId }?.justo == true) return "No modo justo o saldo só muda jogando."
+        val v = centavosDe(valor) ?: return "Valor inválido."
+        val n = nome.trim().ifBlank { return "Dê um nome pra conta." }
+        val c = celular(mundoId)
+        val antes = c.contas.firstOrNull { it.nome == (nomeAntigo ?: n) }
+        val contas = if (antes != null) c.contas.map { if (it.nome == antes.nome) Conta(n, v) else it } else c.contas + Conta(n, v)
+        val delta = v - (antes?.centavos ?: 0)
+        val extrato = if (delta != 0L) c.extrato + Movimento(novaId(), n, delta, "Ajuste de saldo", _estados.value[mundoId]?.hora.orEmpty()) else c.extrato
+        aplicarBanco(mundoId, contas, extrato)
+        return null
+    }
+
+    fun apagarConta(mundoId: String, nome: String) {
+        if (_mundos.value.firstOrNull { it.id == mundoId }?.justo == true) return
+        val c = celular(mundoId)
+        aplicarBanco(mundoId, c.contas.filterNot { it.nome == nome }, c.extrato)
+    }
+
+    // ───────────── Galeria, perfil e aparência ─────────────
+
+    fun tirarFoto(mundoId: String, descricao: String) {
+        val d = descricao.trim().ifBlank { return }
+        val e = _estados.value[mundoId] ?: Estado()
+        val foto = Foto(novaId(), d, e.hora, lugarCurto(e.local))
+        _celulares.update { m -> m + (mundoId to celular(mundoId).let { it.copy(fotos = it.fotos + foto) }) }
+        gravar()
+    }
+
+    fun apagarFoto(mundoId: String, id: String) {
+        _celulares.update { m -> m + (mundoId to celular(mundoId).let { it.copy(fotos = it.fotos.filterNot { f -> f.id == id }) }) }
+        gravar()
+    }
+
+    fun mandarFoto(mundoId: String, contato: String, foto: Foto) {
+        registrarMsg(mundoId, contato, MsgCel(true, "📷 Foto: ${foto.descricao}", _estados.value[mundoId]?.hora.orEmpty()), naoLida = false)
+        gravar()
+        responderPeloCelular(mundoId, contato)
+    }
+
+    fun salvarAparencia(mundoId: String, a: Aparencia) {
+        _celulares.update { m -> m + (mundoId to celular(mundoId).copy(aparencia = a)) }
+        gravar()
+    }
+
+    data class Perfil(val nome: String, val sobre: String, val relacao: Int?, val comoEsta: String, val fatos: List<String>)
+
+    /** O que o jogo sabe de uma pessoa, pra tela de perfil. */
+    fun perfil(mundoId: String, nome: String): Perfil {
+        val mundo = _mundos.value.firstOrNull { it.id == mundoId }
+        val primeiro = nome.split(' ').first()
+        val p = RoleplayRepository.personagens.value.firstOrNull {
+            mundo != null && it.id in mundo.elenco && it.nome.split(' ').first().equals(primeiro, ignoreCase = true)
+        }
+        val mem = _memorias.value[mundoId]
+        val linha = mem?.personagens.orEmpty().firstOrNull { it.contains(primeiro, ignoreCase = true) }
+        val rel = _estados.value[mundoId]?.relacoes.orEmpty().firstOrNull { it.contains(primeiro, ignoreCase = true) }
+        val m = rel?.let { Regex("^(.+?)\\s*[:—–-]?\\s*(\\d{1,3})\\b\\s*[:—–-]?\\s*(.*)$").find(it.trim()) }
+        val sobre = linha?.substringAfter(" — ", linha)?.trim()
+            ?: p?.persona?.let { RoleplayRepository.primeiraFrase(it) ?: it.take(240) }.orEmpty()
+        val fatos = mem?.fatos.orEmpty().filter { it.contains(primeiro, ignoreCase = true) }.take(5)
+        return Perfil(nome, sobre, m?.groupValues?.get(2)?.toIntOrNull(), m?.groupValues?.get(3)?.trim().orEmpty(), fatos)
     }
 
     fun enviarEmail(mundoId: String, para: String, assunto: String, corpo: String) {
@@ -731,19 +988,6 @@ object MundoRepository {
         if (c.notas == texto) return
         _celulares.update { it + (mundoId to c.copy(notas = texto)) }
         gravar()
-    }
-
-    private val CONTA = Regex("conta|banco|corrente|principal|nubank|inter|cart[aã]o", RegexOption.IGNORE_CASE)
-    private val VALOR = Regex("(?:R\\$\\s*)?\\d{1,3}(?:\\.\\d{3})+(?:,\\d{1,2})?|(?:R\\$\\s*)?\\d+(?:,\\d{1,2})?")
-
-    private fun valorEmReais(x: String): Double? =
-        x.replace("R$", "").trim().replace(".", "").replace(',', '.').toDoubleOrNull()
-
-    private fun emReais(v: Double): String {
-        val f = java.text.NumberFormat.getNumberInstance(java.util.Locale("pt", "BR"))
-        f.minimumFractionDigits = if (v % 1.0 == 0.0) 0 else 2
-        f.maximumFractionDigits = 2
-        return "R$ " + f.format(v)
     }
 
     /** Quem é essa pessoa, pelo que o mundo sabe dela. */
@@ -784,7 +1028,8 @@ object MundoRepository {
                 append("uma por linha. Gírias e abreviações se forem do seu jeito; emoji só se combinar com você.")
                 append("\n- Nada de narração, aspas, ações entre asteriscos ou seu nome antes da mensagem.")
                 append("\n- Se estiver ocupado(a), sem vontade, ou se for algo que você deixaria no vácuo, responda só [visualizou].")
-                append("\n- Se o usuário mandou um Pix (💸), reaja de forma natural.")
+                append("\n- Se o usuário mandou um Pix (💸) ou uma foto (📷), reaja de forma natural.")
+                append("\n- Se fizer sentido mandar uma foto, escreva numa linha só: [foto: o que aparece nela].")
             }
             append("\n- Português do Brasil, sem palavras em inglês soltas.")
         }
@@ -821,7 +1066,7 @@ object MundoRepository {
                 .map { it.trim().removePrefix("$contato:").trim().trim('"', '“', '”').trim() }
                 .filter { it.isNotBlank() && !it.startsWith("*") }
                 .take(4)
-            if (linhas.isEmpty() || linhas.first().startsWith("[")) {
+            if (linhas.isEmpty() || (linhas.first().startsWith("[") && !linhas.first().startsWith("[foto", ignoreCase = true))) {
                 _digitando.update { it - k }
                 return@launch
             }
@@ -831,7 +1076,13 @@ object MundoRepository {
                     kotlinx.coroutines.delay((600L + l.length * 35L).coerceAtMost(3500))
                 }
                 _digitando.update { it - k }
-                registrarMsg(mundoId, contato, MsgCel(false, l, _estados.value[mundoId]?.hora.orEmpty()), naoLida = true)
+                val hora = _estados.value[mundoId]?.hora.orEmpty()
+                val foto = Regex("^\\[foto:\\s*(.+?)\\]$", RegexOption.IGNORE_CASE).find(l)?.groupValues?.get(1)
+                if (foto != null) {
+                    val f = Foto(novaId(), foto, hora, "", deQuem = contato)
+                    _celulares.update { m -> m + (mundoId to celular(mundoId).let { it.copy(fotos = it.fotos + f) }) }
+                }
+                registrarMsg(mundoId, contato, MsgCel(false, if (foto != null) "📷 Foto: $foto" else l, hora), naoLida = true)
                 gravar()
             }
         }
@@ -1211,7 +1462,11 @@ object MundoRepository {
         if (t.isEmpty()) return
         lerEstado(t)?.let { novo ->
             val junto = novo.sobre(_estados.value[mundoId] ?: Estado())
-            _estados.update { it + (mundoId to atualizarBaterias(mundoId, junto)) }
+            _estados.update { it + (mundoId to sincronizarDinheiro(mundoId, novo, atualizarBaterias(mundoId, junto))) }
+            novo.fotos.forEach { d ->
+                val foto = Foto(novaId(), d, novo.hora.ifBlank { junto.hora }, lugarCurto(junto.local))
+                _celulares.update { m -> m + (mundoId to celular(mundoId).let { it.copy(fotos = it.fotos + foto) }) }
+            }
             novo.mensagens.forEach { linha ->
                 lerMensagem(linha)?.let { (nome, msg) -> registrarMsg(mundoId, nome, MsgCel(false, msg, novo.hora), naoLida = true) }
             }
@@ -1261,7 +1516,7 @@ object MundoRepository {
                 "rela[cç][oõ]es" to "relacoes", "objetivos" to "objetivos", "teste" to "teste",
                 "a[cç][oõ]es" to "acoes", "agenda" to "agenda", "mensagens" to "mensagens",
                 "trabalho" to "trabalho", "posses" to "posses", "conquistas?" to "conquistas",
-                "e-?mails?" to "emails",
+                "e-?mails?" to "emails", "movimentos?" to "movimentos", "fotos?" to "fotos",
             ),
         )
         if (p.isEmpty()) return null
@@ -1283,6 +1538,9 @@ object MundoRepository {
             trabalho = v("trabalho"),
             posses = if ("posses" in p) l("posses") else null,
             conquistas = l("conquistas").take(2),
+            movimentos = p["movimentos"].orEmpty().split(';', '\n').map { it.trim().trimStart('•', ' ') }
+                .filter { it.isNotBlank() && it != "-" && Regex("\\d").containsMatchIn(it) }.take(8),
+            fotos = l("fotos").take(3),
             emails = p["emails"].orEmpty().lines().map { it.trim().trimStart('-', '•', ' ') }
                 .filter { it.isNotBlank() && it != "-" && it.contains("—") }.take(3),
             mensagens = p["mensagens"].orEmpty().lines().map { it.trim() }
@@ -1320,9 +1578,20 @@ object MundoRepository {
             antes.bens.filter { chave(it) !in d }.forEach { saida += "− " + it.substringBefore(" — ") }
         }
         if (antes.trabalho.isBlank() && depois.trabalho.isNotBlank()) saida += "+ Trabalho: " + depois.trabalho.substringBefore(" — ")
-        val da = antes.dinheiro.filter { it.isDigit() }
-        val dd = depois.dinheiro.filter { it.isDigit() }
-        if (da.isNotEmpty() && dd.isNotEmpty() && da != dd) saida += "Dinheiro ${antes.dinheiro} → ${depois.dinheiro}"
+        if (depois.movimentos.isNotEmpty()) {
+            depois.movimentos.forEach { m ->
+                val v = centavosDe(m) ?: return@forEach
+                val t = m.trim()
+                val entrada = t.startsWith("+")
+                val desc = t.trimStart('+', '-', '−', ' ').replace(Regex("^R\\$\\s*"), "").replace(Regex("^[\\d.,]+\\s*"), "")
+                    .trim().trimStart('—', '-', ':', ' ').substringBefore(" (")
+                saida += (if (entrada) "+ " else "− ") + emReais(v) + (if (desc.isNotBlank()) " · " + desc.take(28) else "")
+            }
+        } else {
+            val da = antes.dinheiro.filter { it.isDigit() }
+            val dd = depois.dinheiro.filter { it.isDigit() }
+            if (da.isNotEmpty() && dd.isNotEmpty() && da != dd) saida += "Dinheiro ${antes.dinheiro.substringBefore(';')} → ${depois.dinheiro.substringBefore(';')}"
+        }
         val ea = antes.energia
         val ed = depois.energia
         if (ea != null && ed != null && kotlin.math.abs(ed - ea) >= 5) saida += "Energia " + (if (ed > ea) "↑" else "↓") + kotlin.math.abs(ed - ea)
@@ -1430,12 +1699,13 @@ object MundoRepository {
                 append("\n- Ao FINAL de cada narração, escreva o bloco de estado abaixo, completo e atualizado. Só ")
                 append("mude o que mudou de verdade na cena (gastou dinheiro, pegou ou perdeu algo, a hora andou, ")
                 append("alguém passou a gostar mais ou menos do usuário, um objetivo surgiu ou foi cumprido).")
-                append("\n- O que o usuário diz que fez com dinheiro ou itens É CANON e entra no estado na hora, com o ")
-                append("valor exato: transferiu, sacou, recebeu, pagou, fez Pix, comprou, vendeu, ganhou, guardou. Ex.: ")
-                append("«transferi R$100 da poupança pra conta principal» → a conta principal sobe R$100 e a poupança cai R$100. ")
-                append("Se ele tiver mais de um lugar com dinheiro, liste cada um em «dinheiro» (ex.: R$34 na carteira; ")
-                append("R$1.250 na conta principal; R$400 na poupança). Faça a conta certa; nunca repita o saldo antigo ")
-                append("quando houve movimentação. Se ele não tiver o valor, a operação falha e a narração mostra isso.")
+                append("\n- Dinheiro: o APP controla os saldos, exatos, em centavos. Você NÃO faz conta de saldo: copie ")
+                append("«dinheiro» do estado atual e liste em «movimentos» cada entrada ou saída deste turno, com valor ")
+                append("exato e o que foi (ex.: -38,00 Spaghetti e Coca no Student Union; +1.200,00 Salário do café; ")
+                append("-12,50 Ônibus (Carteira)). Preços realistas e exatos (R$ 12,90, nunca «uns 13»). Pagamento em ")
+                append("dinheiro vivo leva «(Carteira)». Transferência entre contas dele = dois movimentos (sai de uma, ")
+                append("entra na outra, com o nome de cada conta). Se ele não tiver saldo, a compra falha na cena.")
+                append("\n- Fotos: quando o usuário tirar uma foto (ou receber uma), escreva em «fotos» o que aparece nela.")
                 append("\n- Inventário: mantenha o MESMO nome do item de um turno pro outro; o estado dele vai entre ")
                 append("parênteses e pode mudar (ex.: celular (7%, carregando)). Nunca liste o mesmo item duas vezes.")
                 append("\n- Baterias: celular, notebook, powerbank e afins têm a carga entre parênteses (ex.: celular (42%, ")
@@ -1485,7 +1755,7 @@ object MundoRepository {
                 append("vezes nem responde). Não invente mensagens toda hora; só quando fizer sentido.")
                 append("\n\nFormato do bloco (sempre no fim, depois da narração):")
                 append("\n<estado>\nlocal: lugar exato\nhora: dia da semana e hora (ex.: terça, 14:52)")
-                append("\nclima: tempo e temperatura\ndinheiro: quanto o usuário tem (cada conta/lugar separado por ;)\nenergia: 0-100")
+                append("\nclima: tempo e temperatura\ndinheiro: copie do estado atual\nmovimentos: -38,00 o que foi; +100,00 o que foi (ou -)\nfotos: o que aparece na foto (ou -)\nenergia: 0-100")
                 append("\nhumor: uma palavra ou duas\ninventario: item; item; item")
                 append("\nrelacoes: Nome 0-100 como está; Nome 0-100 como está")
                 append("\nobjetivos: objetivo; objetivo\nteste: Habilidade — N/20 — resultado (ou -)")
@@ -1655,9 +1925,9 @@ object MundoRepository {
         if (jogo) {
             val ultima = falas.lastOrNull()?.takeIf { it.doUsuario }?.texto.orEmpty().lowercase()
             if (MEXE_DINHEIRO.containsMatchIn(ultima)) {
-                partes += "O usuário mexeu em dinheiro nesta jogada. Faça a conta com o valor exato que ele disse e " +
-                    "atualize «dinheiro» no estado (cada conta/lugar separado), mostrando o saldo novo. Não repita o saldo de antes." +
-                    (if (justo) " Modo justo: confira com o saldo do estado; dinheiro que não existe ali não aparece." else "")
+                partes += "O usuário mexeu em dinheiro nesta jogada. Liste em «movimentos» cada entrada/saída com o valor " +
+                    "exato (o app atualiza o saldo). Não mexa em «dinheiro»." +
+                    (if (justo) " Modo justo: só pode gastar o que o saldo do estado tem; se não der, a compra falha." else "")
             }
             partes += "Termine com o bloco <estado> completo."
         }

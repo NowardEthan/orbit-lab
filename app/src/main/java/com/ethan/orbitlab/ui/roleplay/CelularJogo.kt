@@ -3,23 +3,26 @@ package com.ethan.orbitlab.ui.roleplay
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
-import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -37,20 +40,36 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AccountBalance
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CalendarMonth
-import androidx.compose.material.icons.rounded.ChatBubble
+import androidx.compose.material.icons.rounded.Chat
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Contacts
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Mail
 import androidx.compose.material.icons.rounded.Map
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.rounded.PowerSettingsNew
-import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SignalCellularAlt
+import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -74,6 +93,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -86,20 +107,55 @@ private sealed interface TelaCel {
     data object Inicio : TelaCel
     data object Mensagens : TelaCel
     data class Conversa(val contato: String) : TelaCel
+    data object Contatos : TelaCel
+    data class Perfil(val nome: String) : TelaCel
     data object Emails : TelaCel
     data class LerEmail(val id: String) : TelaCel
     data class Escrever(val para: String = "", val assunto: String = "") : TelaCel
     data object Banco : TelaCel
+    data class Pix(val contato: String? = null) : TelaCel
+    data object Transferir : TelaCel
+    data object AjustarSaldo : TelaCel
     data object Agenda : TelaCel
     data object Notas : TelaCel
     data object Mapa : TelaCel
+    data object Galeria : TelaCel
+    data class VerFoto(val id: String) : TelaCel
+    data object Ajustes : TelaCel
 }
 
 private val Coral = Color(0xFFE8968A)
+private val TintaEscura = Color(0xFF111112)
+
+/** Papéis de parede: nome e degradê. */
+private val PAPEIS = listOf(
+    "Grafite" to listOf(Color(0xFF1C1E24), Color(0xFF0B0C0F)),
+    "Noite" to listOf(Color(0xFF1C2747), Color(0xFF0A0C15)),
+    "Âmbar" to listOf(Color(0xFF3B2B1B), Color(0xFF0F0C0A)),
+    "Musgo" to listOf(Color(0xFF1F3128), Color(0xFF0A0F0C)),
+    "Vinho" to listOf(Color(0xFF3A1B2C), Color(0xFF0E0A0D)),
+    "Aurora" to listOf(Color(0xFF2B2050), Color(0xFF10363A)),
+)
+
+/** Um app: nome, ícone, cor do ícone (quando colorido) e a tela. */
+private data class App(val nome: String, val icone: ImageVector, val cores: List<Color>, val tela: TelaCel)
+
+private val APPS = listOf(
+    App("Mensagens", Icons.Rounded.Chat, listOf(Color(0xFF4FB07A), Color(0xFF2E7A50)), TelaCel.Mensagens),
+    App("E-mail", Icons.Rounded.Mail, listOf(Color(0xFF5B8FD9), Color(0xFF2F5C9E)), TelaCel.Emails),
+    App("Banco", Icons.Rounded.AccountBalance, listOf(Color(0xFF8A6AE0), Color(0xFF4E3699)), TelaCel.Banco),
+    App("Contatos", Icons.Rounded.Contacts, listOf(Color(0xFF8C98A8), Color(0xFF55606E)), TelaCel.Contatos),
+    App("Galeria", Icons.Rounded.PhotoLibrary, listOf(Color(0xFFE0896A), Color(0xFFB0476E)), TelaCel.Galeria),
+    App("Agenda", Icons.Rounded.CalendarMonth, listOf(Color(0xFFE07A6A), Color(0xFFA9423A)), TelaCel.Agenda),
+    App("Notas", Icons.Rounded.EditNote, listOf(Color(0xFFE8C25A), Color(0xFFB58A26)), TelaCel.Notas),
+    App("Mapa", Icons.Rounded.Map, listOf(Color(0xFF52B5A6), Color(0xFF2A7A70)), TelaCel.Mapa),
+    App("Ajustes", Icons.Rounded.Settings, listOf(Color(0xFF7A7F88), Color(0xFF474B52)), TelaCel.Ajustes),
+)
 
 /**
- * O celular do personagem, em tela cheia: apps de verdade (Mensagens, E-mail, Banco, Agenda,
- * Notas, Mapa). Mensagens e e-mails vão direto pra pessoa, que responde sem o narrador.
+ * O celular do personagem, em tela cheia, com apps de verdade. Mensagens e e-mails vão direto
+ * pra pessoa (sem narrador); o banco tem saldo exato e extrato; dá pra ver perfis, fotos e
+ * personalizar o papel de parede e os ícones.
  */
 @Composable
 internal fun CelularJogo(
@@ -109,6 +165,7 @@ internal fun CelularJogo(
     contatos: List<String>,
     lugares: List<String>,
     bateria: MundoRepository.Bateria?,
+    justo: Boolean,
     inicial: String?,
     podeJogar: Boolean,
     onIr: (String) -> Unit,
@@ -116,11 +173,15 @@ internal fun CelularJogo(
 ) {
     var tela by remember { mutableStateOf<TelaCel>(if (inicial.isNullOrBlank()) TelaCel.Inicio else TelaCel.Conversa(inicial)) }
     val semBateria = bateria != null && bateria.inteiro <= 0
+    val ap = celular.aparencia
     val voltar: () -> Unit = {
         tela = when (val t = tela) {
             TelaCel.Inicio -> { onFechar(); TelaCel.Inicio }
             is TelaCel.Conversa -> TelaCel.Mensagens
+            is TelaCel.Perfil -> TelaCel.Contatos
             is TelaCel.LerEmail, is TelaCel.Escrever -> TelaCel.Emails
+            is TelaCel.Pix, TelaCel.Transferir, TelaCel.AjustarSaldo -> TelaCel.Banco
+            is TelaCel.VerFoto -> TelaCel.Galeria
             else -> TelaCel.Inicio
         }
     }
@@ -130,7 +191,6 @@ internal fun CelularJogo(
         Modifier
             .fillMaxSize()
             .background(Color(0xFF0B0C0F))
-            // Segura os toques: nada atravessa pro chat de baixo.
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
     ) {
         Column(Modifier.fillMaxSize().imePadding().navigationBarsPadding()) {
@@ -142,11 +202,10 @@ internal fun CelularJogo(
                     AnimatedContent(
                         targetState = tela,
                         transitionSpec = {
-                            val entrandoNoApp = targetState !is TelaCel.Inicio
-                            if (entrandoNoApp) {
-                                (fadeIn(tween(220)) + scaleIn(tween(240), initialScale = 0.94f)) togetherWith fadeOut(tween(160))
+                            if (targetState !is TelaCel.Inicio) {
+                                (fadeIn(tween(220)) + scaleIn(tween(240), initialScale = 0.94f)) togetherWith fadeOut(tween(150))
                             } else {
-                                fadeIn(tween(200)) togetherWith (fadeOut(tween(160)) + slideOutHorizontally(tween(200)) { it / 6 })
+                                fadeIn(tween(200)) togetherWith (fadeOut(tween(150)) + slideOutHorizontally(tween(200)) { it / 6 })
                             }
                         },
                         label = "celular",
@@ -154,7 +213,18 @@ internal fun CelularJogo(
                         when (t) {
                             TelaCel.Inicio -> InicioCelular(estado, celular) { tela = it }
                             TelaCel.Mensagens -> AppMensagens(celular, contatos, onVoltar = voltar) { tela = TelaCel.Conversa(it) }
-                            is TelaCel.Conversa -> AppConversa(mundoId, t.contato, celular, onVoltar = voltar)
+                            is TelaCel.Conversa -> AppConversa(
+                                mundoId, t.contato, celular, onVoltar = voltar,
+                                onPerfil = { tela = TelaCel.Perfil(t.contato) },
+                                onPix = { tela = TelaCel.Pix(t.contato) },
+                            )
+                            TelaCel.Contatos -> AppContatos(contatos, onVoltar = voltar) { tela = TelaCel.Perfil(it) }
+                            is TelaCel.Perfil -> AppPerfil(
+                                mundoId, t.nome, celular, onVoltar = voltar,
+                                onMensagem = { tela = TelaCel.Conversa(t.nome) },
+                                onPix = { tela = TelaCel.Pix(t.nome) },
+                                onEmail = { tela = TelaCel.Escrever(t.nome) },
+                            )
                             TelaCel.Emails -> AppEmails(celular, onVoltar = voltar, onLer = { tela = TelaCel.LerEmail(it) }, onEscrever = { tela = TelaCel.Escrever() })
                             is TelaCel.LerEmail -> AppLerEmail(mundoId, celular.emails.firstOrNull { it.id == t.id }, onVoltar = voltar) { para, assunto ->
                                 tela = TelaCel.Escrever(para, assunto)
@@ -163,29 +233,35 @@ internal fun CelularJogo(
                                 MundoRepository.enviarEmail(mundoId, para, assunto, corpo)
                                 tela = TelaCel.Emails
                             }
-                            TelaCel.Banco -> AppBanco(mundoId, estado, contatos, onVoltar = voltar)
+                            TelaCel.Banco -> AppBanco(
+                                mundoId, celular, justo, nomeDono = ap.nomeDono, onVoltar = voltar,
+                                onPix = { tela = TelaCel.Pix() },
+                                onTransferir = { tela = TelaCel.Transferir },
+                                onAjustar = { tela = TelaCel.AjustarSaldo },
+                            )
+                            is TelaCel.Pix -> AppPix(mundoId, celular, contatos, t.contato, onVoltar = voltar)
+                            TelaCel.Transferir -> AppTransferir(mundoId, celular, onVoltar = voltar)
+                            TelaCel.AjustarSaldo -> AppAjustarSaldo(mundoId, celular, onVoltar = voltar)
                             TelaCel.Agenda -> AppAgenda(estado, onVoltar = voltar)
                             TelaCel.Notas -> AppNotas(mundoId, celular.notas, onVoltar = voltar)
                             TelaCel.Mapa -> AppMapa(estado, lugares, podeJogar, onVoltar = voltar) { onIr(it); onFechar() }
+                            TelaCel.Galeria -> AppGaleria(mundoId, celular, onVoltar = voltar) { tela = TelaCel.VerFoto(it) }
+                            is TelaCel.VerFoto -> AppVerFoto(mundoId, celular.fotos.firstOrNull { it.id == t.id }, contatos, onVoltar = voltar) {
+                                tela = TelaCel.Galeria
+                            }
+                            TelaCel.Ajustes -> AppAjustes(mundoId, ap, onVoltar = voltar)
                         }
                     }
                 }
             }
-            // Barra de gesto: toque pra guardar o celular.
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .orbitPressable(onClick = onFechar)
+                    .orbitPressable(onClick = { if (tela == TelaCel.Inicio || semBateria) onFechar() else tela = TelaCel.Inicio })
                     .padding(vertical = 12.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    Modifier
-                        .width(110.dp)
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(99.dp))
-                        .background(OrbitTokens.textMidN),
-                )
+                Box(Modifier.width(110.dp).height(4.dp).clip(RoundedCornerShape(99.dp)).background(OrbitTokens.textMidN))
             }
         }
     }
@@ -199,19 +275,18 @@ private fun horaCurta(hora: String): String =
 @Composable
 private fun BarraDoCelular(hora: String, bateria: MundoRepository.Bateria?) {
     Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 22.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(horaCurta(hora), color = OrbitTokens.textHiN, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        Icon(Icons.Rounded.SignalCellularAlt, contentDescription = null, tint = OrbitTokens.textHiN, modifier = Modifier.size(14.dp))
+        Spacer(Modifier.width(4.dp))
+        Icon(Icons.Rounded.Wifi, contentDescription = null, tint = OrbitTokens.textHiN, modifier = Modifier.size(14.dp))
+        Spacer(Modifier.width(8.dp))
         if (bateria != null) {
+            val baixa = bateria.inteiro <= 15 && !bateria.carregando
             if (bateria.carregando) Icon(Icons.Rounded.Bolt, contentDescription = "Carregando", tint = Perola, modifier = Modifier.size(13.dp))
-            Text(
-                "${bateria.inteiro}%",
-                color = if (bateria.inteiro <= 15 && !bateria.carregando) Coral else OrbitTokens.textHiN,
-                fontSize = 12.sp,
-            )
+            Text("${bateria.inteiro}%", color = if (baixa) Coral else OrbitTokens.textHiN, fontSize = 12.sp)
             Spacer(Modifier.width(5.dp))
             Box(
                 Modifier
@@ -226,7 +301,7 @@ private fun BarraDoCelular(hora: String, bateria: MundoRepository.Bateria?) {
                         .fillMaxWidth(bateria.inteiro / 100f)
                         .height(7.dp)
                         .clip(RoundedCornerShape(2.dp))
-                        .background(if (bateria.inteiro <= 15 && !bateria.carregando) Coral else OrbitTokens.textHiN),
+                        .background(if (baixa) Coral else OrbitTokens.textHiN),
                 )
             }
         }
@@ -235,11 +310,7 @@ private fun BarraDoCelular(hora: String, bateria: MundoRepository.Bateria?) {
 
 @Composable
 private fun TelaSemBateria() {
-    Column(
-        Modifier.fillMaxSize(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
+    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Icon(Icons.Rounded.PowerSettingsNew, contentDescription = null, tint = OrbitTokens.textLowN, modifier = Modifier.size(40.dp))
         Spacer(Modifier.height(14.dp))
         Text("Sem bateria", color = OrbitTokens.textMidN, fontSize = 16.sp)
@@ -248,6 +319,7 @@ private fun TelaSemBateria() {
             "Coloque pra carregar (painel → Vida → toque no celular) e deixe o tempo passar.",
             color = OrbitTokens.textLowN,
             fontSize = 13.sp,
+            textAlign = TextAlign.Center,
             modifier = Modifier.padding(horizontal = 40.dp),
         )
     }
@@ -257,87 +329,98 @@ private fun TelaSemBateria() {
 
 @Composable
 private fun InicioCelular(estado: MundoRepository.Estado, celular: MundoRepository.Celular, abrir: (TelaCel) -> Unit) {
+    val ap = celular.aparencia
+    val papel = PAPEIS.getOrElse(ap.papel) { PAPEIS[0] }.second
     Column(
         Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(Color(0xFF1A1C22), Color(0xFF0B0C0F))))
-            .padding(horizontal = 26.dp),
+            .background(Brush.verticalGradient(papel))
+            .padding(horizontal = 22.dp),
     ) {
-        Spacer(Modifier.height(36.dp))
-        Text(horaCurta(estado.hora), color = OrbitTokens.textHiN, fontSize = 64.sp, fontWeight = FontWeight.Light)
+        Spacer(Modifier.height(30.dp))
+        Text(horaCurta(estado.hora), color = OrbitTokens.textHiN, fontSize = 68.sp, fontWeight = FontWeight.Light)
+        val dia = estado.hora.substringBefore(',').takeIf { estado.hora.contains(',') }?.trim()?.replaceFirstChar { it.uppercase() }
         Text(
-            estado.hora.substringBefore(',').takeIf { it != estado.hora }?.trim()?.replaceFirstChar { it.uppercase() }
-                ?: estado.clima.ifBlank { " " },
+            listOfNotNull(dia, estado.clima.takeIf { it.isNotBlank() }).joinToString(" · ").ifBlank { " " },
             color = OrbitTokens.textMidN,
-            fontSize = 15.sp,
+            fontSize = 14.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
-        if (estado.clima.isNotBlank() && estado.hora.contains(',')) {
-            Text(estado.clima, color = OrbitTokens.textLowN, fontSize = 13.sp)
+        // Widget: próximo compromisso.
+        MundoRepository.proximoCompromisso(estado)?.let { c ->
+            Spacer(Modifier.height(18.dp))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color.White.copy(alpha = 0.06f))
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.CalendarMonth, contentDescription = null, tint = OrbitTokens.textMidN, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(c, color = OrbitTokens.textHiN, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
-        Spacer(Modifier.height(40.dp))
-        val apps = listOf(
-            Triple("Mensagens", Icons.Rounded.ChatBubble, TelaCel.Mensagens) to celular.mensagensNaoLidas,
-            Triple("E-mail", Icons.Rounded.Mail, TelaCel.Emails) to celular.emailsNaoLidos,
-            Triple("Banco", Icons.Rounded.AccountBalance, TelaCel.Banco) to 0,
-            Triple("Agenda", Icons.Rounded.CalendarMonth, TelaCel.Agenda) to estado.compromissos.size.coerceAtMost(0),
-            Triple("Notas", Icons.Rounded.EditNote, TelaCel.Notas) to 0,
-            Triple("Mapa", Icons.Rounded.Map, TelaCel.Mapa) to 0,
-        )
-        apps.chunked(3).forEach { linha ->
-            Row(Modifier.fillMaxWidth().padding(bottom = 22.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                linha.forEach { (app, badge) -> IconeApp(app.first, app.second, badge) { abrir(app.third) } }
+        Spacer(Modifier.height(30.dp))
+        APPS.chunked(4).forEach { linha ->
+            Row(Modifier.fillMaxWidth().padding(bottom = 20.dp)) {
+                linha.forEach { app ->
+                    val badge = when (app.tela) {
+                        TelaCel.Mensagens -> celular.mensagensNaoLidas
+                        TelaCel.Emails -> celular.emailsNaoLidos
+                        else -> 0
+                    }
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        IconeApp(app, ap.coloridos, badge) { abrir(app.tela) }
+                    }
+                }
+                repeat(4 - linha.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }
 }
 
 @Composable
-private fun IconeApp(nome: String, icone: ImageVector, badge: Int, onClick: () -> Unit) {
-    Column(Modifier.width(84.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+private fun IconeApp(app: App, colorido: Boolean, badge: Int, onClick: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box {
             Box(
                 Modifier
-                    .size(62.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(OrbitTokens.graphiteRaised)
-                    .border(1.dp, OrbitTokens.graphiteHair, RoundedCornerShape(18.dp))
+                    .size(58.dp)
+                    .clip(RoundedCornerShape(17.dp))
+                    .background(if (colorido) Brush.linearGradient(app.cores) else SolidColor(OrbitTokens.graphiteRaised))
+                    .then(if (colorido) Modifier else Modifier.border(1.dp, OrbitTokens.graphiteHair, RoundedCornerShape(17.dp)))
                     .orbitPressable(onClick = onClick),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(icone, contentDescription = null, tint = Perola, modifier = Modifier.size(28.dp))
+                Icon(app.icone, contentDescription = null, tint = if (colorido) Color.White else Perola, modifier = Modifier.size(27.dp))
             }
             if (badge > 0) {
                 Box(
-                    Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(top = 0.dp)
-                        .size(20.dp)
-                        .clip(CircleShape)
-                        .background(Coral),
+                    Modifier.align(Alignment.TopEnd).size(20.dp).clip(CircleShape).background(Coral),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(if (badge > 9) "9+" else "$badge", color = Color(0xFF111112), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text(if (badge > 9) "9+" else "$badge", color = TintaEscura, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
         Spacer(Modifier.height(6.dp))
-        Text(nome, color = OrbitTokens.textHiN, fontSize = 12.sp)
+        Text(app.nome, color = OrbitTokens.textHiN, fontSize = 11.sp, maxLines = 1)
     }
 }
 
 @Composable
 private fun TopoApp(titulo: String, onVoltar: () -> Unit, sub: String? = null, acao: (@Composable () -> Unit)? = null) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         IconButton(onClick = onVoltar) {
             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Voltar", tint = OrbitTokens.textHiN)
         }
         Column(Modifier.weight(1f)) {
-            Text(titulo, color = OrbitTokens.textHiN, fontSize = 18.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (titulo.isNotBlank()) {
+                Text(titulo, color = OrbitTokens.textHiN, fontSize = 18.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
             if (sub != null) Text(sub, color = Perola, fontSize = 12.sp)
         }
         acao?.invoke()
@@ -351,8 +434,8 @@ private fun AppMensagens(celular: MundoRepository.Celular, contatos: List<String
     var novo by remember { mutableStateOf("") }
     Column(Modifier.fillMaxSize()) {
         TopoApp("Mensagens", onVoltar)
+        val ordem = contatos.sortedByDescending { c -> celular.conversas[c]?.size ?: 0 }
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 16.dp)) {
-            val ordem = contatos.sortedByDescending { c -> celular.conversas[c]?.size ?: 0 }
             if (ordem.isEmpty()) {
                 item {
                     Text(
@@ -374,7 +457,7 @@ private fun AppMensagens(celular: MundoRepository.Celular, contatos: List<String
                         .padding(vertical = 10.dp, horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    MonogramaPersonagem(nome, tamanho = 44)
+                    MonogramaPersonagem(nome, tamanho = 46)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -384,21 +467,25 @@ private fun AppMensagens(celular: MundoRepository.Celular, contatos: List<String
                                 fontSize = 15.sp,
                                 fontWeight = if (nl > 0) FontWeight.SemiBold else FontWeight.Normal,
                                 modifier = Modifier.weight(1f),
+                                maxLines = 1,
                             )
-                            ultima?.hora?.let { Text(horaCurta(it), color = OrbitTokens.textLowN, fontSize = 11.sp) }
+                            ultima?.hora?.let { Text(horaCurta(it), color = if (nl > 0) Perola else OrbitTokens.textLowN, fontSize = 11.sp) }
                         }
-                        Text(
-                            ultima?.let { (if (it.deMim) "Você: " else "") + it.texto } ?: "Toque pra conversar",
-                            color = if (nl > 0) OrbitTokens.textHiN else OrbitTokens.textLowN,
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    if (nl > 0) {
-                        Spacer(Modifier.width(8.dp))
-                        Box(Modifier.size(20.dp).clip(CircleShape).background(Perola), contentAlignment = Alignment.Center) {
-                            Text("$nl", color = Color(0xFF111112), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                ultima?.let { (if (it.deMim) "Você: " else "") + it.texto } ?: "Toque pra conversar",
+                                color = if (nl > 0) OrbitTokens.textHiN else OrbitTokens.textLowN,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (nl > 0) {
+                                Spacer(Modifier.width(8.dp))
+                                Box(Modifier.size(20.dp).clip(CircleShape).background(Perola), contentAlignment = Alignment.Center) {
+                                    Text("$nl", color = TintaEscura, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
                         }
                     }
                 }
@@ -412,11 +499,20 @@ private fun AppMensagens(celular: MundoRepository.Celular, contatos: List<String
 }
 
 @Composable
-private fun AppConversa(mundoId: String, contato: String, celular: MundoRepository.Celular, onVoltar: () -> Unit) {
+private fun AppConversa(
+    mundoId: String,
+    contato: String,
+    celular: MundoRepository.Celular,
+    onVoltar: () -> Unit,
+    onPerfil: () -> Unit,
+    onPix: () -> Unit,
+) {
     val msgs = celular.conversas.entries.firstOrNull { it.key.equals(contato, ignoreCase = true) }?.value.orEmpty()
     val digitando by MundoRepository.digitando.collectAsState()
     val escrevendo = "$mundoId|$contato" in digitando
     var texto by remember { mutableStateOf("") }
+    var anexo by remember { mutableStateOf(false) }
+    var escolherFoto by remember { mutableStateOf(false) }
     val lista = rememberLazyListState()
     LaunchedEffect(msgs.size) { MundoRepository.marcarLidas(mundoId, contato) }
     LaunchedEffect(msgs.size, escrevendo) {
@@ -428,12 +524,19 @@ private fun AppConversa(mundoId: String, contato: String, celular: MundoReposito
             IconButton(onClick = onVoltar) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Voltar", tint = OrbitTokens.textHiN)
             }
-            MonogramaPersonagem(contato, tamanho = 36)
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text(contato, color = OrbitTokens.textHiN, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                AnimatedVisibility(visible = escrevendo) {
-                    Text("digitando…", color = Perola, fontSize = 12.sp)
+            Row(
+                Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).orbitPressable(onClick = onPerfil).padding(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                MonogramaPersonagem(contato, tamanho = 38)
+                Spacer(Modifier.width(10.dp))
+                Column {
+                    Text(contato, color = OrbitTokens.textHiN, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        if (escrevendo) "digitando…" else "toque pra ver o perfil",
+                        color = if (escrevendo) Perola else OrbitTokens.textLowN,
+                        fontSize = 12.sp,
+                    )
                 }
             }
         }
@@ -441,12 +544,12 @@ private fun AppConversa(mundoId: String, contato: String, celular: MundoReposito
             state = lista,
             modifier = Modifier.weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             if (msgs.isEmpty()) {
                 item {
                     Text(
-                        "Comece a conversa. ${contato.substringBefore(' ')} responde no tempo e no jeito dela(e).",
+                        "Comece a conversa. ${contato.substringBefore(' ')} responde no próprio tempo e jeito.",
                         color = OrbitTokens.textLowN,
                         fontSize = 13.sp,
                         modifier = Modifier.padding(vertical = 8.dp),
@@ -455,8 +558,7 @@ private fun AppConversa(mundoId: String, contato: String, celular: MundoReposito
             }
             items(msgs.size) { i ->
                 val m = msgs[i]
-                val anteriorMesmo = msgs.getOrNull(i - 1)?.deMim == m.deMim
-                BolhaCel(m, juntaComAnterior = anteriorMesmo)
+                BolhaCel(m, juntaComAnterior = msgs.getOrNull(i - 1)?.deMim == m.deMim)
             }
             if (escrevendo) {
                 item(key = "digitando") {
@@ -470,59 +572,129 @@ private fun AppConversa(mundoId: String, contato: String, celular: MundoReposito
                 }
             }
         }
-        LinhaEscrever(texto, { texto = it }, "Mensagem", habilitado = true) {
-            MundoRepository.conversarPeloCelular(mundoId, contato, texto)
-            texto = ""
+        AnimatedVisibility(visible = anexo) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                BotaoAnexo(Icons.Rounded.PhotoLibrary, "Foto") { anexo = false; escolherFoto = true }
+                BotaoAnexo(Icons.Rounded.AccountBalance, "Pix") { anexo = false; onPix() }
+            }
         }
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 6.dp)) {
+            IconButton(onClick = { anexo = !anexo }) {
+                Icon(Icons.Rounded.Add, contentDescription = "Anexar", tint = if (anexo) Perola else OrbitTokens.textMidN)
+            }
+            Box(Modifier.weight(1f)) {
+                LinhaEscrever(texto, { texto = it }, "Mensagem", habilitado = true) {
+                    MundoRepository.conversarPeloCelular(mundoId, contato, texto)
+                    texto = ""
+                }
+            }
+        }
+    }
+    if (escolherFoto) {
+        AlertDialog(
+            onDismissRequest = { escolherFoto = false },
+            containerColor = OrbitTokens.graphiteRaised,
+            title = { Text("Mandar uma foto", color = OrbitTokens.textHiN) },
+            text = {
+                if (celular.fotos.isEmpty()) {
+                    Text("Sua galeria está vazia. Tire fotos pelo app Galeria.", color = OrbitTokens.textMidN)
+                } else {
+                    LazyColumn(Modifier.heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(celular.fotos.asReversed(), key = { it.id }) { f ->
+                            Row(
+                                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).orbitPressable(onClick = {
+                                    escolherFoto = false
+                                    MundoRepository.mandarFoto(mundoId, contato, f)
+                                }),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(Modifier.size(52.dp)) { MiniFoto(f) }
+                                Spacer(Modifier.width(10.dp))
+                                Text(f.descricao, color = OrbitTokens.textHiN, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { escolherFoto = false }) { Text("Fechar", color = OrbitTokens.textHiN) } },
+        )
+    }
+}
+
+@Composable
+private fun BotaoAnexo(icone: ImageVector, texto: String, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .clip(RoundedCornerShape(99.dp))
+            .background(OrbitTokens.graphiteRaised)
+            .orbitPressable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icone, contentDescription = null, tint = Perola, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(texto, color = OrbitTokens.textHiN, fontSize = 13.sp)
     }
 }
 
 @Composable
 private fun BolhaCel(m: MundoRepository.MsgCel, juntaComAnterior: Boolean) {
     val pix = m.texto.startsWith("💸")
+    val foto = m.texto.startsWith("📷")
     val forma = RoundedCornerShape(
-        topStart = 18.dp,
-        topEnd = 18.dp,
+        topStart = 18.dp, topEnd = 18.dp,
         bottomStart = if (m.deMim) 18.dp else 6.dp,
         bottomEnd = if (m.deMim) 6.dp else 18.dp,
     )
     Box(
-        Modifier
-            .fillMaxWidth()
-            .padding(top = if (juntaComAnterior) 0.dp else 6.dp),
+        Modifier.fillMaxWidth().padding(top = if (juntaComAnterior) 0.dp else 6.dp),
         contentAlignment = if (m.deMim) Alignment.CenterEnd else Alignment.CenterStart,
     ) {
         Column(
             Modifier
                 .widthIn(max = 290.dp)
                 .clip(forma)
-                .background(
-                    when {
-                        pix -> OrbitTokens.graphiteSurf
-                        m.deMim -> Color(0xFF2E3036)
-                        else -> OrbitTokens.graphiteRaised
-                    },
-                )
+                .background(if (m.deMim) Color(0xFF2E3036) else OrbitTokens.graphiteRaised)
                 .then(if (pix) Modifier.border(1.dp, Perola.copy(alpha = 0.5f), forma) else Modifier)
-                .padding(horizontal = 13.dp, vertical = 8.dp),
+                .padding(horizontal = if (foto) 6.dp else 13.dp, vertical = if (foto) 6.dp else 8.dp),
         ) {
-            Text(m.texto, color = OrbitTokens.textHiN, fontSize = 15.sp, lineHeight = 20.sp)
+            if (foto) {
+                val desc = m.texto.removePrefix("📷").trim().removePrefix("Foto:").trim()
+                Box(Modifier.width(220.dp).aspectRatio(4f / 3f)) {
+                    MiniFoto(MundoRepository.Foto("", desc, m.hora, ""), mostrarTexto = true)
+                }
+            } else if (pix) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = Perola, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(m.texto.removePrefix("💸").trim(), color = OrbitTokens.textHiN, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                }
+            } else {
+                Text(m.texto, color = OrbitTokens.textHiN, fontSize = 15.sp, lineHeight = 20.sp)
+            }
             if (m.hora.isNotBlank()) {
-                Text(horaCurta(m.hora), color = OrbitTokens.textLowN, fontSize = 10.sp, modifier = Modifier.align(Alignment.End))
+                Text(
+                    horaCurta(m.hora),
+                    color = OrbitTokens.textLowN,
+                    fontSize = 10.sp,
+                    modifier = Modifier.align(Alignment.End).padding(end = if (foto) 6.dp else 0.dp, top = 2.dp),
+                )
             }
         }
     }
 }
 
-/** Campo de texto do celular, com botão de enviar redondo. */
+/** Campo do celular com botão de enviar redondo. */
 @Composable
-private fun LinhaEscrever(texto: String, onTexto: (String) -> Unit, dica: String, habilitado: Boolean, onEnviar: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+private fun LinhaEscrever(
+    texto: String,
+    onTexto: (String) -> Unit,
+    dica: String,
+    habilitado: Boolean,
+    teclado: KeyboardType = KeyboardType.Text,
+    onEnviar: () -> Unit,
+) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier
                 .weight(1f)
@@ -536,6 +708,7 @@ private fun LinhaEscrever(texto: String, onTexto: (String) -> Unit, dica: String
                 onValueChange = onTexto,
                 textStyle = TextStyle(color = OrbitTokens.textHiN, fontSize = 15.sp),
                 cursorBrush = SolidColor(Perola),
+                keyboardOptions = KeyboardOptions(keyboardType = teclado),
                 maxLines = 5,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -550,13 +723,113 @@ private fun LinhaEscrever(texto: String, onTexto: (String) -> Unit, dica: String
                 .orbitPressable(onClick = { if (ativo) onEnviar() }),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                Icons.AutoMirrored.Rounded.Send,
-                contentDescription = "Enviar",
-                tint = if (ativo) Color(0xFF111112) else OrbitTokens.textLowN,
-                modifier = Modifier.size(20.dp),
-            )
+            Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Enviar", tint = if (ativo) TintaEscura else OrbitTokens.textLowN, modifier = Modifier.size(20.dp))
         }
+    }
+}
+
+// ───────────── Contatos e perfil ─────────────
+
+@Composable
+private fun AppContatos(contatos: List<String>, onVoltar: () -> Unit, abrir: (String) -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        TopoApp("Contatos", onVoltar, sub = "${contatos.size} pessoas")
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 16.dp)) {
+            val grupos = contatos.sortedBy { it.lowercase() }.groupBy { it.firstOrNull()?.uppercaseChar() ?: '#' }
+            grupos.forEach { (letra, nomes) ->
+                item(key = "l$letra") {
+                    Text("$letra", color = Perola, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
+                }
+                items(nomes, key = { it }) { n ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).orbitPressable(onClick = { abrir(n) }).padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        MonogramaPersonagem(n, tamanho = 40)
+                        Spacer(Modifier.width(12.dp))
+                        Text(n, color = OrbitTokens.textHiN, fontSize = 15.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppPerfil(
+    mundoId: String,
+    nome: String,
+    celular: MundoRepository.Celular,
+    onVoltar: () -> Unit,
+    onMensagem: () -> Unit,
+    onPix: () -> Unit,
+    onEmail: () -> Unit,
+) {
+    val p = remember(nome) { MundoRepository.perfil(mundoId, nome) }
+    val fotos = celular.fotos.filter { it.deQuem.equals(nome, ignoreCase = true) }
+    Column(Modifier.fillMaxSize()) {
+        TopoApp("", onVoltar)
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            MonogramaPersonagem(nome, tamanho = 96)
+            Text(nome, color = OrbitTokens.textHiN, fontSize = 24.sp, fontFamily = FontFamily.Serif)
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                AcaoPerfil(Icons.Rounded.Chat, "Mensagem", onMensagem)
+                AcaoPerfil(Icons.Rounded.AccountBalance, "Pix", onPix)
+                AcaoPerfil(Icons.Rounded.Mail, "E-mail", onEmail)
+            }
+            if (p.relacao != null) {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row {
+                        Text("Vocês dois", color = OrbitTokens.textMidN, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                        Text("${p.relacao}/100", color = OrbitTokens.textMidN, fontSize = 13.sp)
+                    }
+                    Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(99.dp)).background(OrbitTokens.graphiteHair)) {
+                        Box(Modifier.fillMaxWidth(p.relacao.coerceIn(0, 100) / 100f).height(6.dp).clip(RoundedCornerShape(99.dp)).background(Perola))
+                    }
+                    if (p.comoEsta.isNotBlank()) Text(p.comoEsta, color = OrbitTokens.textHiN, fontSize = 14.sp)
+                }
+            }
+            if (p.sobre.isNotBlank()) {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TituloSecao("Sobre")
+                    Text(p.sobre, color = OrbitTokens.textHiN, fontSize = 14.sp, lineHeight = 21.sp)
+                }
+            }
+            if (p.fatos.isNotEmpty()) {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TituloSecao("O que você sabe")
+                    p.fatos.forEach { Text("• $it", color = OrbitTokens.textHiN, fontSize = 13.sp, lineHeight = 19.sp) }
+                }
+            }
+            if (fotos.isNotEmpty()) {
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TituloSecao("Fotos que mandou")
+                    GradeFotos(fotos.asReversed()) {}
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+        }
+    }
+}
+
+@Composable
+private fun AcaoPerfil(icone: ImageVector, texto: String, onClick: () -> Unit) {
+    Column(
+        Modifier
+            .width(86.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(OrbitTokens.graphiteRaised)
+            .orbitPressable(onClick = onClick)
+            .padding(vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(icone, contentDescription = null, tint = Perola, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.height(4.dp))
+        Text(texto, color = OrbitTokens.textHiN, fontSize = 12.sp)
     }
 }
 
@@ -565,14 +838,14 @@ private fun LinhaEscrever(texto: String, onTexto: (String) -> Unit, dica: String
 @Composable
 private fun AppEmails(celular: MundoRepository.Celular, onVoltar: () -> Unit, onLer: (String) -> Unit, onEscrever: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
-        TopoApp("E-mail", onVoltar, sub = if (celular.emailsNaoLidos > 0) "${celular.emailsNaoLidos} não lidos" else null) {
+        TopoApp("Caixa de entrada", onVoltar, sub = if (celular.emailsNaoLidos > 0) "${celular.emailsNaoLidos} não lidos" else null) {
             IconButton(onClick = onEscrever) { Icon(Icons.Rounded.Edit, contentDescription = "Escrever", tint = Perola) }
         }
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 16.dp)) {
             if (celular.emails.isEmpty()) {
                 item {
                     Text(
-                        "Caixa de entrada vazia. E-mails da faculdade, do trabalho ou de quem quer que seja chegam aqui.",
+                        "Caixa vazia. E-mails da faculdade, do trabalho ou de quem quer que seja chegam aqui.",
                         color = OrbitTokens.textMidN,
                         fontSize = 13.sp,
                         modifier = Modifier.padding(vertical = 12.dp),
@@ -588,16 +861,10 @@ private fun AppEmails(celular: MundoRepository.Celular, onVoltar: () -> Unit, on
                         .padding(vertical = 12.dp, horizontal = 4.dp),
                     verticalAlignment = Alignment.Top,
                 ) {
-                    Box(
-                        Modifier
-                            .padding(top = 6.dp)
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(if (!e.lido) Perola else Color.Transparent),
-                    )
-                    Spacer(Modifier.width(10.dp))
+                    MonogramaPersonagem(if (e.deMim) "Você" else e.contato, tamanho = 38)
+                    Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Row {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 if (e.deMim) "Para: ${e.contato}" else e.contato,
                                 color = OrbitTokens.textHiN,
@@ -607,9 +874,16 @@ private fun AppEmails(celular: MundoRepository.Celular, onVoltar: () -> Unit, on
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
-                            Text(horaCurta(e.hora), color = OrbitTokens.textLowN, fontSize = 11.sp)
+                            Text(horaCurta(e.hora), color = if (!e.lido) Perola else OrbitTokens.textLowN, fontSize = 11.sp)
                         }
-                        Text(e.assunto, color = OrbitTokens.textHiN, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            e.assunto,
+                            color = OrbitTokens.textHiN,
+                            fontSize = 13.sp,
+                            fontWeight = if (!e.lido) FontWeight.Medium else FontWeight.Normal,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                         Text(e.corpo.replace('\n', ' '), color = OrbitTokens.textLowN, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -628,20 +902,17 @@ private fun AppLerEmail(mundoId: String, e: MundoRepository.Email?, onVoltar: ()
     Column(Modifier.fillMaxSize()) {
         TopoApp("", onVoltar)
         Column(
-            Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(e.assunto, color = OrbitTokens.textHiN, fontSize = 21.sp, fontFamily = FontFamily.Serif)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                MonogramaPersonagem(if (e.deMim) "Você" else e.contato, tamanho = 36)
+                MonogramaPersonagem(if (e.deMim) "Você" else e.contato, tamanho = 38)
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(if (e.deMim) "Você" else e.contato, color = OrbitTokens.textHiN, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                     Text(
-                        (if (e.deMim) "para ${e.contato}" else "para você") + " · " + e.hora,
+                        (if (e.deMim) "para ${e.contato}" else "para mim") + " · " + e.hora,
                         color = OrbitTokens.textLowN,
                         fontSize = 12.sp,
                         maxLines = 1,
@@ -649,6 +920,7 @@ private fun AppLerEmail(mundoId: String, e: MundoRepository.Email?, onVoltar: ()
                     )
                 }
             }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(OrbitTokens.graphiteHair))
             Text(e.corpo, color = OrbitTokens.textHiN, fontSize = 15.sp, lineHeight = 23.sp)
             Spacer(Modifier.height(8.dp))
         }
@@ -663,36 +935,28 @@ private fun AppLerEmail(mundoId: String, e: MundoRepository.Email?, onVoltar: ()
 }
 
 @Composable
-private fun AppEscrever(
-    paraInicial: String,
-    assuntoInicial: String,
-    contatos: List<String>,
-    onVoltar: () -> Unit,
-    onEnviar: (String, String, String) -> Unit,
-) {
+private fun AppEscrever(paraInicial: String, assuntoInicial: String, contatos: List<String>, onVoltar: () -> Unit, onEnviar: (String, String, String) -> Unit) {
     var para by remember { mutableStateOf(paraInicial) }
     var assunto by remember { mutableStateOf(assuntoInicial) }
     var corpo by remember { mutableStateOf("") }
+    val pode = para.isNotBlank() && corpo.isNotBlank()
     Column(Modifier.fillMaxSize()) {
         TopoApp("Novo e-mail", onVoltar) {
-            TextButton(onClick = { onEnviar(para, assunto, corpo) }, enabled = para.isNotBlank() && corpo.isNotBlank()) {
-                Text("Enviar", color = if (para.isNotBlank() && corpo.isNotBlank()) Perola else OrbitTokens.textLowN)
+            TextButton(onClick = { onEnviar(para, assunto, corpo) }, enabled = pode) {
+                Text("Enviar", color = if (pode) Perola else OrbitTokens.textLowN)
             }
         }
         Column(
-            Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp),
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            CampoLinha("Para", para, { para = it })
+            CampoLinha("Para", para) { para = it }
             if (para.isBlank() && contatos.isNotEmpty()) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(vertical = 4.dp)) {
                     contatos.take(4).forEach { c -> Chip(c) { para = c } }
                 }
             }
-            CampoLinha("Assunto", assunto, { assunto = it })
+            CampoLinha("Assunto", assunto) { assunto = it }
             Spacer(Modifier.height(8.dp))
             Box(Modifier.fillMaxWidth().heightIn(min = 220.dp)) {
                 if (corpo.isEmpty()) Text("Escreva o e-mail…", color = OrbitTokens.textLowN, fontSize = 15.sp)
@@ -709,16 +973,17 @@ private fun AppEscrever(
 }
 
 @Composable
-private fun CampoLinha(rotulo: String, valor: String, onMudar: (String) -> Unit) {
+private fun CampoLinha(rotulo: String, valor: String, teclado: KeyboardType = KeyboardType.Text, onMudar: (String) -> Unit) {
     Column {
         Row(Modifier.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(rotulo, color = OrbitTokens.textLowN, fontSize = 14.sp, modifier = Modifier.width(72.dp))
+            Text(rotulo, color = OrbitTokens.textLowN, fontSize = 14.sp, modifier = Modifier.width(80.dp))
             BasicTextField(
                 value = valor,
                 onValueChange = onMudar,
                 singleLine = true,
                 textStyle = TextStyle(color = OrbitTokens.textHiN, fontSize = 15.sp),
                 cursorBrush = SolidColor(Perola),
+                keyboardOptions = KeyboardOptions(keyboardType = teclado),
                 modifier = Modifier.weight(1f),
             )
         }
@@ -728,90 +993,511 @@ private fun CampoLinha(rotulo: String, valor: String, onMudar: (String) -> Unit)
 
 // ───────────── Banco ─────────────
 
+private val RoxoBanco = listOf(Color(0xFF6B4FD0), Color(0xFF3B2A86))
+
 @Composable
-private fun AppBanco(mundoId: String, estado: MundoRepository.Estado, contatos: List<String>, onVoltar: () -> Unit) {
-    var pixPara by remember { mutableStateOf<String?>(null) }
-    var valor by remember { mutableStateOf("") }
-    var erro by remember { mutableStateOf<String?>(null) }
-    var ok by remember { mutableStateOf<String?>(null) }
-    Column(Modifier.fillMaxSize()) {
-        TopoApp("Banco", onVoltar)
-        Column(
-            Modifier
-                .weight(1f)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            val contas = estado.dinheiro.split(';').map { it.trim() }.filter { it.isNotBlank() }
-            if (contas.isEmpty()) {
-                Text("Nenhum saldo apareceu no jogo ainda.", color = OrbitTokens.textMidN, fontSize = 14.sp)
-            }
-            contas.forEach { c ->
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(Brush.linearGradient(listOf(Color(0xFF26282E), Color(0xFF17181C))))
-                        .border(1.dp, OrbitTokens.graphiteHair, RoundedCornerShape(20.dp))
-                        .padding(18.dp),
-                ) {
-                    val valorTexto = Regex("R\\$\\s*[\\d.,]+").find(c)?.value ?: c
-                    val nome = c.replace(valorTexto, "").trim().trim('(', ')', '-', '—', ' ').ifBlank { "Saldo" }
-                    Text(nome.replaceFirstChar { it.uppercase() }, color = OrbitTokens.textMidN, fontSize = 13.sp)
-                    Text(valorTexto, color = OrbitTokens.textHiN, fontSize = 28.sp, fontWeight = FontWeight.Light)
+private fun AppBanco(
+    mundoId: String,
+    celular: MundoRepository.Celular,
+    justo: Boolean,
+    nomeDono: String,
+    onVoltar: () -> Unit,
+    onPix: () -> Unit,
+    onTransferir: () -> Unit,
+    onAjustar: () -> Unit,
+) {
+    val ap = celular.aparencia
+    val esconder = ap.esconderSaldo
+    fun valor(c: Long) = if (esconder) "R$ ••••" else MundoRepository.emReais(c)
+    LazyColumn(Modifier.fillMaxSize()) {
+        item {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(Brush.verticalGradient(RoxoBanco))
+                    .padding(bottom = 22.dp),
+            ) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onVoltar) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Voltar", tint = Color.White)
+                    }
+                    Text(
+                        "Olá" + (if (nomeDono.isNotBlank()) ", ${nomeDono.substringBefore(' ')}" else ""),
+                        color = Color.White,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = { MundoRepository.salvarAparencia(mundoId, ap.copy(esconderSaldo = !esconder)) }) {
+                        Icon(
+                            if (esconder) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                            contentDescription = if (esconder) "Mostrar saldo" else "Esconder saldo",
+                            tint = Color.White,
+                        )
+                    }
+                }
+                Column(Modifier.padding(horizontal = 22.dp)) {
+                    Text("Saldo total", color = Color.White.copy(alpha = 0.75f), fontSize = 13.sp)
+                    AnimatedContent(targetState = valor(celular.saldoTotal), label = "saldo") { v ->
+                        Text(v, color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
-            TituloSecao("Pix")
-            if (contatos.isEmpty()) {
-                Text("Sem contatos ainda.", color = OrbitTokens.textMidN, fontSize = 13.sp)
+        }
+        item {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+            ) {
+                AcaoBanco(Icons.Rounded.AccountBalance, "Pix", onPix)
+                AcaoBanco(Icons.Rounded.SwapHoriz, "Transferir", onTransferir)
+                if (!justo) AcaoBanco(Icons.Rounded.Tune, "Ajustar", onAjustar)
             }
-            contatos.forEach { c ->
+        }
+        item {
+            Column(Modifier.padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                TituloSecao("Contas")
+                if (celular.contas.isEmpty()) {
+                    Text(
+                        if (justo) "Nenhuma conta ainda. Ela aparece quando a história mostrar seu dinheiro."
+                        else "Nenhuma conta ainda. Toque em «Ajustar» pra criar e definir o saldo exato.",
+                        color = OrbitTokens.textMidN,
+                        fontSize = 13.sp,
+                    )
+                }
+                celular.contas.forEach { c ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(OrbitTokens.graphiteSurf)
+                            .border(1.dp, OrbitTokens.graphiteHair, RoundedCornerShape(16.dp))
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(c.nome, color = OrbitTokens.textMidN, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                        Text(valor(c.centavos), color = OrbitTokens.textHiN, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                TituloSecao("Extrato")
+                if (celular.extrato.isEmpty()) {
+                    Text("Sem movimentações ainda.", color = OrbitTokens.textMidN, fontSize = 13.sp)
+                }
+            }
+        }
+        items(celular.extrato.asReversed().take(60), key = { it.id }) { m ->
+            val entrada = m.centavos > 0
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier.size(36.dp).clip(CircleShape).background(OrbitTokens.graphiteRaised),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        if (entrada) Icons.Rounded.ArrowDownward else Icons.Rounded.ArrowUpward,
+                        contentDescription = null,
+                        tint = if (entrada) Perola else OrbitTokens.textMidN,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(m.descricao, color = OrbitTokens.textHiN, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        listOf(m.conta, m.hora).filter { it.isNotBlank() }.joinToString(" · "),
+                        color = OrbitTokens.textLowN,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text(
+                    if (esconder) "••••" else (if (entrada) "+ " else "− ") + MundoRepository.emReais(kotlin.math.abs(m.centavos)).removePrefix("R$ ").let { "R$ $it" },
+                    color = if (entrada) Perola else OrbitTokens.textHiN,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+        }
+        item { Spacer(Modifier.height(16.dp)) }
+    }
+}
+
+@Composable
+private fun AcaoBanco(icone: ImageVector, texto: String, onClick: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            Modifier.size(56.dp).clip(CircleShape).background(OrbitTokens.graphiteRaised).orbitPressable(onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icone, contentDescription = null, tint = Perola, modifier = Modifier.size(24.dp))
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(texto, color = OrbitTokens.textHiN, fontSize = 12.sp)
+    }
+}
+
+/** Campo grande de valor em reais, como nos apps de banco. */
+@Composable
+private fun CampoValor(valor: String, onMudar: (String) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("R$ ", color = OrbitTokens.textMidN, fontSize = 28.sp)
+        Box(Modifier.weight(1f)) {
+            if (valor.isEmpty()) Text("0,00", color = OrbitTokens.textLowN, fontSize = 36.sp, fontWeight = FontWeight.Light)
+            BasicTextField(
+                value = valor,
+                onValueChange = { v -> onMudar(v.filter { it.isDigit() || it == ',' || it == '.' }.take(12)) },
+                singleLine = true,
+                textStyle = TextStyle(color = OrbitTokens.textHiN, fontSize = 36.sp, fontWeight = FontWeight.Light),
+                cursorBrush = SolidColor(Perola),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun Comprovante(titulo: String, linhas: List<String>, onOk: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().padding(28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        AnimatedVisibility(
+            visibleState = remember { MutableTransitionState(false).apply { targetState = true } },
+            enter = scaleIn(spring(dampingRatio = Spring.DampingRatioMediumBouncy)) + fadeIn(),
+        ) {
+            Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = Perola, modifier = Modifier.size(72.dp))
+        }
+        Spacer(Modifier.height(16.dp))
+        Text(titulo, color = OrbitTokens.textHiN, fontSize = 22.sp, fontFamily = FontFamily.Serif)
+        Spacer(Modifier.height(10.dp))
+        linhas.forEach { Text(it, color = OrbitTokens.textMidN, fontSize = 14.sp, textAlign = TextAlign.Center) }
+        Spacer(Modifier.height(24.dp))
+        BotaoPilula("Ok", cheio = true, onClick = onOk)
+    }
+}
+
+@Composable
+private fun AppPix(mundoId: String, celular: MundoRepository.Celular, contatos: List<String>, contatoInicial: String?, onVoltar: () -> Unit) {
+    var para by remember { mutableStateOf(contatoInicial) }
+    var valor by remember { mutableStateOf("") }
+    var mensagem by remember { mutableStateOf("") }
+    val contasPix = celular.contas.filter { it.nome != "Carteira" }
+    var conta by remember { mutableStateOf(contasPix.firstOrNull()?.nome) }
+    var erro by remember { mutableStateOf<String?>(null) }
+    var feito by remember { mutableStateOf<List<String>?>(null) }
+    feito?.let { Comprovante("Pix enviado", it, onVoltar); return }
+    Column(Modifier.fillMaxSize()) {
+        TopoApp("Pix", onVoltar)
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (para == null) {
+                TituloSecao("Pra quem?")
+                contatos.forEach { c ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).orbitPressable(onClick = { para = c }).padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        MonogramaPersonagem(c, tamanho = 38)
+                        Spacer(Modifier.width(12.dp))
+                        Text(c, color = OrbitTokens.textHiN, fontSize = 15.sp)
+                    }
+                }
+                if (contatos.isEmpty()) Text("Sem contatos ainda.", color = OrbitTokens.textMidN, fontSize = 13.sp)
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    MonogramaPersonagem(para!!, tamanho = 44)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Pix pra", color = OrbitTokens.textLowN, fontSize = 12.sp)
+                        Text(para!!, color = OrbitTokens.textHiN, fontSize = 17.sp)
+                    }
+                    if (contatoInicial == null) TextButton(onClick = { para = null }) { Text("Trocar", color = Perola) }
+                }
+                CampoValor(valor) { valor = it; erro = null }
+                if (contasPix.size > 1) {
+                    TituloSecao("Sai de")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        contasPix.forEach { c -> ChipEscolha(c.nome, marcado = conta == c.nome) { conta = c.nome } }
+                    }
+                }
+                contasPix.firstOrNull { it.nome == conta }?.let {
+                    Text("Disponível: ${MundoRepository.emReais(it.centavos)}", color = OrbitTokens.textLowN, fontSize = 12.sp)
+                }
+                CampoLinha("Mensagem", mensagem) { mensagem = it }
+                erro?.let { Text(it, color = Coral, fontSize = 13.sp) }
+            }
+        }
+        if (para != null) {
+            Box(Modifier.fillMaxWidth().padding(16.dp)) {
+                BotaoPilula("Enviar Pix", cheio = true) {
+                    val e = MundoRepository.fazerPix(mundoId, para!!, valor, conta, mensagem)
+                    if (e == null) {
+                        val v = MundoRepository.centavosDe(valor) ?: 0
+                        feito = listOf(MundoRepository.emReais(v) + " pra " + para, "de " + (conta ?: "sua conta"))
+                    } else {
+                        erro = e
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppTransferir(mundoId: String, celular: MundoRepository.Celular, onVoltar: () -> Unit) {
+    var de by remember { mutableStateOf(celular.contas.firstOrNull()?.nome) }
+    var para by remember { mutableStateOf(celular.contas.getOrNull(1)?.nome) }
+    var valor by remember { mutableStateOf("") }
+    var erro by remember { mutableStateOf<String?>(null) }
+    var feito by remember { mutableStateOf<List<String>?>(null) }
+    feito?.let { Comprovante("Transferência feita", it, onVoltar); return }
+    Column(Modifier.fillMaxSize()) {
+        TopoApp("Transferir entre contas", onVoltar)
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (celular.contas.size < 2) {
+                Text("Você precisa de pelo menos duas contas (a carteira conta).", color = OrbitTokens.textMidN, fontSize = 14.sp)
+            } else {
+                TituloSecao("De")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    celular.contas.forEach { c -> ChipEscolha(c.nome, marcado = de == c.nome) { de = c.nome } }
+                }
+                TituloSecao("Para")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    celular.contas.forEach { c -> ChipEscolha(c.nome, marcado = para == c.nome) { para = c.nome } }
+                }
+                CampoValor(valor) { valor = it; erro = null }
+                erro?.let { Text(it, color = Coral, fontSize = 13.sp) }
+            }
+        }
+        if (celular.contas.size >= 2) {
+            Box(Modifier.fillMaxWidth().padding(16.dp)) {
+                BotaoPilula("Transferir", cheio = true) {
+                    val e = MundoRepository.transferir(mundoId, de.orEmpty(), para.orEmpty(), valor)
+                    if (e == null) {
+                        feito = listOf(MundoRepository.emReais(MundoRepository.centavosDe(valor) ?: 0), "de $de pra $para")
+                    } else {
+                        erro = e
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppAjustarSaldo(mundoId: String, celular: MundoRepository.Celular, onVoltar: () -> Unit) {
+    var editando by remember { mutableStateOf<String?>(null) }
+    var nome by remember { mutableStateOf("") }
+    var valor by remember { mutableStateOf("") }
+    var erro by remember { mutableStateOf<String?>(null) }
+    var novo by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize()) {
+        TopoApp("Ajustar saldo", onVoltar, sub = "valores exatos, em centavos")
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                "Defina quanto você tem em cada conta. O narrador passa a usar esses números.",
+                color = OrbitTokens.textMidN,
+                fontSize = 13.sp,
+            )
+            celular.contas.forEach { c ->
                 Row(
                     Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
-                        .orbitPressable(onClick = { pixPara = c; valor = ""; erro = null })
-                        .padding(vertical = 8.dp),
+                        .background(OrbitTokens.graphiteSurf)
+                        .orbitPressable(onClick = {
+                            editando = c.nome; novo = false; nome = c.nome
+                            valor = MundoRepository.emReais(c.centavos).removePrefix("R$ ").removePrefix("−R$ ")
+                            erro = null
+                        })
+                        .padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    MonogramaPersonagem(c, tamanho = 34)
-                    Spacer(Modifier.width(12.dp))
-                    Text(c, color = OrbitTokens.textHiN, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                    Text("Enviar", color = Perola, fontSize = 13.sp)
+                    Text(c.nome, color = OrbitTokens.textHiN, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    Text(MundoRepository.emReais(c.centavos), color = OrbitTokens.textMidN, fontSize = 14.sp)
+                    Spacer(Modifier.width(8.dp))
+                    Icon(Icons.Rounded.Edit, contentDescription = "Editar", tint = OrbitTokens.textLowN, modifier = Modifier.size(16.dp))
                 }
             }
-            ok?.let { Text(it, color = Perola, fontSize = 13.sp) }
+            Chip("Nova conta") { editando = ""; novo = true; nome = ""; valor = ""; erro = null }
         }
     }
-    pixPara?.let { c ->
+    editando?.let { atual ->
         AlertDialog(
-            onDismissRequest = { pixPara = null },
+            onDismissRequest = { editando = null },
             containerColor = OrbitTokens.graphiteRaised,
-            title = { Text("Pix pra $c", color = OrbitTokens.textHiN) },
+            title = { Text(if (novo) "Nova conta" else "Editar conta", color = OrbitTokens.textHiN) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Campo("Valor em R$", valor, { v -> valor = v.filter { it.isDigit() || it == ',' || it == '.' } }, "Ex.: 50")
+                    Campo("Nome", nome, { nome = it }, "Ex.: Conta principal, Poupança, Carteira")
+                    Campo("Saldo exato (R$)", valor, { v -> valor = v.filter { it.isDigit() || it == ',' || it == '.' } }, "Ex.: 1.234,56")
                     erro?.let { Text(it, color = Coral, fontSize = 13.sp) }
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val e = MundoRepository.fazerPix(mundoId, c, valor)
-                    if (e == null) {
-                        ok = "Pix de R$ $valor enviado pra $c."
-                        pixPara = null
-                    } else {
-                        erro = e
-                    }
-                }, enabled = valor.isNotBlank()) { Text("Enviar", color = Perola) }
+                    val e = MundoRepository.ajustarConta(mundoId, if (novo) null else atual, nome, valor)
+                    if (e == null) editando = null else erro = e
+                }) { Text("Salvar", color = Perola) }
             },
-            dismissButton = { TextButton(onClick = { pixPara = null }) { Text("Cancelar", color = OrbitTokens.textHiN) } },
+            dismissButton = {
+                Row {
+                    if (!novo) {
+                        TextButton(onClick = { MundoRepository.apagarConta(mundoId, atual); editando = null }) {
+                            Text("Apagar", color = Coral)
+                        }
+                    }
+                    TextButton(onClick = { editando = null }) { Text("Cancelar", color = OrbitTokens.textHiN) }
+                }
+            },
         )
     }
 }
 
-// ───────────── Agenda, Notas, Mapa ─────────────
+// ───────────── Galeria ─────────────
+
+/** «Foto» em texto: um degradê próprio de cada foto, com a descrição por cima. */
+@Composable
+private fun MiniFoto(f: MundoRepository.Foto, mostrarTexto: Boolean = false) {
+    val h = ((f.descricao.hashCode() % 360) + 360) % 360
+    val c1 = Color.hsv(h.toFloat(), 0.32f, 0.42f)
+    val c2 = Color.hsv(((h + 50) % 360).toFloat(), 0.38f, 0.2f)
+    Box(
+        Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)).background(Brush.linearGradient(listOf(c1, c2))),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (mostrarTexto) {
+            Column(Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(Icons.Rounded.PhotoCamera, contentDescription = null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(20.dp))
+                Spacer(Modifier.height(6.dp))
+                Text(f.descricao, color = Color.White, fontSize = 12.sp, lineHeight = 16.sp, textAlign = TextAlign.Center, maxLines = 4, overflow = TextOverflow.Ellipsis)
+            }
+        } else {
+            Icon(Icons.Rounded.PhotoCamera, contentDescription = null, tint = Color.White.copy(alpha = 0.45f), modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+@Composable
+private fun GradeFotos(fotos: List<MundoRepository.Foto>, onAbrir: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        fotos.chunked(3).forEach { linha ->
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                linha.forEach { f ->
+                    Box(Modifier.weight(1f).aspectRatio(1f).orbitPressable(onClick = { onAbrir(f.id) })) { MiniFoto(f) }
+                }
+                repeat(3 - linha.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppGaleria(mundoId: String, celular: MundoRepository.Celular, onVoltar: () -> Unit, onAbrir: (String) -> Unit) {
+    var tirar by remember { mutableStateOf(false) }
+    var desc by remember { mutableStateOf("") }
+    Column(Modifier.fillMaxSize()) {
+        TopoApp("Galeria", onVoltar, sub = "${celular.fotos.size} fotos") {
+            IconButton(onClick = { tirar = true; desc = "" }) { Icon(Icons.Rounded.PhotoCamera, contentDescription = "Tirar foto", tint = Perola) }
+        }
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
+            if (celular.fotos.isEmpty()) {
+                Text(
+                    "Nenhuma foto ainda. Toque na câmera pra tirar uma, ou receba de alguém.",
+                    color = OrbitTokens.textMidN,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(8.dp),
+                )
+            }
+            GradeFotos(celular.fotos.asReversed(), onAbrir)
+        }
+    }
+    if (tirar) {
+        AlertDialog(
+            onDismissRequest = { tirar = false },
+            containerColor = OrbitTokens.graphiteRaised,
+            title = { Text("Tirar foto", color = OrbitTokens.textHiN) },
+            text = { Campo("Do quê?", desc, { desc = it }, "Ex.: o pôr do sol do campus pela janela") },
+            confirmButton = {
+                TextButton(onClick = { MundoRepository.tirarFoto(mundoId, desc); tirar = false }, enabled = desc.isNotBlank()) {
+                    Text("Tirar", color = Perola)
+                }
+            },
+            dismissButton = { TextButton(onClick = { tirar = false }) { Text("Cancelar", color = OrbitTokens.textHiN) } },
+        )
+    }
+}
+
+@Composable
+private fun AppVerFoto(mundoId: String, f: MundoRepository.Foto?, contatos: List<String>, onVoltar: () -> Unit, onApagada: () -> Unit) {
+    if (f == null) {
+        TopoApp("Foto", onVoltar)
+        return
+    }
+    var enviar by remember { mutableStateOf(false) }
+    var enviada by remember { mutableStateOf<String?>(null) }
+    Column(Modifier.fillMaxSize()) {
+        TopoApp("", onVoltar) {
+            IconButton(onClick = { MundoRepository.apagarFoto(mundoId, f.id); onApagada() }) {
+                Icon(Icons.Rounded.Delete, contentDescription = "Apagar", tint = OrbitTokens.textMidN)
+            }
+        }
+        Column(Modifier.weight(1f).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Box(Modifier.fillMaxWidth().aspectRatio(3f / 4f)) { MiniFoto(f, mostrarTexto = true) }
+            Text(
+                listOf(if (f.deQuem.isNotBlank()) "De ${f.deQuem}" else null, f.local.ifBlank { null }, f.hora.ifBlank { null })
+                    .filterNotNull().joinToString(" · "),
+                color = OrbitTokens.textLowN,
+                fontSize = 12.sp,
+            )
+            enviada?.let { Text("Enviada pra $it.", color = Perola, fontSize = 13.sp) }
+            Chip("Mandar pra alguém") { enviar = true }
+        }
+    }
+    if (enviar) {
+        AlertDialog(
+            onDismissRequest = { enviar = false },
+            containerColor = OrbitTokens.graphiteRaised,
+            title = { Text("Mandar pra…", color = OrbitTokens.textHiN) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (contatos.isEmpty()) Text("Sem contatos ainda.", color = OrbitTokens.textMidN)
+                    contatos.forEach { c ->
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).orbitPressable(onClick = {
+                                MundoRepository.mandarFoto(mundoId, c, f)
+                                enviada = c
+                                enviar = false
+                            }).padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            MonogramaPersonagem(c, tamanho = 32)
+                            Spacer(Modifier.width(10.dp))
+                            Text(c, color = OrbitTokens.textHiN, fontSize = 14.sp)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { enviar = false }) { Text("Fechar", color = OrbitTokens.textHiN) } },
+        )
+    }
+}
+
+// ───────────── Agenda, Notas, Mapa, Ajustes ─────────────
 
 @Composable
 private fun AppAgenda(estado: MundoRepository.Estado, onVoltar: () -> Unit) {
@@ -825,11 +1511,7 @@ private fun AppAgenda(estado: MundoRepository.Estado, onVoltar: () -> Unit) {
             estado.compromissos.forEach { c ->
                 val atrasado = c in atrasados
                 Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(OrbitTokens.graphiteSurf)
-                        .padding(14.dp),
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(OrbitTokens.graphiteSurf).padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(Modifier.width(3.dp).height(32.dp).clip(RoundedCornerShape(2.dp)).background(if (atrasado) Coral else Perola))
@@ -850,13 +1532,7 @@ private fun AppNotas(mundoId: String, notas: String, onVoltar: () -> Unit) {
     DisposableEffect(Unit) { onDispose { MundoRepository.salvarNotas(mundoId, texto) } }
     Column(Modifier.fillMaxSize()) {
         TopoApp("Notas", onVoltar, sub = "só você vê")
-        Box(
-            Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .verticalScroll(rememberScrollState()),
-        ) {
+        Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp).verticalScroll(rememberScrollState())) {
             if (texto.isEmpty()) Text("Anote o que quiser: ideias, pistas, lista de compras…", color = OrbitTokens.textLowN, fontSize = 15.sp)
             BasicTextField(
                 value = texto,
@@ -896,11 +1572,7 @@ private fun AppMapa(estado: MundoRepository.Estado, lugares: List<String>, podeJ
             }
             items(lugares.filterNot { it.equals(aqui, ignoreCase = true) }.asReversed(), key = { it }) { l ->
                 Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .orbitPressable(onClick = { if (podeJogar) onIr(l) })
-                        .padding(vertical = 12.dp, horizontal = 4.dp),
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).orbitPressable(onClick = { if (podeJogar) onIr(l) }).padding(vertical = 12.dp, horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(Icons.Rounded.Place, contentDescription = null, tint = OrbitTokens.textMidN, modifier = Modifier.size(18.dp))
@@ -909,6 +1581,50 @@ private fun AppMapa(estado: MundoRepository.Estado, lugares: List<String>, podeJ
                     if (podeJogar) Text("Ir", color = Perola, fontSize = 13.sp)
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AppAjustes(mundoId: String, ap: MundoRepository.Aparencia, onVoltar: () -> Unit) {
+    var nome by remember { mutableStateOf(ap.nomeDono) }
+    DisposableEffect(Unit) { onDispose { if (nome != ap.nomeDono) MundoRepository.salvarAparencia(mundoId, ap.copy(nomeDono = nome.trim())) } }
+    Column(Modifier.fillMaxSize()) {
+        TopoApp("Ajustes", onVoltar)
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            TituloSecao("Papel de parede")
+            PAPEIS.chunked(3).forEachIndexed { li, linha ->
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    linha.forEachIndexed { ci, (nomePapel, cores) ->
+                        val i = li * 3 + ci
+                        val sel = ap.papel == i
+                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(0.6f)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Brush.verticalGradient(cores))
+                                    .border(if (sel) 2.dp else 1.dp, if (sel) Perola else OrbitTokens.graphiteHair, RoundedCornerShape(14.dp))
+                                    .orbitPressable(onClick = { MundoRepository.salvarAparencia(mundoId, ap.copy(papel = i)) }),
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(nomePapel, color = if (sel) Perola else OrbitTokens.textMidN, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+            TituloSecao("Ícones")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ChipEscolha("Coloridos", marcado = ap.coloridos) { MundoRepository.salvarAparencia(mundoId, ap.copy(coloridos = true)) }
+                ChipEscolha("Grafite", marcado = !ap.coloridos) { MundoRepository.salvarAparencia(mundoId, ap.copy(coloridos = false)) }
+            }
+            TituloSecao("Seu nome no celular")
+            Campo("Nome", nome, { nome = it }, "Aparece no banco e nos e-mails")
+            Spacer(Modifier.height(12.dp))
         }
     }
 }
