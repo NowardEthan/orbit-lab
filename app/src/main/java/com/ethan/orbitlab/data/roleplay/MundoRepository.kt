@@ -890,6 +890,11 @@ object MundoRepository {
             append("\n- Língua: TUDO em português do Brasil, inclusive as falas de quem é de outro país (a cena ")
             append("está «traduzida»). Nada de palavras soltas em inglês e nunca caracteres de outros alfabetos ")
             append("(chinês, japonês, coreano…). Nomes próprios de lugares podem ficar como são.")
+            append("\n- Nomes: cada pessoa tem o próprio nome e sobrenome; nunca troque nem empreste o sobrenome ")
+            append("de um personagem pra outro (o usuário não é «Sr. Callum» só porque o Derek é Callum). Se não ")
+            append("souber o sobrenome de alguém, use o primeiro nome.")
+            append("\n- Números ditos ficam ditos: preço, saldo, horário, porcentagem de bateria. Se o caixa disse ")
+            append("R$38, a conta é R$38 até alguém mudar isso por um motivo.")
             append("\n- Tempo: a hora e o dia são os que a cena já estabeleceu; avance devagar e de forma coerente ")
             append("com o que acontece (uma conversa leva minutos, não horas).")
             if (mundo.jogo) {

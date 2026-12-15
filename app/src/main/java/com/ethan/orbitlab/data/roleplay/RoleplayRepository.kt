@@ -1009,6 +1009,8 @@ object RoleplayRepository {
         "though", "saying", "semester", "actually", "anyway", "whatever", "really", "gonna", "wanna",
         "because", "maybe", "yeah", "the", "you", "what", "just", "basically", "literally", "honestly",
         "seriously", "sorry", "please", "something", "nothing", "everything", "alright",
+        "building", "hallway", "smile", "slowly", "those", "else", "colleague", "cable", "putting",
+        "connected", "okay", "sure", "still", "about", "right", "though", "kinda", "sorta", "guess",
     )
 
     /** Palavras em inglês que escaparam no texto (pra direção pedir português na próxima). */
