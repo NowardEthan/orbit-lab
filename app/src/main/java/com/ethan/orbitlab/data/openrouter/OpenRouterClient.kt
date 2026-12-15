@@ -69,6 +69,8 @@ object OpenRouterClient {
         model: String,
         messages: List<ChatMessage>,
         temperatura: Double = 0.9,
+        /** Parâmetros extras de amostragem (repetition_penalty, max_tokens…). */
+        extras: Map<String, Any> = emptyMap(),
     ): Flow<StreamEvent> = callbackFlow {
         if (apiKey.isBlank() || model.isBlank()) {
             trySend(StreamEvent.Error("Falta a chave ou o modelo."))
@@ -80,6 +82,7 @@ object OpenRouterClient {
             put("model", model)
             put("stream", true)
             put("temperature", temperatura)
+            extras.forEach { (k, v) -> put(k, v) }
             put("messages", messagesToJson(messages))
         }
 

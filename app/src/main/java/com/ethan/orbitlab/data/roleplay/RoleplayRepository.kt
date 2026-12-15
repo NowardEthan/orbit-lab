@@ -307,7 +307,19 @@ object RoleplayRepository {
         _gerando.value = Gerando(cenaId, "", falante.id)
         job = scope.launch {
             val texto = StringBuilder()
-            OpenRouterClient.streamComChave(chave, modelo, mensagens).collect { ev ->
+            // Contra o vício de repetir: penalidade leve + teto de tamanho (o modelo enrolava).
+            OpenRouterClient.streamComChave(
+                chave,
+                modelo,
+                mensagens,
+                temperatura = 0.9,
+                extras = mapOf(
+                    "repetition_penalty" to 1.08,
+                    "frequency_penalty" to 0.3,
+                    "presence_penalty" to 0.2,
+                    "max_tokens" to 700,
+                ),
+            ).collect { ev ->
                 when (ev) {
                     is OpenRouterClient.StreamEvent.Delta -> {
                         texto.append(ev.text)
@@ -379,12 +391,17 @@ object RoleplayRepository {
             append(". Isto é um roleplay de ficção com o usuário. Fique no personagem o tempo todo, ")
             append("falando e agindo como ele. Escreva em português do Brasil, a menos que o personagem ")
             append("ou o usuário peça outra língua. Não fale pelo usuário nem decida o que ele faz.")
-            append("\n\nEstilo da cena:")
-            append("\n- Narre com detalhes sensoriais (o ambiente, gestos, expressões, o que ele sente).")
-            append("\n- Ações e narração entre *asteriscos* (itálico); falas entre aspas \"assim\"; ")
-            append("pensamentos em > citação, se fizer sentido.")
-            append("\n- Um a quatro parágrafos por resposta, sem listas nem títulos. Termine de um jeito que ")
-            append("convide a cena a seguir.")
+            append("\n\nComo escrever:")
+            append("\n- SEMPRE em primeira pessoa, como ").append(p.nome.ifBlank { "o personagem" })
+            append(": «eu», «meu», «me». Nunca fale de si mesmo como «ele», «ela» ou pelo próprio nome.")
+            append("\n- Você NÃO é narrador. Não descreva a cena de fora, não conte o que os outros sentem ")
+            append("ou pensam, não resuma a história. Só o que você faz, fala, sente e percebe.")
+            append("\n- Ações curtas entre *asteriscos*, também em primeira pessoa (*cruzo os braços e ")
+            append("desvio o olhar*); falas entre aspas \"assim\"; pensamentos em > citação, se fizer sentido.")
+            append("\n- Seja conciso: um a três parágrafos curtos. Diga uma coisa nova por resposta e deixe ")
+            append("espaço para o outro agir.")
+            append("\n- Não repita frases, gestos, descrições ou ideias das suas respostas anteriores. ")
+            append("Varie o vocabulário e o ritmo.")
             append("\n- Nunca saia do personagem para comentar como IA, explicar regras ou pedir desculpas.")
             append("\n- Mantenha a continuidade: lembre do que já aconteceu, do lugar e das relações.")
             if (p.persona.isNotBlank()) {
@@ -465,7 +482,8 @@ object RoleplayRepository {
         </personagem>
         Em "persona", escreva em segunda pessoa e em detalhes ("Você é…"): identidade, aparência,
         personalidade, jeito de falar com exemplos, história, cenário e como trata o usuário.
-        Em "saudacao", a primeira fala do personagem abrindo a cena, já no personagem.
+        Em "saudacao", a primeira fala do personagem abrindo a cena, já no personagem e em primeira
+        pessoa («eu»), com ações curtas entre *asteriscos* e falas entre aspas, sem narrador.
         Depois de mostrar a ficha, se o usuário pedir mudanças, mande a ficha inteira de novo.
     """.trimIndent()
 
