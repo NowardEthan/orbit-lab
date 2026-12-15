@@ -710,6 +710,11 @@ object MundoRepository {
         _celulares.update { it - id }
         _progressos.update { it - id }
         _baterias.update { it - id }
+        _pessoas.update { it - id }
+        gravarPessoas()
+        _fichas.update { it - id }
+        gravarFichas()
+        esquecerControles(id)
         gravar()
     }
 
@@ -724,11 +729,42 @@ object MundoRepository {
         _celulares.update { it - id }
         _progressos.update { it - id }
         _baterias.update { it - id }
+        // O que veio da história antiga não pode vazar pra nova: lembranças, capítulos e as fichas
+        // das pessoas montadas a partir das cenas. A ficha fixa do mundo (premissa, elenco) fica.
+        Lembrancas.apagarMundo(id)
+        _pessoas.update { it - id }
+        gravarPessoas()
+        esquecerControles(id)
         gravar()
     }
 
+    /** Zera os controles em memória de um mundo (avisos já dados, ritmo das mensagens do narrador). */
+    private fun esquecerControles(id: String) {
+        ultimaMsgDoNarrador.remove(id)
+        synchronized(avisados) { avisados.removeAll { it.startsWith("$id|") } }
+    }
+
+    /**
+     * Uma fala da história saiu (apagada ou refeita) a partir de [i]: as lembranças dela saem e,
+     * se ela já tinha virado capítulo, esse capítulo sai e a memória volta a resumir dali.
+     */
+    private fun desfazerMemoriaDesde(mundoId: String, i: Int) {
+        Lembrancas.esquecerDesde(mundoId, i)
+        val mem = _memorias.value[mundoId] ?: return
+        if (i >= mem.lembradas) return
+        val tirados = Lembrancas.esquecerCapitulosDepois(mundoId, i)
+        if (tirados.isEmpty()) {
+            _memorias.update { m -> m + (mundoId to mem.copy(lembradas = minOf(mem.lembradas, i))) }
+            return
+        }
+        val restantes = mem.capitulos.filterNot { c -> c.trim().take(2500) in tirados }
+        // A memória volta pro fim do último capítulo que ficou (o próximo resumo cobre o resto).
+        val volta = Lembrancas.de(mundoId).filter { it.tipo == "capitulo" }.maxOfOrNull { it.ordem } ?: 0
+        _memorias.update { m -> m + (mundoId to mem.copy(capitulos = restantes, lembradas = minOf(volta, i))) }
+    }
+
     fun apagarFala(mundoId: String, falaId: String) {
-        _sessoes.value[mundoId].orEmpty().indexOfFirst { it.id == falaId }.takeIf { it >= 0 }?.let { Lembrancas.esquecerDesde(mundoId, it) }
+        _sessoes.value[mundoId].orEmpty().indexOfFirst { it.id == falaId }.takeIf { it >= 0 }?.let { desfazerMemoriaDesde(mundoId, it) }
         _sessoes.update { s -> s + (mundoId to s[mundoId].orEmpty().filterNot { it.id == falaId }) }
         val total = _sessoes.value[mundoId].orEmpty().size
         _memorias.update { m -> m[mundoId]?.let { m + (mundoId to it.copy(lembradas = minOf(it.lembradas, total))) } ?: m }
@@ -2388,7 +2424,7 @@ object MundoRepository {
         val ultima = falas[i]
         if (!ultima.doUsuario) {
             // Sai a narração e os gestos que reagiam a ela. Mensagens de celular ficam: elas aconteceram.
-            Lembrancas.esquecerDesde(mundoId, i)
+            desfazerMemoriaDesde(mundoId, i)
             _sessoes.update { s ->
                 s + (mundoId to s[mundoId].orEmpty().filterIndexed { k, f -> k < i || (k > i && f.falanteId != GESTO) })
             }

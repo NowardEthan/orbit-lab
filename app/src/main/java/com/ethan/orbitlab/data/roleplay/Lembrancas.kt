@@ -110,6 +110,21 @@ object Lembrancas {
         if (mudou) scope.launch { gravar(mundoId) }
     }
 
+    /**
+     * Tira os capítulos que cobriam falas a partir de [ordem] (um capítulo guarda em [Lembranca.ordem]
+     * quantas falas a história tinha quando foi escrito). Devolve os textos tirados.
+     */
+    fun esquecerCapitulosDepois(mundoId: String, ordem: Int): Set<String> {
+        val tirados = synchronized(this) {
+            val l = lista(mundoId)
+            val fora = l.filter { it.tipo == "capitulo" && it.ordem > ordem }
+            l.removeAll(fora.toSet())
+            fora.map { it.texto }.toSet()
+        }
+        if (tirados.isNotEmpty()) scope.launch { gravar(mundoId) }
+        return tirados
+    }
+
     private fun codificar(v: FloatArray): String {
         val b = ByteBuffer.allocate(v.size * 4).order(ByteOrder.LITTLE_ENDIAN)
         v.forEach { b.putFloat(it) }
