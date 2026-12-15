@@ -1680,6 +1680,8 @@ object MundoRepository {
                 append("\n- Pra responder uma mensagem específica (útil quando o usuário mandou várias), comece a linha com ")
                 append("[re: algumas palavras exatas daquela mensagem] e depois o texto. Use isso de vez em quando, não sempre.")
                 append("\n- Se o usuário respondeu uma mensagem específica ou reagiu a algo, leve isso em conta.")
+                append("\n- NUNCA repita nem reformule mensagens que você já mandou (estão no histórico). Responda só ao que ")
+                append("é novo e siga a conversa pra frente.")
                 append("\n- Continuidade: não invente um passado de vocês que não está acima. Pode criar coisas novas ")
                 append("(um plano, um detalhe da sua vida, um lugar, um horário), e aí elas viram verdade: registre cada ")
                 append("uma numa linha só, no fim: [lembrar: o fato, curto e concreto]. Se algo já estabelecido mudar, ")
@@ -1689,14 +1691,45 @@ object MundoRepository {
         }
     }
 
-    private fun responderPeloCelular(mundoId: String, contato: String, iniciativa: Boolean = false) {
+    /** Quem está com uma resposta em andamento; e quem recebeu mensagem nova no meio dela. */
+    private val respondendoAgora = mutableSetOf<String>()
+    private val deNovo = mutableSetOf<String>()
+
+    /** Texto pra comparar repetição: minúsculo, sem pontuação nem emoji. */
+    private fun praComparar(t: String): String =
+        t.lowercase().replace(Regex("[^\\p{L}\\p{N} ]"), " ").replace(Regex("\\s+"), " ").trim()
+
+    private fun repetida(nova: String, antigas: List<String>): Boolean {
+        val a = praComparar(nova)
+        if (a.isBlank()) return false
+        val pa = a.split(' ').toSet()
+        return antigas.any { velha ->
+            val b = praComparar(velha)
+            if (a == b) return@any true
+            val pb = b.split(' ').toSet()
+            pa.size >= 4 && pb.size >= 4 && (pa intersect pb).size.toDouble() / (pa union pb).size >= 0.75
+        }
+    }
+
+    private fun responderPeloCelular(mundoId: String, contato: String, iniciativa: Boolean = false, deNovoAgora: Boolean = false) {
         val mundo = _mundos.value.firstOrNull { it.id == mundoId } ?: return
         val chave = PrefsRepository.roleplayChave()
         val modelo = PrefsRepository.roleplayModelo.value
         if (chave.isBlank() || modelo.isBlank()) return
         val k = "$mundoId|$contato"
-        if (k in _digitando.value) return
+        // Uma resposta por vez: se já está respondendo, só anota que tem mensagem nova.
+        val ocupado = synchronized(respondendoAgora) {
+            if (k in respondendoAgora) { if (!iniciativa) deNovo += k; true } else { respondendoAgora += k; false }
+        }
+        if (ocupado) return
+        scope.launch {
+            try {
+            kotlinx.coroutines.delay(1200L + random.nextInt(2500))
         val historico = celular(mundoId).conversas[contato].orEmpty().takeLast(24)
+        // Iniciativa só se a última mensagem não for dela (nada de mandar mensagem atrás de mensagem).
+        if (iniciativa && historico.lastOrNull()?.deMim == false) return@launch
+        // Nada novo do usuário pra responder (ex.: duas chamadas pra mesma mensagem).
+        if (!iniciativa && !deNovoAgora && historico.lastOrNull()?.deMim != true) return@launch
         val msgs = buildList {
             add(ChatMessage("system", contextoDoContato(mundo, contato, email = false)))
             historico.forEach { m -> add(ChatMessage(if (m.deMim) "user" else "assistant", msgParaModelo(m))) }
@@ -1717,8 +1750,6 @@ object MundoRepository {
             if (ult != null && ult.role == m.role) acc[acc.lastIndex] = ChatMessage(m.role, ult.content + "\n" + m.content) else acc += m
             acc
         }
-        scope.launch {
-            kotlinx.coroutines.delay(1200L + random.nextInt(2500))
             if (!iniciativa) {
                 marcarVistas(mundoId, contato)
                 gravar()
@@ -1754,7 +1785,12 @@ object MundoRepository {
                 _aviso.value = "$frase."
                 gravar()
             }
-            val linhas = todas.map { gestoRe.replace(LEMBRAR.replace(it, ""), "").trim() }.filter { it.isNotBlank() && !reacao.matches(it) }.take(4)
+            val jaMandou = celular(mundoId).conversas[contato].orEmpty().filter { !it.deMim }.takeLast(12).map { it.texto }
+            val linhas = todas.map { gestoRe.replace(LEMBRAR.replace(it, ""), "").trim() }
+                .filter { it.isNotBlank() && !reacao.matches(it) }
+                // Nada de repetir o que já mandou, nem a mesma linha duas vezes.
+                .fold(mutableListOf<String>()) { acc, l -> if (!repetida(l, jaMandou + acc)) acc += l; acc }
+                .take(4)
             if (linhas.isEmpty() || (linhas.first().startsWith("[") &&
                     !linhas.first().startsWith("[foto", ignoreCase = true) && !linhas.first().startsWith("[re:", ignoreCase = true))
             ) {
@@ -1790,6 +1826,11 @@ object MundoRepository {
                     naoLida = true,
                 )
                 gravar()
+            }
+            } finally {
+                val outraVez = synchronized(respondendoAgora) { respondendoAgora -= k; deNovo.remove(k) }
+                // Chegou mensagem nova enquanto respondia: responde de novo, agora vendo tudo.
+                if (outraVez) responderPeloCelular(mundoId, contato, deNovoAgora = true)
             }
         }
     }
@@ -2093,7 +2134,7 @@ object MundoRepository {
             val cel = celular(mundoId)
             val ocupados = _digitando.value
             val candidatos = cel.contatos.filter { c ->
-                "$mundoId|$c" !in ocupados &&
+                "$mundoId|$c" !in ocupados && cel.conversas[c].orEmpty().lastOrNull()?.deMim != false &&
                     (cel.conversas[c].orEmpty().isNotEmpty() || e2.relacoes.any { it.contains(c.substringBefore(' '), ignoreCase = true) })
             }
             val celularVivo = (bateriaDoCelular(mundoId)?.inteiro ?: 100) > 0
@@ -2547,6 +2588,9 @@ object MundoRepository {
             append("\n- Quando um personagem fala, ponha numa linha própria começando com o nome em negrito: ")
             append("**Nome:** \"fala\" *gesto curto*. Cada personagem com voz e jeito de falar próprios. ")
             append("Gente que o usuário ainda não conhece pode aparecer como «**Moça do caixa:**».")
+            append("\n- Mensagem de celular (texto, áudio, Pix) NUNCA é fala: escreva cada uma numa linha própria começando ")
+            append("com 📱, ex.: «📱 **Isabella:** tá me olhando por quê kkk» ou «📱 **Você:** presta atenção na aula». ")
+            append("Sem aspas. Assim ela aparece como mensagem, separada de quem fala em voz alta.")
             append("\n- Seja conciso: de um a quatro parágrafos curtos. Detalhes concretos e sensoriais, nada de ")
             append("enrolação. Termine num ponto em que o usuário possa agir — sem listar opções e sem perguntar ")
             append("«o que você faz?» toda vez.")

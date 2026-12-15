@@ -850,7 +850,13 @@ private fun CabecalhoMundo(
 private sealed interface Trecho {
     data class Narrado(val texto: String) : Trecho
     data class Dito(val nome: String, val texto: String) : Trecho
+    /** Mensagens de celular seguidas (nome, texto), mostradas como um mini chat. */
+    data class Celular(val msgs: List<Pair<String, String>>) : Trecho
 }
+
+/** «📱 **Nome:** texto» ou «**Nome (mensagem):** texto» → mensagem de celular. */
+private val msgCelular = Regex("^\\s*(?:📱|📲|💬)\\s*(?:\\*\\*)?([^*:\\n]{1,40}?)(?:\\*\\*)?\\s*:\\s*(?:\\*\\*)?\\s*(.+)$")
+private val nomeDeMensagem = Regex("\\s*[(\\[](?:mensagem|msg|sms|texto|whats\\w*|no celular|pelo celular|por mensagem)[)\\]]\\s*$", RegexOption.IGNORE_CASE)
 
 /** «**Nome:** fala» ou «**Nome**: fala». */
 private val falaNegrito = Regex("^\\s*\\*\\*([^*\\n]{1,40}?):?\\*\\*:?\\s*(.*)$")
@@ -873,8 +879,24 @@ private fun trechos(texto: String): List<Trecho> {
         if (narrado.isNotBlank()) saida += Trecho.Narrado(narrado.toString().trim())
         narrado.clear()
     }
+    val celular = mutableListOf<Pair<String, String>>()
+    fun fecharCelular() {
+        if (celular.isNotEmpty()) saida += Trecho.Celular(celular.toList())
+        celular.clear()
+    }
     texto.replace("\r", "").lines().forEach { linha ->
         val m = falaNegrito.find(linha) ?: falaSimples.find(linha)
+        val cel = msgCelular.find(linha)?.let { it.groupValues[1].trim() to it.groupValues[2].trim() }
+            ?: m?.takeIf { nomeDeMensagem.containsMatchIn(it.groupValues[1]) }?.let {
+                nomeDeMensagem.replace(it.groupValues[1], "").trim() to it.groupValues[2].trim()
+            }
+        if (cel != null && cel.second.isNotBlank()) {
+            fecharFala()
+            fecharNarrado()
+            celular += cel.first to cel.second.trim('"', '“', '”', '«', '»').trim()
+            return@forEach
+        }
+        if (linha.isNotBlank()) fecharCelular()
         when {
             m != null && m.groupValues[2].isNotBlank() -> {
                 fecharFala()
@@ -889,6 +911,7 @@ private fun trechos(texto: String): List<Trecho> {
     }
     fecharFala()
     fecharNarrado()
+    fecharCelular()
     return saida
 }
 
@@ -905,6 +928,7 @@ private fun Narracao(texto: String, onLongClick: () -> Unit) {
         partes.forEach { t ->
             when (t) {
                 is Trecho.Narrado -> TextoCena(t.texto, cor = CoresCena.Narracao)
+                is Trecho.Celular -> MiniChatCelular(t.msgs)
                 is Trecho.Dito -> Row {
                     MonogramaPersonagem(t.nome, tamanho = 30)
                     Spacer(Modifier.width(12.dp))
@@ -1383,6 +1407,53 @@ private fun CartaoPessoa(p: MundoRepository.Pessoa, msgs: List<MundoRepository.M
         }
     }
 }
+
+/** Mensagens de celular dentro da narração: um mini chat, pra não confundir com fala em voz alta. */
+@Composable
+private fun MiniChatCelular(msgs: List<Pair<String, String>>) {
+    val forma = RoundedCornerShape(18.dp)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 6.dp)
+            .clip(forma)
+            .background(OrbitTokens.graphiteSurf)
+            .border(1.dp, OrbitTokens.graphiteHair, forma)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        val outros = msgs.map { it.first }.filterNot { ehVoce(it) }.distinct()
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, tint = OrbitTokens.textLowN, modifier = Modifier.size(13.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(
+                if (outros.isEmpty()) "Mensagens" else "Mensagens · " + outros.joinToString(", "),
+                color = OrbitTokens.textLowN, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        msgs.forEach { (nome, texto) ->
+            val minha = ehVoce(nome)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = if (minha) Arrangement.End else Arrangement.Start) {
+                val bolha = RoundedCornerShape(
+                    topStart = 14.dp, topEnd = 14.dp,
+                    bottomStart = if (minha) 14.dp else 4.dp, bottomEnd = if (minha) 4.dp else 14.dp,
+                )
+                Column(
+                    Modifier
+                        .widthIn(max = 260.dp)
+                        .clip(bolha)
+                        .background(if (minha) OrbitTokens.graphiteHair else OrbitTokens.graphiteRaised)
+                        .padding(horizontal = 11.dp, vertical = 7.dp),
+                ) {
+                    if (!minha && outros.size > 1) Text(nome, color = Perola, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                    Text(texto.replace("**", ""), color = OrbitTokens.textHiN, fontSize = 14.sp, lineHeight = 19.sp)
+                }
+            }
+        }
+    }
+}
+
+private fun ehVoce(nome: String) = nome.trim().lowercase() in setOf("você", "voce", "eu", "usuário", "usuario")
 
 /** Uma posse (apartamento, carro, bicicleta…) com ações que viram jogada. */
 @Composable
