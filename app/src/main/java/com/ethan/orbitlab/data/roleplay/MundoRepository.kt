@@ -1874,6 +1874,25 @@ object MundoRepository {
 
     /** Quem está com uma resposta em andamento; e quem recebeu mensagem nova no meio dela. */
     private val respondendoAgora = mutableSetOf<String>()
+
+    private val _semResposta = MutableStateFlow<Map<String, String>>(emptyMap())
+    /**
+     * «mundoId|contato» → por que a última mensagem ficou sem resposta no celular (erro do modelo,
+     * demora, resposta vazia, ou a pessoa escolheu não responder). A conversa mostra isso com
+     * «Tentar de novo», em vez de parecer que a pessoa sumiu.
+     */
+    val semResposta: StateFlow<Map<String, String>> = _semResposta.asStateFlow()
+
+    private fun anotarSemResposta(k: String, motivo: String?) {
+        _semResposta.update { if (motivo == null) it - k else it + (k to motivo) }
+        if (motivo != null) android.util.Log.w("OrbitMundo", "Sem resposta no celular ($k): $motivo")
+    }
+
+    /** Pede de novo a resposta da pessoa pra última mensagem (depois de um erro ou de um vácuo). */
+    fun tentarDeNovo(mundoId: String, contato: String) {
+        anotarSemResposta("$mundoId|$contato", null)
+        responderPeloCelular(mundoId, contato, deNovoAgora = true)
+    }
     private val deNovo = mutableSetOf<String>()
 
     /** Texto pra comparar repetição: minúsculo, sem pontuação nem emoji. */
@@ -1896,8 +1915,12 @@ object MundoRepository {
         val mundo = _mundos.value.firstOrNull { it.id == mundoId } ?: return
         val chave = PrefsRepository.roleplayChave()
         val modelo = PrefsRepository.roleplayModelo.value
-        if (chave.isBlank() || modelo.isBlank()) return
         val k = "$mundoId|$contato"
+        if (chave.isBlank() || modelo.isBlank()) {
+            if (!iniciativa) anotarSemResposta(k, "falta a chave do OpenRouter ou o modelo em Configurar")
+            return
+        }
+        if (!iniciativa) anotarSemResposta(k, null)
         // Uma resposta por vez: se já está respondendo, só anota que tem mensagem nova.
         val ocupado = synchronized(respondendoAgora) {
             if (k in respondendoAgora) { if (!iniciativa) deNovo += k; true } else { respondendoAgora += k; false }
@@ -1938,19 +1961,33 @@ object MundoRepository {
             if (ult != null && ult.role == m.role) acc[acc.lastIndex] = ChatMessage(m.role, ult.content + "\n" + m.content) else acc += m
             acc
         }
-            if (!iniciativa) {
+            // «Visto» na hora em que ela lê; se a resposta falhar, volta a «Enviada».
+            val vistas = if (iniciativa) emptySet() else celular(mundoId).conversas[contato].orEmpty()
+                .filter { it.deMim && !it.vista }.map { it.id }.toSet()
+            if (vistas.isNotEmpty()) {
                 marcarVistas(mundoId, contato)
                 gravar()
             }
             _digitando.update { it + k }
-            val resposta = runCatching {
-                kotlinx.coroutines.withTimeoutOrNull(40_000) {
+            var erro: String? = null
+            val resposta = try {
+                kotlinx.coroutines.withTimeoutOrNull(90_000) {
                     OpenRouterClient.chatComChave(
                         chave, modelo, msgs, temperatura = 0.85,
-                        extras = mapOf("max_tokens" to 220, "reasoning" to RoleplayRepository.semRaciocinio()),
+                        extras = mapOf("max_tokens" to 300, "reasoning" to RoleplayRepository.semRaciocinio()),
                     )
-                }
-            }.getOrNull().orEmpty()
+                } ?: run { erro = "o modelo demorou demais pra responder"; "" }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                erro = "o modelo deu erro (${(e.message ?: e.javaClass.simpleName).take(160)})"
+                ""
+            }
+            val falhou = erro != null || resposta.isBlank()
+            if (falhou && vistas.isNotEmpty()) {
+                mexerNaConversa(mundoId, contato) { l -> l.map { if (it.id in vistas) it.copy(vista = false) else it } }
+                gravar()
+            }
             val todas = RoleplayRepository.semOutrosAlfabetos(resposta).lines()
                 .map { it.trim().removePrefix("$contato:").trim().trim('"', '“', '”').trim() }
                 .filter { it.isNotBlank() && !it.startsWith("*") }
@@ -1983,6 +2020,23 @@ object MundoRepository {
                     !linhas.first().startsWith("[foto", ignoreCase = true) && !linhas.first().startsWith("[re:", ignoreCase = true))
             ) {
                 _digitando.update { it - k }
+                // Iniciativa que não rendeu nada é normal; resposta que some, não: diz o porquê.
+                if (!iniciativa) {
+                    val nome = contato.substringBefore(' ')
+                    val gesto = todas.firstNotNullOfOrNull { gestoRe.find(it)?.groupValues?.get(1)?.trim() }
+                    val reagiu = todas.any { reacao.matches(it) }
+                    anotarSemResposta(
+                        k,
+                        when {
+                            erro != null -> erro
+                            resposta.isBlank() -> "o modelo devolveu uma resposta vazia (se continuar, troque o modelo em Configurar)"
+                            !gesto.isNullOrBlank() -> "$nome respondeu na cena em vez de digitar"
+                            reagiu -> "$nome só reagiu à mensagem"
+                            todas.any { it.contains("visualizou", ignoreCase = true) } -> "$nome viu e preferiu não responder agora"
+                            else -> "a resposta repetia o que $nome já tinha mandado e foi descartada"
+                        },
+                    )
+                }
                 return@launch
             }
             linhas.forEachIndexed { i, linha ->

@@ -535,6 +535,8 @@ private fun AppConversa(
     val msgs = celular.conversas.entries.firstOrNull { it.key.equals(contato, ignoreCase = true) }?.value.orEmpty()
     val digitando by MundoRepository.digitando.collectAsState()
     val escrevendo = "$mundoId|$contato" in digitando
+    val semResposta by MundoRepository.semResposta.collectAsState()
+    val motivoSemResposta = semResposta["$mundoId|$contato"]?.takeIf { !escrevendo }
     val sessoes by MundoRepository.sessoes.collectAsState()
     val falasMundo = sessoes[mundoId].orEmpty()
     val perto = remember(falasMundo.size, contato) { MundoRepository.pertoDeVoce(mundoId, contato) }
@@ -556,8 +558,8 @@ private fun AppConversa(
     val ultimaMinha = msgs.lastOrNull { it.deMim }?.id
     val lista = rememberLazyListState()
     LaunchedEffect(msgs.size) { MundoRepository.marcarLidas(mundoId, contato) }
-    LaunchedEffect(msgs.size, escrevendo) {
-        val total = msgs.size + if (escrevendo) 1 else 0
+    LaunchedEffect(msgs.size, escrevendo, motivoSemResposta) {
+        val total = msgs.size + (if (escrevendo) 1 else 0) + (if (motivoSemResposta != null) 1 else 0)
         if (total > 0) lista.animateScrollToItem(total - 1)
     }
     Column(Modifier.fillMaxSize()) {
@@ -642,6 +644,30 @@ private fun AppConversa(
                             .background(OrbitTokens.graphiteRaised)
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                     ) { PontosEscrevendo() }
+                }
+            }
+            if (motivoSemResposta != null) {
+                item(key = "sem-resposta") {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(OrbitTokens.graphiteSurf)
+                            .padding(start = 12.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "Sem resposta: $motivoSemResposta.",
+                            color = OrbitTokens.textMidN,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        androidx.compose.material3.TextButton(onClick = { MundoRepository.tentarDeNovo(mundoId, contato) }) {
+                            Text("Tentar de novo", color = Perola, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
                 }
             }
         }
