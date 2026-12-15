@@ -814,7 +814,7 @@ private fun BolhaCel(
                         )
                     }
                 }
-                AnimatedVisibility(
+                androidx.compose.animation.AnimatedVisibility(
                     visible = m.reacao.isNotBlank(),
                     enter = scaleIn(spring(dampingRatio = Spring.DampingRatioMediumBouncy)) + fadeIn(),
                     exit = fadeOut(),
