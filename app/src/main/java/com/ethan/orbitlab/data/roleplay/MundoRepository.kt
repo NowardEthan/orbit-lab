@@ -249,6 +249,8 @@ object MundoRepository {
 
     private const val ARQUIVO = "roleplay_mundos.json"
     private const val ORCAMENTO_HISTORICO = 26_000
+    /** Com a memória de busca ligada, vai menos história bruta (mais barato) e as lembranças certas. */
+    private const val ORCAMENTO_COM_BUSCA = 12_000
     private const val INTERVALO_MEMORIA = 8
     private const val SOBREPOSICAO = 3
 
@@ -299,6 +301,7 @@ object MundoRepository {
         if (arquivo != null) return
         val f = File(context.applicationContext.filesDir, ARQUIVO)
         arquivo = f
+        Lembrancas.iniciar(context.applicationContext.filesDir)
         carregarFichas()
         carregarPessoas()
         if (!f.exists()) return
@@ -700,6 +703,7 @@ object MundoRepository {
         if (_gerando.value?.mundoId == id) parar()
         _mundos.update { l -> l.filterNot { it.id == id } }
         _sessoes.update { it - id }
+        Lembrancas.apagarMundo(id)
         _memorias.update { it - id }
         _estados.update { it - id }
         _jogadores.update { it - id }
@@ -724,6 +728,7 @@ object MundoRepository {
     }
 
     fun apagarFala(mundoId: String, falaId: String) {
+        _sessoes.value[mundoId].orEmpty().indexOfFirst { it.id == falaId }.takeIf { it >= 0 }?.let { Lembrancas.esquecerDesde(mundoId, it) }
         _sessoes.update { s -> s + (mundoId to s[mundoId].orEmpty().filterNot { it.id == falaId }) }
         val total = _sessoes.value[mundoId].orEmpty().size
         _memorias.update { m -> m[mundoId]?.let { m + (mundoId to it.copy(lembradas = minOf(it.lembradas, total))) } ?: m }
@@ -1063,7 +1068,12 @@ object MundoRepository {
         val pedido = buildString {
             append("Você mantém o dossiê dos personagens de um roleplay. Leia a cena e devolva SÓ um JSON:\n")
             append("{\"pessoas\":[{\"nome\":\"Nome Sobrenome\",\"quem\":\"\",\"aparencia\":\"\",\"jeito\":\"\",")
-            append("\"relacao\":\"\",\"fatos_novos\":[],\"momento\":\"\"}]}\n")
+            append("\"relacao\":\"\",\"fatos_novos\":[],\"momento\":\"\"}],")
+            append("\"lembrancas\":[{\"texto\":\"\",\"quem\":[\"Nome\"],\"importancia\":3}]}\n")
+            append("lembrancas: de 1 a 5 lembranças curtas e autossuficientes do que aconteceu NESTA cena e pode importar ")
+            append("depois (descobertas, segredos, combinados, objetos, conflitos, o que alguém revelou, sentimentos). Cada uma ")
+            append("com nomes (nunca «ele/ela» solto), no passado, até 2 frases. quem: quem estava lá ou ficou sabendo ")
+            append("(o usuário sempre sabe; não ponha ele). importancia: 1 detalhe, 3 relevante, 5 marcante.\n")
             append("Regras: inclua só quem APARECE ou é citado nesta cena (nunca o usuário, que é «você» na narração). ")
             append("Pessoa sem nome («moça do caixa») só entra se tiver papel que vá voltar. Campos vazios = sem mudança. ")
             append("quem: quem é (idade, ocupação, de onde é), curto. jeito: como fala e age (vocabulário, humor, manias). ")
@@ -1084,12 +1094,25 @@ object MundoRepository {
                 kotlinx.coroutines.withTimeoutOrNull(60_000) {
                     OpenRouterClient.chatComChave(
                         chave, modelo, listOf(ChatMessage("user", pedido)), temperatura = 0.2,
-                        extras = mapOf("max_tokens" to 1200, "reasoning" to RoleplayRepository.semRaciocinio()),
+                        extras = mapOf("max_tokens" to 1600, "reasoning" to RoleplayRepository.semRaciocinio()),
                     )
                 }
             }.getOrNull().orEmpty()
             val json = resposta.substringAfter('{', "").substringBeforeLast('}', "").let { if (it.isBlank()) return@launch else "{$it}" }
-            val arr = runCatching { JSONObject(json).optJSONArray("pessoas") }.getOrNull() ?: return@launch
+            val raiz = runCatching { JSONObject(json) }.getOrNull() ?: return@launch
+            raiz.optJSONArray("lembrancas")?.let { ls ->
+                val ordem = (_sessoes.value[mundoId].orEmpty().size - 1).coerceAtLeast(0)
+                Lembrancas.guardar(
+                    mundoId,
+                    (0 until ls.length()).mapNotNull { ls.optJSONObject(it) }.take(6).map { x ->
+                        Lembrancas.nova(
+                            RoleplayRepository.semOutrosAlfabetos(x.optString("texto")), lista(x.optJSONArray("quem")),
+                            hora, x.optInt("importancia", 2), ordem,
+                        )
+                    },
+                )
+            }
+            val arr = raiz.optJSONArray("pessoas") ?: return@launch
             for (i in 0 until arr.length()) {
                 val x = arr.optJSONObject(i) ?: continue
                 val nome = RoleplayRepository.semOutrosAlfabetos(x.optString("nome")).trim()
@@ -1614,7 +1637,7 @@ object MundoRepository {
     /** Marca das falas curtas de gesto (quem está na cena reagindo a uma mensagem). */
     const val GESTO = "gesto"
 
-    private fun contextoDoContato(mundo: Mundo, contato: String, email: Boolean): String {
+    private fun contextoDoContato(mundo: Mundo, contato: String, email: Boolean, lembra: String = ""): String {
         val e = _estados.value[mundo.id] ?: Estado()
         val narracoes = _sessoes.value[mundo.id].orEmpty().filter { !it.doUsuario }
         val recentes = narracoes.takeLast(2).joinToString("\n\n") { MSG_NA_NARRACAO.replace(semEstado(it.texto), "").takeLast(900) }
@@ -1651,6 +1674,10 @@ object MundoRepository {
                 falasNaCena.forEach { append("\n- ").append(it) }
             }
             if (cenas.isNotBlank()) append("\n\nCenas da história em que você apareceu (aconteceram assim; não contradiga):\n").append(cenas)
+            if (lembra.isNotBlank()) {
+                append("\n\nO que você lembra e tem a ver com esta conversa (você viveu ou ficou sabendo; o resto você NÃO sabe):\n")
+                append(lembra)
+            }
             if (fatos.isNotEmpty()) {
                 append("\n\nO que já ficou estabelecido (é verdade nesta história; não contradiga, só mude se algo na ")
                 append("história der motivo):")
@@ -1745,12 +1772,17 @@ object MundoRepository {
             try {
             kotlinx.coroutines.delay(1200L + random.nextInt(2500))
         val historico = celular(mundoId).conversas[contato].orEmpty().takeLast(24)
+        val lembra = runCatching {
+            Lembrancas.texto(
+                Lembrancas.buscar(mundoId, historico.takeLast(4).joinToString("\n") { it.texto }.ifBlank { contato }, 6, soDe = contato),
+            )
+        }.getOrDefault("")
         // Iniciativa só se a última mensagem não for dela (nada de mandar mensagem atrás de mensagem).
         if (iniciativa && historico.lastOrNull()?.deMim == false) return@launch
         // Nada novo do usuário pra responder (ex.: duas chamadas pra mesma mensagem).
         if (!iniciativa && !deNovoAgora && historico.lastOrNull()?.deMim != true) return@launch
         val msgs = buildList {
-            add(ChatMessage("system", contextoDoContato(mundo, contato, email = false)))
+            add(ChatMessage("system", contextoDoContato(mundo, contato, email = false, lembra = lembra)))
             val fotos = celular(mundoId).fotos
             historico.forEach { m -> add(ChatMessage(if (m.deMim) "user" else "assistant", msgParaModelo(m, fotos))) }
             if (iniciativa) {
@@ -1846,6 +1878,20 @@ object MundoRepository {
                     naoLida = true,
                 )
                 gravar()
+            }
+            // A troca vira lembrança (só a pessoa e o usuário sabem).
+            run {
+                val minhas = historico.takeLastWhile { it.deMim }.joinToString(" / ") { it.texto.take(160) }
+                val dela = linhas.joinToString(" / ") { it.take(160) }
+                if (minhas.isNotBlank() || dela.isNotBlank()) {
+                    val hora = _estados.value[mundoId]?.hora.orEmpty()
+                    val txt = "Por mensagem, " + (if (minhas.isNotBlank()) "o usuário escreveu pra $contato: «$minhas»; " else "") +
+                        "$contato respondeu: «$dela»"
+                    Lembrancas.guardar(
+                        mundoId,
+                        listOf(Lembrancas.nova(txt, listOf(contato), hora, 2, _sessoes.value[mundoId].orEmpty().size, tipo = "celular")),
+                    )
+                }
             }
             } finally {
                 val outraVez = synchronized(respondendoAgora) { respondendoAgora -= k; deNovo.remove(k) }
@@ -2239,6 +2285,7 @@ object MundoRepository {
         val falas = _sessoes.value[mundoId].orEmpty()
         val semGestos = falas.dropLastWhile { it.falanteId == GESTO }
         val ultima = semGestos.lastOrNull() ?: return comecar(mundoId)
+        if (!ultima.doUsuario) Lembrancas.esquecerDesde(mundoId, semGestos.size - 1)
         if (!ultima.doUsuario) _sessoes.update { it + (mundoId to semGestos.dropLast(1)) }
         if (_sessoes.value[mundoId].orEmpty().isEmpty()) comecar(mundoId) else narrar(mundoId)
     }
@@ -2263,9 +2310,21 @@ object MundoRepository {
         val falas = _sessoes.value[mundoId].orEmpty()
         // Dado do turno: o narrador usa se a ação do usuário tiver chance real de dar errado.
         val dado = if (mundo.jogo && falas.lastOrNull()?.doUsuario == true) 1 + random.nextInt(20) else null
-        val mensagens = montarPrompt(mundo, falas, pedido, dado)
         _gerando.value = Gerando(mundoId, "")
         job = scope.launch {
+            // Memória com busca: com lembranças guardadas, vai menos história bruta e só o que importa.
+            val usarBusca = Lembrancas.de(mundoId).size >= 8
+            val orcamento = if (usarBusca) ORCAMENTO_COM_BUSCA else ORCAMENTO_HISTORICO
+            val inicio = inicioDoHistorico(falas, orcamento)
+            val recordacoes = if (usarBusca) {
+                val consulta = falas.takeLast(2).joinToString("\n") { semEstado(it.texto).takeLast(800) } + "\n" + (pedido ?: "")
+                val emCena = _pessoas.value[mundoId].orEmpty().map { it.nome }.filter { n ->
+                    Regex("\\b" + Regex.escape(n.substringBefore(' ')) + "\\b", RegexOption.IGNORE_CASE).containsMatchIn(consulta)
+                }
+                runCatching { Lembrancas.buscar(mundoId, consulta, 10, antesDe = inicio, emCena = emCena) }.getOrDefault(emptyList())
+                    .let { Lembrancas.texto(it) }
+            } else ""
+            val mensagens = montarPrompt(mundo, falas, pedido, dado, orcamento, recordacoes)
             val texto = StringBuilder()
             OpenRouterClient.streamComChave(
                 chave,
@@ -2650,7 +2709,26 @@ object MundoRepository {
 
     // ───────────── Prompt do narrador ─────────────
 
-    private fun montarPrompt(mundo: Mundo, falas: List<Fala>, pedido: String?, dado: Int?): List<ChatMessage> {
+    /** Índice da primeira fala que vai inteira no histórico, dentro do [orcamento] de caracteres. */
+    private fun inicioDoHistorico(falas: List<Fala>, orcamento: Int): Int {
+        var total = 0
+        var i = falas.size
+        while (i > 0) {
+            total += falas[i - 1].texto.length
+            if (total > orcamento && i < falas.size) break
+            i--
+        }
+        return i
+    }
+
+    private fun montarPrompt(
+        mundo: Mundo,
+        falas: List<Fala>,
+        pedido: String?,
+        dado: Int?,
+        orcamento: Int = ORCAMENTO_HISTORICO,
+        recordacoes: String = "",
+    ): List<ChatMessage> {
         val estado = _estados.value[mundo.id] ?: Estado()
         val biblioteca = RoleplayRepository.personagens.value.associateBy { it.id }
         val elenco = mundo.elenco.mapNotNull { biblioteca[it] }
@@ -2890,7 +2968,7 @@ object MundoRepository {
         var total = 0
         for (f in falas.asReversed()) {
             total += f.texto.length
-            if (total > ORCAMENTO_HISTORICO && historico.isNotEmpty()) break
+            if (total > orcamento && historico.isNotEmpty()) break
             historico.add(f)
         }
         historico.reverse()
@@ -2915,13 +2993,14 @@ object MundoRepository {
         }
         if (turnos.isEmpty()) turnos.add(ChatMessage("user", "[Comece a sessão.]"))
         reconstruirCapitulos(mundo.id)
-        val lembrancas = cenasRelevantes(falas, falas.size - historico.size)
+        val lembrancas = recordacoes.takeIf { it.isNotBlank() } ?: cenasRelevantes(falas, falas.size - historico.size)
         return buildList {
             add(
                 ChatMessage(
                     "system",
-                    if (lembrancas.isBlank()) sistema else sistema + "\n\nCENAS ANTIGAS QUE TÊM A VER COM O MOMENTO (aconteceram " +
-                        "assim; os personagens lembram; não contradiga nem repita como se fosse novo):\n" + lembrancas,
+                    if (lembrancas.isBlank()) sistema else sistema + "\n\nLEMBRANÇAS DE ANTES QUE TÊM A VER COM O MOMENTO (aconteceram " +
+                        "assim; não contradiga nem trate como novidade; cada personagem só sabe o que viveu ou ficou sabendo — " +
+                        "veja «sabem»):\n" + lembrancas,
                 ),
             )
             addAll(turnos)
@@ -3054,38 +3133,58 @@ object MundoRepository {
     private val reconstruindo = mutableSetOf<String>()
 
     private fun reconstruirCapitulos(mundoId: String) {
-        val mem = _memorias.value[mundoId] ?: return
-        if (mem.capitulos.isNotEmpty() || mem.lembradas < 12) return
+        val mem = _memorias.value[mundoId] ?: Memoria()
+        val falasTodas = _sessoes.value[mundoId].orEmpty()
+        val faltaCap = mem.capitulos.isEmpty() && mem.lembradas >= 12
+        val faltaLemb = Lembrancas.de(mundoId).none { it.tipo == "cena" } && falasTodas.size >= 6
+        if (!faltaCap && !faltaLemb) return
         if (!synchronized(reconstruindo) { reconstruindo.add(mundoId) }) return
         val chave = PrefsRepository.roleplayChave()
         val modelo = PrefsRepository.roleplayModeloMemoria.value.ifBlank { PrefsRepository.roleplayModelo.value }
         if (chave.isBlank() || modelo.isBlank()) return
-        val antigas = _sessoes.value[mundoId].orEmpty().take(mem.lembradas).filter { it.falanteId != GESTO }
-        val blocos = mutableListOf<String>()
+        // Lê a história em blocos (do começo até a penúltima fala), guardando em que fala cada bloco termina.
+        val ate = if (faltaLemb) falasTodas.size - 1 else mem.lembradas
+        val blocos = mutableListOf<Pair<String, Int>>()
         val b = StringBuilder()
-        antigas.forEach { f ->
+        falasTodas.take(ate.coerceAtLeast(0)).forEachIndexed { i, f ->
+            if (f.falanteId == GESTO) return@forEachIndexed
             b.append(if (f.doUsuario) "[Usuário]: " else "[Narrador]: ").append(semEstado(f.texto)).append("\n\n")
-            if (b.length > 14_000) { blocos += b.toString(); b.clear() }
+            if (b.length > 12_000) { blocos += b.toString() to i; b.clear() }
         }
-        if (b.isNotBlank()) blocos += b.toString()
+        if (b.isNotBlank()) blocos += b.toString() to (ate - 1).coerceAtLeast(0)
         scope.launch {
             val caps = mutableListOf<String>()
-            for (bloco in blocos.take(16)) {
-                val pedido = "Resuma este trecho de um roleplay como um capítulo de 4 a 8 frases no passado, com os detalhes " +
-                    "concretos que não podem se perder (nomes, objetos, descobertas, segredos, quem sabe o quê, combinados, " +
-                    "lugares). O usuário é «você». Só o texto do capítulo, em português do Brasil.\n\n" +
+            for ((bloco, ordem) in blocos.take(20)) {
+                val pedido = "Leia este trecho de um roleplay (o usuário é «você») e devolva SÓ um JSON:\n" +
+                    "{\"capitulo\":\"...\",\"lembrancas\":[{\"texto\":\"...\",\"quem\":[\"Nome\"],\"importancia\":3}]}\n" +
+                    "capitulo: 4 a 8 frases no passado com os detalhes concretos que não podem se perder (nomes, objetos, " +
+                    "descobertas, segredos, quem sabe o quê, combinados, lugares). lembrancas: de 4 a 10 lembranças curtas e " +
+                    "autossuficientes (com nomes, no passado, até 2 frases) do que pode importar depois. quem: quem estava lá " +
+                    "ou ficou sabendo (sem o usuário). importancia: 1 detalhe, 3 relevante, 5 marcante. Português do Brasil.\n\n" +
                     (caps.lastOrNull()?.let { "Capítulo anterior (pra continuidade): $it\n\n" } ?: "") + "Trecho:\n" + bloco
                 val r = runCatching {
                     kotlinx.coroutines.withTimeoutOrNull(90_000) {
                         OpenRouterClient.chatComChave(
                             chave, modelo, listOf(ChatMessage("user", pedido)), temperatura = 0.2,
-                            extras = mapOf("max_tokens" to 600, "reasoning" to RoleplayRepository.semRaciocinio()),
+                            extras = mapOf("max_tokens" to 1500, "reasoning" to RoleplayRepository.semRaciocinio()),
                         )
                     }
-                }.getOrNull()?.let { RoleplayRepository.semOutrosAlfabetos(it).trim() }.orEmpty()
-                if (r.length > 20) caps += r
+                }.getOrNull()?.let { RoleplayRepository.semOutrosAlfabetos(it) }.orEmpty()
+                val o = r.substringAfter('{', "").substringBeforeLast('}', "").takeIf { it.isNotBlank() }
+                    ?.let { runCatching { JSONObject("{$it}") }.getOrNull() } ?: continue
+                o.optString("capitulo").trim().takeIf { it.length > 20 }?.let { caps += it }
+                if (faltaLemb) {
+                    o.optJSONArray("lembrancas")?.let { ls ->
+                        Lembrancas.guardar(
+                            mundoId,
+                            (0 until ls.length()).mapNotNull { ls.optJSONObject(it) }.take(12).map { x ->
+                                Lembrancas.nova(x.optString("texto"), lista(x.optJSONArray("quem")), "", x.optInt("importancia", 2), ordem)
+                            },
+                        )
+                    }
+                }
             }
-            if (caps.isNotEmpty()) {
+            if (faltaCap && caps.isNotEmpty()) {
                 _memorias.update { m -> m[mundoId]?.let { a -> m + (mundoId to a.copy(capitulos = caps + a.capitulos)) } ?: m }
                 gravar()
             }

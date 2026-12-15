@@ -279,6 +279,34 @@ object OpenRouterClient {
         }
     }
 
+    /** Embeddings (vetores de significado) de vários textos de uma vez, na mesma ordem. */
+    suspend fun embeddings(apiKey: String, model: String, textos: List<String>): List<FloatArray> = withContext(Dispatchers.IO) {
+        if (textos.isEmpty()) return@withContext emptyList()
+        val body = JSONObject().apply {
+            put("model", model)
+            put("input", JSONArray().apply { textos.forEach { put(it.take(2000)) } })
+        }
+        val request = Request.Builder()
+            .url("${OpenRouterConfig.BASE_URL}/embeddings")
+            .header("Authorization", "Bearer $apiKey")
+            .header("Content-Type", "application/json")
+            .header("HTTP-Referer", "https://orbitlab.local")
+            .header("X-Title", "OrbitLab")
+            .post(body.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+        http.newCall(request).execute().use { response ->
+            val raw = response.body?.string().orEmpty()
+            if (!response.isSuccessful) throw IOException("OpenRouter HTTP ${response.code}: ${raw.take(200)}")
+            val data = JSONObject(raw).optJSONArray("data") ?: throw IOException("Sem embeddings na resposta")
+            val porIndice = (0 until data.length()).map { data.getJSONObject(it) }
+                .sortedBy { it.optInt("index") }
+            porIndice.map { o ->
+                val v = o.getJSONArray("embedding")
+                FloatArray(v.length()) { i -> v.getDouble(i).toFloat() }
+            }
+        }
+    }
+
     /**
      * Chat completo (sem SSE) — uma resposta JSON.
      */
