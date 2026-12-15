@@ -156,6 +156,42 @@ object OpenRouterClient {
         awaitClose { source.cancel() }
     }
 
+    /** Chamada única (sem stream) com a chave do próprio usuário — usada pra memória do roleplay. */
+    suspend fun chatComChave(
+        apiKey: String,
+        model: String,
+        messages: List<ChatMessage>,
+        temperatura: Double = 0.3,
+        extras: Map<String, Any> = emptyMap(),
+    ): String = withContext(Dispatchers.IO) {
+        val body = JSONObject().apply {
+            put("model", model)
+            put("stream", false)
+            put("temperature", temperatura)
+            extras.forEach { (k, v) -> put(k, v) }
+            put("messages", messagesToJson(messages))
+        }
+        val request = Request.Builder()
+            .url(OpenRouterConfig.CHAT_URL)
+            .header("Authorization", "Bearer $apiKey")
+            .header("Content-Type", "application/json")
+            .header("HTTP-Referer", "https://orbitlab.local")
+            .header("X-Title", "OrbitLab")
+            .post(body.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+        http.newCall(request).execute().use { response ->
+            val raw = response.body?.string().orEmpty()
+            if (!response.isSuccessful) throw IOException("OpenRouter HTTP ${response.code}: ${raw.take(200)}")
+            JSONObject(raw)
+                .optJSONArray("choices")
+                ?.optJSONObject(0)
+                ?.optJSONObject("message")
+                ?.optString("content")
+                .orEmpty()
+                .trim()
+        }
+    }
+
     /**
      * Chat completo (sem SSE) — uma resposta JSON.
      */

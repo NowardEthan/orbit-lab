@@ -72,6 +72,7 @@ object RoleplayRepository {
     val erro: StateFlow<String?> = _erro.asStateFlow()
 
     fun carregar(context: Context) {
+        MemoriaRoleplay.carregar(context)
         if (arquivo != null) return
         val f = File(context.applicationContext.filesDir, ARQUIVO)
         arquivo = f
@@ -178,6 +179,7 @@ object RoleplayRepository {
         _personagens.update { lista -> lista.filterNot { it.id == id } }
         _conversas.update { it - id }
         _elenco.update { mapa -> (mapa - id).mapValues { (_, ids) -> ids - id } }
+        MemoriaRoleplay.esquecerPersonagem(id)
         gravar()
     }
 
@@ -231,6 +233,8 @@ object RoleplayRepository {
     fun recomecar(id: String) {
         if (_gerando.value?.personagemId == id) parar()
         val p = _personagens.value.firstOrNull { it.id == id } ?: return
+        // A história recomeça; o que o personagem lembra de você continua.
+        MemoriaRoleplay.esquecerCena(id)
         val inicio = if (p.saudacao.isNotBlank()) listOf(Fala(novaId(), false, p.saudacao)) else emptyList()
         _conversas.update { it + (id to inicio) }
         gravar()
@@ -240,6 +244,7 @@ object RoleplayRepository {
         _conversas.update { mapa ->
             mapa + (personagemId to mapa[personagemId].orEmpty().filterNot { it.id == falaId })
         }
+        MemoriaRoleplay.ajustarContagem(personagemId, _conversas.value[personagemId].orEmpty().size)
         gravar()
     }
 
@@ -365,6 +370,12 @@ object RoleplayRepository {
         }
         emendando = false
         gravar()
+        MemoriaRoleplay.talvezAtualizar(cenaId, _conversas.value[cenaId].orEmpty(), elencoDe(cenaId))
+    }
+
+    /** Atualiza a memória da cena agora (botão na tela de memória). */
+    fun atualizarMemoria(cenaId: String) {
+        MemoriaRoleplay.atualizar(cenaId, _conversas.value[cenaId].orEmpty(), elencoDe(cenaId))
     }
 
     /** Tira um «Nome:» que o modelo às vezes põe no começo da fala. */
@@ -407,6 +418,7 @@ object RoleplayRepository {
             if (p.persona.isNotBlank()) {
                 append("\n\nPersonagem:\n").append(p.persona)
             }
+            append(MemoriaRoleplay.blocoPrompt(cenaId, p.id, p.nome))
             if (outros.isNotEmpty()) {
                 append("\n\nTambém estão na cena (outros personagens, cada um com a própria voz):")
                 outros.forEach { o ->
@@ -454,7 +466,95 @@ object RoleplayRepository {
             } else if (outros.isNotEmpty() && turnos.lastOrNull()?.role != "user") {
                 add(ChatMessage("user", "[Cena]: É a vez de ${p.nome.ifBlank { "você" }} agir ou falar."))
             }
+            direcao(cenaId, p, falas, continuar)?.let { add(ChatMessage("system", it)) }
         }
+    }
+
+    // ───────────── Anti-previsibilidade ─────────────
+
+    private val random = java.util.Random()
+
+    /** Turno em que o «diretor invisível» falou por último, por cena (não fala duas vezes seguidas). */
+    private val ultimoDiretor = HashMap<String, Int>()
+
+    private val toquesDiretor = listOf(
+        "Tome uma iniciativa própria agora, em vez de só reagir ao usuário.",
+        "Traga um detalhe novo e concreto do ambiente ou do momento que ainda não apareceu.",
+        "Revele algo pequeno sobre você (uma lembrança, um gosto, um medo, uma mania) que ainda não contou.",
+        "Mostre uma mudança sutil de humor, coerente com o que aconteceu até aqui.",
+        "Discorde, provoque ou teste o usuário um pouco, do seu jeito, se combinar com você.",
+        "Faça uma pergunta inesperada e bem específica ao usuário.",
+        "Introduza uma pequena complicação ou imprevisto na cena.",
+        "Traga de volta algo que aconteceu antes (da memória) de um jeito que importe agora.",
+        "Surpreenda: faça algo que o usuário provavelmente não espera de você, sem sair da sua personalidade.",
+    )
+
+    /**
+     * Direção escondida pra esta resposta: o que evitar (expressões que viraram vício), às vezes
+     * um toque do diretor (iniciativa, imprevisto, uma ideia guardada) e às vezes um ritmo diferente.
+     * É isso que impede a cena de virar padrão.
+     */
+    private fun direcao(cenaId: String, p: RoleplayRepository.Personagem, falas: List<Fala>, continuar: Boolean): String? {
+        val partes = mutableListOf<String>()
+        val minhas = falas.filter { !it.doUsuario && falanteDe(cenaId, it) == p.id }.takeLast(8)
+        val batidas = expressoesBatidas(minhas.map { it.texto })
+        if (batidas.isNotEmpty()) {
+            partes += "Você anda repetindo estas expressões; NÃO use nenhuma delas nem variações próximas: " +
+                batidas.joinToString("; ") { "«$it»" } + "."
+        }
+        val aberturas = minhas.takeLast(4).mapNotNull { primeiraFrase(it.texto) }
+        if (aberturas.size >= 2) {
+            partes += "Comece a resposta de um jeito diferente das suas últimas aberturas (" +
+                aberturas.joinToString("; ") { "«$it»" } + ")."
+        }
+        if (!continuar) {
+            val turno = falas.size
+            val antes = ultimoDiretor[cenaId] ?: -10
+            if (turno - antes >= 2 && random.nextFloat() < 0.35f) {
+                ultimoDiretor[cenaId] = turno
+                val ideias = MemoriaRoleplay.ideiasDe(p.id)
+                partes += if (ideias.isNotEmpty() && random.nextFloat() < 0.4f) {
+                    "Se couber no momento, ponha em prática esta ideia sua: " + ideias[random.nextInt(ideias.size)]
+                } else {
+                    toquesDiretor[random.nextInt(toquesDiretor.size)]
+                }
+            }
+            val r = random.nextFloat()
+            when {
+                r < 0.18f -> partes += "Desta vez, responda curto: uma ou duas frases."
+                r > 0.88f -> partes += "Desta vez pode se estender um pouco mais, com mais detalhe e emoção."
+            }
+        }
+        if (partes.isEmpty()) return null
+        return "Direção para esta resposta (siga sem mencionar):\n- " + partes.joinToString("\n- ")
+    }
+
+    private fun primeiraFrase(texto: String): String? {
+        val limpa = texto.trimStart('*', '_', ' ', '"', '“', '>').take(80)
+        val palavras = limpa.split(Regex("\\s+")).take(5).joinToString(" ").trim()
+        return palavras.takeIf { it.length >= 8 }
+    }
+
+    /** Sequências de 4 palavras que aparecem em 2+ respostas diferentes do mesmo personagem. */
+    private fun expressoesBatidas(respostas: List<String>): List<String> {
+        if (respostas.size < 2) return emptyList()
+        val contagem = HashMap<String, Int>()
+        respostas.forEach { r ->
+            val palavras = Regex("[\\p{L}']+").findAll(r.lowercase()).map { it.value }.toList()
+            palavras.windowed(4).map { it.joinToString(" ") }
+                .filter { g -> g.split(' ').count { it.length >= 4 } >= 2 }
+                .toSet()
+                .forEach { contagem[it] = (contagem[it] ?: 0) + 1 }
+        }
+        return contagem.filterValues { it >= 2 }
+            .entries.sortedByDescending { it.value }
+            .map { it.key }
+            .fold(mutableListOf<String>()) { acc, g ->
+                // Evita listar pedaços sobrepostos da mesma frase.
+                if (acc.none { it.contains(g.substringBeforeLast(' ')) || g.contains(it.substringAfter(' ')) }) acc += g
+                acc
+            }
+            .take(8)
     }
 
     // ───────────── Criar personagem conversando ─────────────

@@ -33,6 +33,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Settings
@@ -72,6 +74,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ethan.orbitlab.data.PrefsRepository
 import com.ethan.orbitlab.data.roleplay.RoleplayRepository
+import com.ethan.orbitlab.data.roleplay.MemoriaRoleplay
 import com.ethan.orbitlab.ui.theme.OrbitMetrics
 import com.ethan.orbitlab.ui.theme.OrbitTokens
 import com.ethan.orbitlab.ui.theme.orbitPressable
@@ -83,6 +86,7 @@ private sealed interface TelaRp {
     data object Config : TelaRp
     data class Editor(val id: String?, val rascunho: RoleplayRepository.Rascunho? = null) : TelaRp
     data class Criador(val idEditando: String?) : TelaRp
+    data class Memoria(val cenaId: String) : TelaRp
     data class Conversa(val id: String) : TelaRp
 }
 
@@ -128,6 +132,11 @@ fun RoleplayScreen(onBack: () -> Unit) {
             id = t.id,
             onBack = voltar,
             onEditar = { tela = TelaRp.Editor(t.id) },
+            onMemoria = { tela = TelaRp.Memoria(t.id) },
+        )
+        is TelaRp.Memoria -> MemoriaTela(
+            cenaId = t.cenaId,
+            onBack = { tela = TelaRp.Conversa(t.cenaId) },
         )
     }
 }
@@ -257,6 +266,8 @@ private fun ConfigRoleplay(onBack: () -> Unit) {
     val modeloSalvo by PrefsRepository.roleplayModelo.collectAsState()
     var chave by remember { mutableStateOf("") }
     var modelo by remember(modeloSalvo) { mutableStateOf(modeloSalvo) }
+    val modeloMemSalvo by PrefsRepository.roleplayModeloMemoria.collectAsState()
+    var modeloMem by remember(modeloMemSalvo) { mutableStateOf(modeloMemSalvo) }
     var aviso by remember { mutableStateOf("") }
     Column(
         Modifier
@@ -282,6 +293,19 @@ private fun ConfigRoleplay(onBack: () -> Unit) {
                 onMudar = { modelo = it },
                 placeholder = "fornecedor/modelo, como aparece no OpenRouter",
             )
+            Campo(
+                rotulo = "Modelo da memória (opcional)",
+                valor = modeloMem,
+                onMudar = { modeloMem = it },
+                placeholder = "vazio = o mesmo de cima",
+            )
+            Text(
+                "A memória é um resumo que o app pede de tempos em tempos. Um modelo bom em seguir " +
+                    "formato (ex.: deepseek/deepseek-v4.1-flash-1017) erra menos aqui que um de roleplay.",
+                color = OrbitTokens.textLowN,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+            )
             Text(
                 "A chave fica cifrada só neste celular: não vai pro APK, pro Firebase nem pro luna-core. " +
                     "As conversas também ficam só aqui. O que o modelo aceita depende dele e do provedor no OpenRouter.",
@@ -292,6 +316,7 @@ private fun ConfigRoleplay(onBack: () -> Unit) {
             BotaoPilula("Salvar", cheio = true) {
                 if (chave.isNotBlank()) PrefsRepository.salvarRoleplayChave(chave)
                 PrefsRepository.salvarRoleplayModelo(modelo)
+                PrefsRepository.salvarRoleplayModeloMemoria(modeloMem)
                 chave = ""
                 aviso = "Salvo."
             }
@@ -443,7 +468,7 @@ private fun EditorPersonagem(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ConversaRoleplay(id: String, onBack: () -> Unit, onEditar: () -> Unit) {
+private fun ConversaRoleplay(id: String, onBack: () -> Unit, onEditar: () -> Unit, onMemoria: () -> Unit) {
     val personagens by RoleplayRepository.personagens.collectAsState()
     val conversas by RoleplayRepository.conversas.collectAsState()
     val gerando by RoleplayRepository.gerando.collectAsState()
@@ -457,6 +482,7 @@ private fun ConversaRoleplay(id: String, onBack: () -> Unit, onEditar: () -> Uni
     val gerandoAqui = gerando?.personagemId == id
     val falanteAgora = gerando?.falanteId?.let { nomePorId[it] }
     val ocupado = gerando != null
+    val lembrando by MemoriaRoleplay.atualizando.collectAsState()
     var texto by remember { mutableStateOf("") }
     var elencoAberto by remember { mutableStateOf(false) }
     var falaApagar by remember { mutableStateOf<RoleplayRepository.Fala?>(null) }
@@ -482,8 +508,10 @@ private fun ConversaRoleplay(id: String, onBack: () -> Unit, onEditar: () -> Uni
         CabecalhoCena(
             elenco = elenco.map { it.nome }.ifEmpty { listOf(p?.nome ?: "Personagem") },
             escrevendo = if (gerandoAqui) falanteAgora.orEmpty() else null,
+            lembrando = id in lembrando,
             onBack = onBack,
             onElenco = { elencoAberto = true },
+            onMemoria = onMemoria,
             onRecomecar = { confirmarRecomecar = true },
             onEditar = onEditar,
         )
@@ -605,7 +633,13 @@ private fun ConversaRoleplay(id: String, onBack: () -> Unit, onEditar: () -> Uni
             onDismissRequest = { confirmarRecomecar = false },
             containerColor = OrbitTokens.graphiteRaised,
             title = { Text("Recomeçar a conversa?", color = OrbitTokens.textHiN) },
-            text = { Text("Apaga as falas e volta para a primeira fala do personagem.", color = OrbitTokens.textMidN) },
+            text = {
+                Text(
+                    "Apaga as falas e a história desta cena e volta para a primeira fala. " +
+                        "O que o personagem lembra de você continua.",
+                    color = OrbitTokens.textMidN,
+                )
+            },
             confirmButton = {
                 TextButton(onClick = {
                     confirmarRecomecar = false
@@ -667,11 +701,14 @@ private fun RotuloPersonagem(nome: String) {
 private fun CabecalhoCena(
     elenco: List<String>,
     escrevendo: String?,
+    lembrando: Boolean,
     onBack: () -> Unit,
     onElenco: () -> Unit,
+    onMemoria: () -> Unit,
     onRecomecar: () -> Unit,
     onEditar: () -> Unit,
 ) {
+    var menu by remember { mutableStateOf(false) }
     Row(
         Modifier
             .fillMaxWidth()
@@ -699,6 +736,7 @@ private fun CabecalhoCena(
             )
             Text(
                 when {
+                    escrevendo == null && lembrando -> "guardando na memória…"
                     escrevendo == null -> if (elenco.size > 1) "${elenco.size} em cena" else "em cena"
                     escrevendo.isBlank() || elenco.size == 1 -> "escrevendo…"
                     else -> "$escrevendo está escrevendo…"
@@ -709,16 +747,32 @@ private fun CabecalhoCena(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        IconButton(onClick = onElenco) {
-            Icon(Icons.Rounded.GroupAdd, contentDescription = "Elenco da cena", tint = OrbitTokens.textMidN)
-        }
-        IconButton(onClick = onRecomecar) {
-            Icon(Icons.Rounded.Refresh, contentDescription = "Recomeçar conversa", tint = OrbitTokens.textMidN)
-        }
-        IconButton(onClick = onEditar) {
-            Icon(Icons.Rounded.Settings, contentDescription = "Editar personagem", tint = OrbitTokens.textMidN)
+        Box {
+            IconButton(onClick = { menu = true }) {
+                Icon(Icons.Rounded.MoreVert, contentDescription = "Opções da cena", tint = OrbitTokens.textHiN)
+            }
+            androidx.compose.material3.DropdownMenu(
+                expanded = menu,
+                onDismissRequest = { menu = false },
+                containerColor = OrbitTokens.graphiteRaised,
+                shape = RoundedCornerShape(18.dp),
+            ) {
+                ItemMenuCena(Icons.Rounded.GroupAdd, "Elenco da cena") { menu = false; onElenco() }
+                ItemMenuCena(Icons.Rounded.Psychology, "Memória") { menu = false; onMemoria() }
+                ItemMenuCena(Icons.Rounded.Settings, "Editar personagem") { menu = false; onEditar() }
+                ItemMenuCena(Icons.Rounded.Refresh, "Recomeçar a cena") { menu = false; onRecomecar() }
+            }
         }
     }
+}
+
+@Composable
+private fun ItemMenuCena(icone: androidx.compose.ui.graphics.vector.ImageVector, rotulo: String, onClick: () -> Unit) {
+    androidx.compose.material3.DropdownMenuItem(
+        text = { Text(rotulo, color = OrbitTokens.textHiN, fontSize = 15.sp) },
+        leadingIcon = { Icon(icone, contentDescription = null, tint = OrbitTokens.textMidN) },
+        onClick = onClick,
+    )
 }
 
 private fun juntarNomes(nomes: List<String>): String {
@@ -1035,4 +1089,100 @@ private fun CartaoFicha(r: RoleplayRepository.Rascunho, onUsar: () -> Unit) {
         BotaoPilula("Usar esta ficha", cheio = true, onClick = onUsar)
         Text("Ou peça mudanças aqui embaixo.", color = OrbitTokens.textLowN, fontSize = 12.sp)
     }
+}
+
+// ───────────── Memória ─────────────
+
+/**
+ * O que a cena e cada personagem lembram. Tudo editável: se ele lembrar errado, você corrige.
+ * Uma linha por item nas listas.
+ */
+@Composable
+private fun MemoriaTela(cenaId: String, onBack: () -> Unit) {
+    val cenas by MemoriaRoleplay.cenas.collectAsState()
+    val memPersonagens by MemoriaRoleplay.personagens.collectAsState()
+    val atualizando by MemoriaRoleplay.atualizando.collectAsState()
+    val erro by MemoriaRoleplay.erro.collectAsState()
+    val personagens by RoleplayRepository.personagens.collectAsState()
+    val elencoIds by RoleplayRepository.elenco.collectAsState()
+    val elenco = remember(personagens, elencoIds, cenaId) { RoleplayRepository.elencoDe(cenaId) }
+    val cena = cenas[cenaId] ?: MemoriaRoleplay.Cena()
+    val ocupado = cenaId in atualizando
+    // Recarrega os campos quando a memória muda (ex.: terminou de atualizar).
+    var resumo by remember(cena) { mutableStateOf(cena.resumo) }
+    var fatos by remember(cena) { mutableStateOf(cena.fatos.joinToString("\n")) }
+    var aviso by remember { mutableStateOf("") }
+    val campos = remember(memPersonagens, elenco) {
+        elenco.associate { p ->
+            val m = memPersonagens[p.id] ?: MemoriaRoleplay.Personagem()
+            p.id to Triple(
+                mutableStateOf(m.relacao),
+                mutableStateOf(m.sobreVoce.joinToString("\n")),
+                mutableStateOf(m.ideias.joinToString("\n")),
+            )
+        }
+    }
+    BackHandler(onBack = onBack)
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .imePadding()
+            .verticalScroll(rememberScrollState()),
+    ) {
+        Cabecalho("Memória", if (ocupado) "Atualizando…" else juntarNomes(elenco.map { it.nome }), onBack)
+        Column(
+            Modifier.padding(horizontal = OrbitMetrics.pagePadding, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text(
+                "A memória se atualiza sozinha a cada 10 falas. O que estiver aqui entra em toda resposta, " +
+                    "então mesmo o começo da história não se perde. Uma linha por item.",
+                color = OrbitTokens.textLowN,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+            )
+            TituloSecao("Esta cena")
+            Campo("Resumo da história", resumo, { resumo = it }, "Ainda vazio", linhas = 5)
+            Campo("Fatos que não podem se perder", fatos, { fatos = it }, "Um por linha", linhas = 5)
+            elenco.forEach { p ->
+                val (relacao, sobre, ideias) = campos[p.id] ?: return@forEach
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+                    MonogramaPersonagem(p.nome, tamanho = 30)
+                    Spacer(Modifier.width(10.dp))
+                    TituloSecao(p.nome.ifBlank { "Personagem" } + " (em todas as cenas)")
+                }
+                Campo("Como se sente sobre você", relacao.value, { relacao.value = it }, "Ainda vazio", linhas = 2)
+                Campo("O que lembra de você", sobre.value, { sobre.value = it }, "Um por linha", linhas = 4)
+                Campo("Ideias e vontades próprias", ideias.value, { ideias.value = it }, "Um por linha", linhas = 3)
+            }
+            BotaoPilula("Salvar", cheio = true) {
+                MemoriaRoleplay.salvarCena(cenaId, resumo, fatos.lines())
+                elenco.forEach { p ->
+                    val (relacao, sobre, ideias) = campos[p.id] ?: return@forEach
+                    MemoriaRoleplay.salvarPersonagem(p.id, relacao.value, sobre.value.lines(), ideias.value.lines())
+                }
+                aviso = "Salvo."
+            }
+            BotaoPilula(if (ocupado) "Atualizando…" else "Atualizar com a conversa agora", cheio = false) {
+                if (!ocupado) {
+                    RoleplayRepository.atualizarMemoria(cenaId)
+                    aviso = "Lendo a conversa…"
+                }
+            }
+            if (erro != null) Text(erro.orEmpty(), color = Color(0xFFE8968A), fontSize = 13.sp)
+            if (aviso.isNotBlank() && erro == null) Text(aviso, color = OrbitTokens.textMidN, fontSize = 13.sp)
+        }
+    }
+}
+
+@Composable
+private fun TituloSecao(texto: String) {
+    Text(
+        texto.uppercase(),
+        color = OrbitTokens.textLowN,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.8.sp,
+    )
 }

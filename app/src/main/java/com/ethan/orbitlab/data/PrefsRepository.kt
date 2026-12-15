@@ -42,6 +42,7 @@ object PrefsRepository {
     private const val KEY_ROLEPLAY_API_KEY = "orbit.lab.roleplay.openrouter.key"
     private const val KEY_ROLEPLAY_MODELO = "orbit.lab.roleplay.modelo"
     private const val KEY_ROLEPLAY_LIBERADO = "orbit.lab.roleplay.liberado"
+    private const val KEY_ROLEPLAY_MODELO_MEMORIA = "orbit.lab.roleplay.modelo.memoria"
     private const val KEY_TECNICO_IDS = "orbit.lab.tecnico.msgids"
     private const val KEY_CPF_CNPJ = "orbit.lab.billing.cpfcnpj"
     /** Showcase V1 da Início (Finanças / desenha / artefatos) — versionado pra reaparecer em capítulos novos. */
@@ -132,6 +133,9 @@ object PrefsRepository {
     private val _roleplayLiberado = MutableStateFlow(false)
     val roleplayLiberado: StateFlow<Boolean> = _roleplayLiberado.asStateFlow()
     val roleplayModelo: StateFlow<String> = _roleplayModelo.asStateFlow()
+    /** Modelo que escreve a memória (resumo/fatos). Vazio = o mesmo do roleplay. */
+    private val _roleplayModeloMemoria = MutableStateFlow("")
+    val roleplayModeloMemoria: StateFlow<String> = _roleplayModeloMemoria.asStateFlow()
 
     private val _bolhaAtiva = MutableStateFlow(false)
     /** Preferência: usuário quer a bolha ligada (o serviço pode estar morto até religar). */
@@ -174,6 +178,7 @@ object PrefsRepository {
         _roleplayTemChave.value = !lerTextoSeguro(KEY_ROLEPLAY_API_KEY).isNullOrBlank()
         _roleplayModelo.value = prefs.getString(KEY_ROLEPLAY_MODELO, "").orEmpty()
         _roleplayLiberado.value = prefs.getBoolean(KEY_ROLEPLAY_LIBERADO, false)
+        _roleplayModeloMemoria.value = prefs.getString(KEY_ROLEPLAY_MODELO_MEMORIA, "").orEmpty()
         _bolhaAtiva.value = prefs.getBoolean(KEY_BOLHA_ATIVA, false)
         bolhaLadoEsquerdo = prefs.getBoolean(KEY_BOLHA_LADO_ESQ, true)
         bolhaY = prefs.getInt(KEY_BOLHA_Y, BOLHA_Y_DEFAULT)
@@ -372,6 +377,12 @@ object PrefsRepository {
         if (::prefs.isInitialized) prefs.edit().putBoolean(KEY_ROLEPLAY_LIBERADO, liberado).apply()
     }
 
+    fun salvarRoleplayModeloMemoria(modelo: String) {
+        val limpo = modelo.trim()
+        _roleplayModeloMemoria.value = limpo
+        if (::prefs.isInitialized) prefs.edit().putString(KEY_ROLEPLAY_MODELO_MEMORIA, limpo).apply()
+    }
+
     fun salvarRoleplayModelo(modelo: String) {
         val limpo = modelo.trim()
         _roleplayModelo.value = limpo
@@ -484,6 +495,7 @@ object PrefsRepository {
         _roleplayTemChave.value = false
         _roleplayModelo.value = ""
         _roleplayLiberado.value = false
+        _roleplayModeloMemoria.value = ""
         _bolhaAtiva.value = false
         bolhaLadoEsquerdo = true
         bolhaY = BOLHA_Y_DEFAULT
