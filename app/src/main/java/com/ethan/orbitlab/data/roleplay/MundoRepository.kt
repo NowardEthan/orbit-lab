@@ -2220,6 +2220,12 @@ object MundoRepository {
             append("R$38, a conta é R$38 até alguém mudar isso por um motivo.")
             append("\n- Tempo: a hora e o dia são os que a cena já estabeleceu; avance devagar e de forma coerente ")
             append("com o que acontece (uma conversa leva minutos, não horas).")
+            append("\n- FATOS PRIMEIRO: antes de narrar, confira o que já está registrado (estado atual, saldo do banco, ")
+            append("celular, contatos, mensagens, e-mails, agenda, inventário, posses, memória da história e o que foi ")
+            append("combinado com cada pessoa). Isso é a verdade do mundo: nunca contradiga. Se o usuário conferir algo ")
+            append("que está registrado (saldo, hora, bateria, quem está nos contatos, o que ele tem), mostre exatamente ")
+            append("o registrado. Só invente o que ainda não foi definido; o que você inventar passa a ser fato e precisa ")
+            append("continuar igual depois (registre no bloco de estado quando couber).")
             if (mundo.jogo) {
                 append("\n\nSistema de jogo (o usuário vê isso num painel, não na narração):")
                 append("\n- Ao FINAL de cada narração, escreva o bloco de estado abaixo, completo e atualizado. Só ")
@@ -2476,6 +2482,20 @@ object MundoRepository {
                     "exato (o app atualiza o saldo). Não mexa em «dinheiro»." +
                     (if (justo) " Modo justo: só pode gastar o que o saldo do estado tem; se não der, a compra falha." else "")
             }
+            // Ficha curta dos fatos fixos, perto do fim do prompt pra pesar mais.
+            val e = _estados.value[mundoId] ?: Estado()
+            val cel = celular(mundoId)
+            val ficha = buildList {
+                if (e.hora.isNotBlank()) add("hora: ${e.hora}")
+                if (e.local.isNotBlank()) add("local: ${e.local}")
+                add("saldo: " + if (saldoDefinido(cel)) textoDinheiro(cel.contas) else "ainda não definido")
+                bateriaDoCelular(mundoId)?.let { add("celular: ${it.inteiro}%" + if (it.carregando) " (carregando)" else "") }
+                add("contatos no celular: " + cel.contatos.joinToString(", ").ifBlank { "nenhum" })
+                if (e.compromissos.isNotEmpty()) add("agenda: " + e.compromissos.take(4).joinToString("; "))
+                val pendentes = cel.conversas.filter { (_, l) -> l.lastOrNull()?.deMim == false }.keys
+                if (pendentes.isNotEmpty()) add("mensagens que ele ainda não respondeu: " + pendentes.joinToString(", "))
+            }
+            partes += "Fatos fixos agora (confira antes de narrar; não contradiga): " + ficha.joinToString(" · ") + "."
             partes += "Termine com o bloco <estado> completo."
         }
         val batidas = RoleplayRepository.expressoesBatidas(minhas)
