@@ -1023,7 +1023,8 @@ private fun CriadorConversando(
             }
             items(falas, key = { it.id }) { f ->
                 val ficha = if (f.doUsuario) null else RoleplayRepository.extrairRascunho(f.texto)
-                val visivel = if (f.doUsuario) f.texto else RoleplayRepository.semFicha(f.texto)
+                // Só esconde o bloco da ficha quando ela foi lida; senão mostra tudo (nada some).
+                val visivel = if (f.doUsuario || ficha == null) f.texto else RoleplayRepository.semFicha(f.texto)
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (visivel.isNotBlank()) FalaRp(texto = visivel, doUsuario = f.doUsuario, onLongClick = {})
                     if (ficha != null) CartaoFicha(ficha) { RoleplayRepository.limparCriacao(); onUsar(ficha) }
@@ -1032,7 +1033,7 @@ private fun CriadorConversando(
             gerando?.let { g ->
                 item(key = "gerando") {
                     val visivel = RoleplayRepository.semFicha(g)
-                    val escrevendoFicha = g.contains("<personagem>")
+                    val escrevendoFicha = g.contains("<personagem", ignoreCase = true)
                     FalaRp(
                         texto = when {
                             visivel.isNotBlank() -> visivel
@@ -1046,7 +1047,7 @@ private fun CriadorConversando(
             }
             if (gerando == null && falas.isNotEmpty() && RoleplayRepository.rascunhoDaCriacao() == null) {
                 item(key = "finalizar") {
-                    Chip("Pode finalizar") { RoleplayRepository.conversarCriacao("Pode finalizar e escrever a ficha.") }
+                    Chip("Pode finalizar") { RoleplayRepository.finalizarCriacao() }
                 }
             }
             if (erro != null) {

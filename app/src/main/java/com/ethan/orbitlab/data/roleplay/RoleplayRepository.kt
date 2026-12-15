@@ -596,12 +596,16 @@ object RoleplayRepository {
         Quando tiver o suficiente, ou quando o usuário pedir para finalizar, escreva a ficha completa
         NESTE formato exato, e nada depois dela:
         <personagem>
-        {"nome": "...", "persona": "...", "saudacao": "..."}
+        NOME: (só o nome)
+        PERSONA:
+        (texto da persona)
+        SAUDAÇÃO:
+        (primeira fala)
         </personagem>
-        Em "persona", escreva em segunda pessoa e em detalhes ("Você é…"): identidade, aparência,
+        Em PERSONA, escreva em segunda pessoa e em detalhes ("Você é…"): identidade, aparência,
         personalidade, jeito de falar com exemplos, rotina e vida fora da cena, história, cenário e
         como trata o usuário.
-        Em "saudacao", a primeira fala do personagem abrindo a cena, já no personagem e em primeira
+        Em SAUDAÇÃO, a primeira fala do personagem abrindo a cena, já no personagem e em primeira
         pessoa («eu»), com ações curtas entre *asteriscos* e falas entre aspas, sem narrador.
         Depois de mostrar a ficha, se o usuário pedir mudanças, mande a ficha inteira de novo.
     """.trimIndent()
@@ -630,7 +634,7 @@ object RoleplayRepository {
                         buf.append(ev.text)
                         _criacaoGerando.value = buf.toString()
                     }
-                    is OpenRouterClient.StreamEvent.Done -> fecharCriacao(ev.fullText.ifBlank { buf.toString() })
+                    is OpenRouterClient.StreamEvent.Done -> fecharCriacao(ev.fullText.ifBlank { buf.toString() }, conferir = true)
                     is OpenRouterClient.StreamEvent.Error -> {
                         fecharCriacao(buf.toString())
                         _erro.value = ev.message
@@ -642,12 +646,86 @@ object RoleplayRepository {
         }
     }
 
-    private fun fecharCriacao(texto: String) {
+    private fun fecharCriacao(texto: String, conferir: Boolean = false) {
         if (_criacaoGerando.value == null) return
         _criacaoGerando.value = null
         val t = texto.trim()
-        if (t.isNotEmpty()) _criacao.update { it + Fala(novaId(), false, t) }
+        if (t.isNotEmpty() && !t.equals("<personagem>", ignoreCase = true)) {
+            _criacao.update { it + Fala(novaId(), false, t) }
+        }
+        // O modelo tentou escrever a ficha (ou o usuário pediu pra fechar) mas não saiu legível:
+        // monta a ficha numa chamada separada, só pra isso.
+        if (conferir && extrairRascunho(t) == null) {
+            val pediu = _criacao.value.lastOrNull { it.doUsuario }?.texto?.contains("finaliz", ignoreCase = true) == true
+            if (pediu || t.contains("<personagem", ignoreCase = true)) finalizarCriacao()
+        }
     }
+
+    private val SISTEMA_FICHA = """
+        Você recebe a conversa em que o usuário criou um personagem de roleplay. Escreva a ficha
+        final do personagem com tudo que foi combinado, completando com bom senso o que faltar.
+        Responda SOMENTE com a ficha, neste formato exato, sem nada antes nem depois:
+        <personagem>
+        NOME: (só o nome)
+        PERSONA:
+        (em segunda pessoa e em detalhes, "Você é…": identidade, aparência, personalidade, jeito
+        de falar com exemplos, rotina e vida fora da cena, história, cenário e como trata o usuário)
+        SAUDAÇÃO:
+        (a primeira fala do personagem abrindo a cena, em primeira pessoa, com ações curtas entre
+        *asteriscos* e falas entre aspas, sem narrador)
+        </personagem>
+        Escreva em português do Brasil.
+    """.trimIndent()
+
+    /**
+     * Gera a ficha numa chamada à parte (sem streaming), com o modelo da memória se houver —
+     * modelos de roleplay costumam errar formato; esse caminho é o que garante a ficha.
+     */
+    fun finalizarCriacao() {
+        if (_criacaoGerando.value != null || _criacao.value.isEmpty()) return
+        val chave = PrefsRepository.roleplayChave()
+        val principal = PrefsRepository.roleplayModelo.value
+        if (chave.isBlank() || principal.isBlank()) {
+            _erro.value = "Cola a chave do OpenRouter e o modelo em Configurar."
+            return
+        }
+        val modelos = listOf(PrefsRepository.roleplayModeloMemoria.value, principal)
+            .filter { it.isNotBlank() }.distinct()
+        val conversa = _criacao.value.joinToString("\n\n") { f ->
+            (if (f.doUsuario) "Usuário: " else "Assistente: ") + semFicha(f.texto).ifBlank { f.texto }
+        }
+        _erro.value = null
+        _criacaoGerando.value = "<personagem>"
+        jobCriacao = scope.launch {
+            var ficha: Rascunho? = null
+            var falha: String? = null
+            for (m in modelos) {
+                val r = runCatching {
+                    OpenRouterClient.chatComChave(
+                        chave,
+                        m,
+                        listOf(ChatMessage("system", SISTEMA_FICHA), ChatMessage("user", conversa)),
+                        temperatura = 0.4,
+                        extras = mapOf("max_tokens" to 2500),
+                    )
+                }
+                r.exceptionOrNull()?.let { falha = it.message }
+                ficha = r.getOrNull()?.let { extrairRascunho(it) }
+                if (ficha != null) break
+            }
+            _criacaoGerando.value = null
+            val f = ficha
+            if (f != null) {
+                _criacao.update { it + Fala(novaId(), false, "Pronto, aqui está a ficha.\n\n" + fichaEmTexto(f)) }
+            } else {
+                _erro.value = "Não consegui montar a ficha" + (falha?.let { ": $it" } ?: ".") +
+                    " Tenta de novo ou põe outro modelo em «Modelo da memória»."
+            }
+        }
+    }
+
+    private fun fichaEmTexto(r: Rascunho): String =
+        "<personagem>\nNOME: ${r.nome}\nPERSONA:\n${r.persona}\nSAUDAÇÃO:\n${r.saudacao}\n</personagem>"
 
     fun pararCriacao() {
         jobCriacao?.cancel()
@@ -666,8 +744,36 @@ object RoleplayRepository {
         _criacao.value.asReversed().firstNotNullOfOrNull { f -> if (f.doUsuario) null else extrairRascunho(f.texto) }
 
     internal fun extrairRascunho(texto: String): Rascunho? {
-        val bloco = Regex("<personagem>([\\s\\S]*?)(</personagem>|$)").find(texto)?.groupValues?.get(1)
-            ?: return null
+        val semCerca = texto.replace(Regex("```[a-zA-Z]*"), "")
+        val tag = Regex("<personagem>([\\s\\S]*?)(</personagem>|$)", RegexOption.IGNORE_CASE).find(semCerca)
+        val bloco = tag?.groupValues?.get(1) ?: semCerca
+        return (porRotulos(bloco) ?: porJson(bloco))
+            ?.takeIf { it.persona.isNotBlank() && (tag != null || it.nome.isNotBlank()) }
+    }
+
+    /** Formato atual: «NOME: …», «PERSONA:», «SAUDAÇÃO:» (tolera markdown e acentos faltando). */
+    private fun porRotulos(bloco: String): Rascunho? {
+        val rotulo = Regex(
+            "^[\\s>*#_-]*(nome|persona|sauda[cç][aã]o)[*_\\s]*:[*_]*[ \\t]*",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE),
+        )
+        val achados = rotulo.findAll(bloco).toList()
+        if (achados.isEmpty()) return null
+        val partes = HashMap<String, String>()
+        achados.forEachIndexed { i, m ->
+            val fim = achados.getOrNull(i + 1)?.range?.first ?: bloco.length
+            val chave = m.groupValues[1].lowercase().let { if (it.startsWith("sauda")) "saudacao" else it }
+            if (chave !in partes) partes[chave] = bloco.substring(m.range.last + 1, fim).trim()
+        }
+        return Rascunho(
+            nome = partes["nome"].orEmpty().lineSequence().firstOrNull().orEmpty().trim('*', '_', ' ', '"'),
+            persona = partes["persona"].orEmpty(),
+            saudacao = partes["saudacao"].orEmpty(),
+        )
+    }
+
+    /** Formato antigo (JSON), pra fichas que já estavam na conversa. */
+    private fun porJson(bloco: String): Rascunho? {
         val json = bloco.substringAfter('{', "").substringBeforeLast('}', "")
         if (json.isBlank()) return null
         return runCatching {
@@ -676,13 +782,13 @@ object RoleplayRepository {
                 nome = o.optString("nome").trim(),
                 persona = o.optString("persona").trim(),
                 saudacao = o.optString("saudacao").trim(),
-            ).takeIf { it.nome.isNotBlank() || it.persona.isNotBlank() }
+            )
         }.getOrNull()
     }
 
     /** Texto da fala sem o bloco técnico da ficha (pra mostrar na tela). */
     fun semFicha(texto: String): String =
-        texto.replace(Regex("<personagem>[\\s\\S]*?(</personagem>|$)"), "").trim()
+        texto.replace(Regex("<personagem>[\\s\\S]*?(</personagem>|$)", RegexOption.IGNORE_CASE), "").trim()
 
     private fun novaId(): String = UUID.randomUUID().toString()
 }
