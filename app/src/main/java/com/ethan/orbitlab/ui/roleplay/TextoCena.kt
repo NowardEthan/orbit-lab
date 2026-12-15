@@ -96,7 +96,8 @@ internal fun inlineCena(texto: String, base: Color): AnnotatedString = buildAnno
     var i = 0
     var dentroFala = false
     var fechaFala = '"'
-    fun estiloFala() = SpanStyle(color = CoresCena.Fala)
+    // Fala sempre em pé, mesmo quando o modelo põe a fala dentro dos *asteriscos* da ação.
+    fun estiloFala() = SpanStyle(color = CoresCena.Fala, fontStyle = FontStyle.Normal)
     while (i < texto.length) {
         val c = texto[i]
         // Marcadores de ênfase: procura o fechamento igual; sem fechamento, é texto comum

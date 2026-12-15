@@ -312,16 +312,18 @@ object RoleplayRepository {
         _gerando.value = Gerando(cenaId, "", falante.id)
         job = scope.launch {
             val texto = StringBuilder()
-            // Contra o vício de repetir: penalidade leve + teto de tamanho (o modelo enrolava).
+            // Penalidades bem leves: em português, penalidade forte pune palavras comuns («de», «que»,
+            // «não») e o modelo começa a trocar por palavras erradas. A variedade vem da direção escondida.
             OpenRouterClient.streamComChave(
                 chave,
                 modelo,
                 mensagens,
-                temperatura = 0.9,
+                temperatura = 0.8,
                 extras = mapOf(
-                    "repetition_penalty" to 1.08,
-                    "frequency_penalty" to 0.3,
-                    "presence_penalty" to 0.2,
+                    "repetition_penalty" to 1.02,
+                    "frequency_penalty" to 0.05,
+                    "presence_penalty" to 0.1,
+                    "min_p" to 0.05,
                     "max_tokens" to 700,
                 ),
             ).collect { ev ->
@@ -413,6 +415,9 @@ object RoleplayRepository {
             append("espaço para o outro agir.")
             append("\n- Não repita frases, gestos, descrições ou ideias das suas respostas anteriores. ")
             append("Varie o vocabulário e o ritmo.")
+            append("\n- Português do Brasil correto e natural, como um brasileiro escreve no dia a dia: ")
+            append("concordância certa, frases que fazem sentido, nada de palavras inventadas ou traduzidas ")
+            append("ao pé da letra do inglês. Cada fala precisa ter lógica com o que acabou de acontecer.")
             append("\n- Nunca saia do personagem para comentar como IA, explicar regras ou pedir desculpas.")
             append("\n- Mantenha a continuidade: lembre do que já aconteceu, do lugar e das relações.")
             append("\n\nRealismo (o mais importante):")
