@@ -193,6 +193,55 @@ object OpenRouterClient {
     }
 
     /**
+     * Gera uma imagem pelo Image API do OpenRouter (chave do dono, colada no aparelho).
+     * [referencias] = data URLs ou https de imagens de referência (rosto, por exemplo).
+     * Devolve os bytes da imagem, ou lança erro.
+     */
+    suspend fun gerarImagem(
+        apiKey: String,
+        model: String,
+        prompt: String,
+        proporcao: String = "3:4",
+        referencias: List<String> = emptyList(),
+    ): ByteArray = withContext(Dispatchers.IO) {
+        val body = JSONObject().apply {
+            put("model", model)
+            put("prompt", prompt)
+            put("aspect_ratio", proporcao)
+            put("n", 1)
+            put("response_format", "b64_json")
+            if (referencias.isNotEmpty()) {
+                put(
+                    "input_references",
+                    JSONArray().apply {
+                        referencias.take(4).forEach { put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", it))) }
+                    },
+                )
+            }
+        }
+        val request = Request.Builder()
+            .url("${OpenRouterConfig.BASE_URL}/images")
+            .header("Authorization", "Bearer $apiKey")
+            .header("Content-Type", "application/json")
+            .header("HTTP-Referer", "https://orbitlab.local")
+            .header("X-Title", "OrbitLab")
+            .post(body.toString().toRequestBody("application/json".toMediaType()))
+            .build()
+        http.newCall(request).execute().use { response ->
+            val raw = response.body?.string().orEmpty()
+            if (!response.isSuccessful) throw IOException("OpenRouter HTTP ${response.code}: ${raw.take(200)}")
+            val item = JSONObject(raw).optJSONArray("data")?.optJSONObject(0) ?: throw IOException("Sem imagem na resposta")
+            val b64 = item.optString("b64_json")
+            if (b64.isNotBlank()) return@use Base64.decode(b64.substringAfter("base64,"), Base64.DEFAULT)
+            val url = item.optString("url").ifBlank { throw IOException("Sem imagem na resposta") }
+            http.newCall(Request.Builder().url(url).build()).execute().use { r ->
+                if (!r.isSuccessful) throw IOException("Download HTTP ${r.code}")
+                r.body?.bytes() ?: throw IOException("Imagem vazia")
+            }
+        }
+    }
+
+    /**
      * Chat completo (sem SSE) — uma resposta JSON.
      */
     suspend fun chat(

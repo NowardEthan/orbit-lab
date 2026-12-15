@@ -156,6 +156,8 @@ object MundoRepository {
         val reacao: String = "",
         /** Minhas mensagens: a pessoa já viu. */
         val vista: Boolean = false,
+        /** Mensagem que é uma foto da galeria. */
+        val fotoId: String = "",
     )
 
     /** Um e-mail no celular/notebook do personagem. */
@@ -177,7 +179,15 @@ object MundoRepository {
     data class Movimento(val id: String, val conta: String, val centavos: Long, val descricao: String, val hora: String)
 
     /** Foto da galeria (descrita em texto). [deQuem] vazio = foi você que tirou. */
-    data class Foto(val id: String, val descricao: String, val hora: String, val local: String, val deQuem: String = "")
+    data class Foto(
+        val id: String,
+        val descricao: String,
+        val hora: String,
+        val local: String,
+        val deQuem: String = "",
+        /** Caminho da imagem gerada no aparelho (vazio = só a descrição). */
+        val arquivo: String = "",
+    )
 
     /** Como o celular está personalizado. */
     data class Aparencia(
@@ -200,6 +210,8 @@ object MundoRepository {
         val contatos: List<String> = emptyList(),
         /** O que ficou estabelecido em conversas com cada pessoa (pra não contradizer depois). */
         val fatosContato: Map<String, List<String>> = emptyMap(),
+        /** Foto de perfil gerada de cada pessoa (nome → arquivo). Serve de rosto de referência. */
+        val retratos: Map<String, String> = emptyMap(),
     ) {
         val saldoTotal: Long get() = contas.sumOf { it.centavos }
         val totalNaoLidas: Int get() = naoLidas.values.sum() + emails.count { !it.lido }
@@ -380,6 +392,7 @@ object MundoRepository {
                                 citacaoDeMim = m.optBoolean("citEu"),
                                 reacao = m.optString("reacao"),
                                 vista = m.optBoolean("vista", true),
+                                fotoId = m.optString("foto"),
                             )
                         }
                     },
@@ -412,7 +425,10 @@ object MundoRepository {
                     fotos = (o.optJSONArray("fotos") ?: JSONArray()).let { arr ->
                         (0 until arr.length()).map { i ->
                             arr.getJSONObject(i).let {
-                                Foto(it.optString("id").ifBlank { novaId() }, it.optString("descricao"), it.optString("hora"), it.optString("local"), it.optString("deQuem"))
+                                Foto(
+                                    it.optString("id").ifBlank { novaId() }, it.optString("descricao"), it.optString("hora"),
+                                    it.optString("local"), it.optString("deQuem"), it.optString("arquivo"),
+                                )
                             }
                         }
                     },
@@ -421,6 +437,7 @@ object MundoRepository {
                     } ?: Aparencia(),
                     contatos = o.optJSONArray("contatos")?.let { arr -> (0 until arr.length()).map { arr.getString(it) } }
                         ?: conv.keys().asSequence().toList(),
+                    retratos = (o.optJSONObject("retratos") ?: JSONObject()).let { r -> r.keys().asSequence().associateWith { r.optString(it) } },
                     fatosContato = (o.optJSONObject("fatosContato") ?: JSONObject()).let { fc ->
                         fc.keys().asSequence().associateWith { n ->
                             val arr = fc.getJSONArray(n)
@@ -584,7 +601,7 @@ object MundoRepository {
                                         put(
                                             JSONObject().put("eu", it.deMim).put("texto", it.texto).put("hora", it.hora)
                                                 .put("id", it.id).put("cit", it.citacao).put("citEu", it.citacaoDeMim)
-                                                .put("reacao", it.reacao).put("vista", it.vista),
+                                                .put("reacao", it.reacao).put("vista", it.vista).put("foto", it.fotoId),
                                         )
                                     }
                                 },
@@ -615,11 +632,15 @@ object MundoRepository {
                                     "fotos",
                                     JSONArray().apply {
                                         c.fotos.takeLast(150).forEach {
-                                            put(JSONObject().put("id", it.id).put("descricao", it.descricao).put("hora", it.hora).put("local", it.local).put("deQuem", it.deQuem))
+                                            put(
+                                                JSONObject().put("id", it.id).put("descricao", it.descricao).put("hora", it.hora)
+                                                    .put("local", it.local).put("deQuem", it.deQuem).put("arquivo", it.arquivo),
+                                            )
                                         }
                                     },
                                 )
                                 .put("contatos", JSONArray().apply { c.contatos.forEach { put(it) } })
+                                .put("retratos", JSONObject().apply { c.retratos.forEach { (n, a) -> put(n, a) } })
                                 .put(
                                     "fatosContato",
                                     JSONObject().apply {
@@ -915,15 +936,31 @@ object MundoRepository {
      * O dinheiro é do app: contas com centavos e extrato. O narrador só manda «movimentos»
      * (entradas/saídas com valor exato); se ainda não houver contas, elas nascem do «dinheiro».
      */
+    /** Já existe saldo de verdade (conta com dinheiro ou algum movimento)? */
+    private fun saldoDefinido(c: Celular) = c.contas.isNotEmpty() && (c.contas.any { it.centavos != 0L } || c.extrato.isNotEmpty())
+
     private fun sincronizarDinheiro(mundoId: String, novo: Estado, e: Estado): Estado {
         val c = celular(mundoId)
         var contas = c.contas
         val extrato = c.extrato.toMutableList()
         val segmentos = e.dinheiro.split(';').map { it.trim() }.filter { it.isNotBlank() && Regex("\\d").containsMatchIn(it) }
-        if (contas.isEmpty()) {
-            contas = segmentos.mapNotNull { seg -> centavosDe(seg)?.let { Conta(nomeDaConta(seg), it) } }
+        if (!saldoDefinido(c)) {
+            // Saldo ainda não existe: nasce do que a história disser, com números.
+            val nascidas = segmentos.mapNotNull { seg -> centavosDe(seg)?.let { Conta(nomeDaConta(seg), it) } }
                 .distinctBy { it.nome.lowercase() }
-            if (contas.isEmpty()) return e
+            if (nascidas.isEmpty() || nascidas.all { it.centavos == 0L }) return e
+            contas = nascidas
+            // Se no mesmo turno já houve gasto/entrada, aplica também.
+            novo.movimentos.forEach { linha ->
+                val valor = centavosDe(linha) ?: return@forEach
+                val t = linha.trim()
+                val entrada = t.startsWith("+")
+                val alvo = contas.firstOrNull { it.nome != "Carteira" } ?: contas.first()
+                contas = contas.map { if (it.nome == alvo.nome) it.copy(centavos = it.centavos + if (entrada) valor else -valor) else it }
+                extrato += Movimento(novaId(), alvo.nome, if (entrada) valor else -valor,
+                    t.trimStart('+', '-', '−', ' ').replace(Regex("^R\\$\\s*"), "").replace(Regex("^[\\d.,]+\\s*"), "").ifBlank { "Movimento" },
+                    novo.hora.ifBlank { e.hora })
+            }
         } else {
             novo.movimentos.forEach { linha ->
                 val valor = centavosDe(linha) ?: return@forEach
@@ -1034,18 +1071,134 @@ object MundoRepository {
     fun tirarFoto(mundoId: String, descricao: String) {
         val d = descricao.trim().ifBlank { return }
         val e = _estados.value[mundoId] ?: Estado()
-        val foto = Foto(novaId(), d, e.hora, lugarCurto(e.local))
+        adicionarFoto(mundoId, Foto(novaId(), d, e.hora, lugarCurto(e.local)))
+    }
+
+    /** Põe a foto na galeria e, se tiver modelo de imagem ligado, gera a imagem dela. */
+    private fun adicionarFoto(mundoId: String, foto: Foto) {
         _celulares.update { m -> m + (mundoId to celular(mundoId).let { it.copy(fotos = it.fotos + foto) }) }
         gravar()
+        gerarImagemDaFoto(mundoId, foto)
     }
 
     fun apagarFoto(mundoId: String, id: String) {
+        celular(mundoId).fotos.firstOrNull { it.id == id }?.arquivo?.takeIf { it.isNotBlank() }?.let { runCatching { File(it).delete() } }
         _celulares.update { m -> m + (mundoId to celular(mundoId).let { it.copy(fotos = it.fotos.filterNot { f -> f.id == id }) }) }
         gravar()
     }
 
+    // ───────────── Fotos com IA (modelo de imagem do OpenRouter, chave do dono) ─────────────
+
+    private val _gerandoFotos = MutableStateFlow<Set<String>>(emptySet())
+    /** Ids de foto (ou «retrato|Nome») sendo geradas agora. */
+    val gerandoFotos: StateFlow<Set<String>> = _gerandoFotos.asStateFlow()
+
+    private fun pastaFotos(): File? = arquivo?.parentFile?.let { File(it, "roleplay_fotos").apply { mkdirs() } }
+
+    private fun podeGerarImagem(): Boolean =
+        PrefsRepository.roleplayModeloImagem.value.isNotBlank() && PrefsRepository.roleplayChave().isNotBlank() &&
+            PrefsRepository.roleplayImagensRestantes() > 0
+
+    private fun aparenciaDe(mundo: Mundo, nome: String): String {
+        val primeiro = nome.substringBefore(' ')
+        val p = RoleplayRepository.personagens.value.firstOrNull {
+            it.id in mundo.elenco && it.nome.substringBefore(' ').equals(primeiro, ignoreCase = true)
+        }
+        val mem = _memorias.value[mundo.id]?.personagens.orEmpty().firstOrNull { it.contains(primeiro, ignoreCase = true) }
+        return listOfNotNull(p?.persona?.take(500), mem).joinToString(" ")
+    }
+
+    private fun retratoDe(mundoId: String, nome: String): String? {
+        val primeiro = nome.substringBefore(' ')
+        return celular(mundoId).retratos.entries.firstOrNull { it.key.substringBefore(' ').equals(primeiro, ignoreCase = true) }
+            ?.value?.takeIf { File(it).exists() }
+    }
+
+    private fun dataUrl(caminho: String): String? = runCatching {
+        val bytes = File(caminho).readBytes()
+        "data:image/png;base64," + android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+    }.getOrNull()
+
+    private suspend fun gerarESalvar(prompt: String, proporcao: String, referencias: List<String>, nome: String): String? {
+        val pasta = pastaFotos() ?: return null
+        val bytes = runCatching {
+            kotlinx.coroutines.withTimeoutOrNull(90_000) {
+                OpenRouterClient.gerarImagem(
+                    PrefsRepository.roleplayChave(), PrefsRepository.roleplayModeloImagem.value, prompt, proporcao, referencias,
+                )
+            }
+        }.getOrNull() ?: return null
+        PrefsRepository.contarRoleplayImagem()
+        val f = File(pasta, "$nome.img")
+        return runCatching { f.writeBytes(bytes); f.absolutePath }.getOrNull()
+    }
+
+    private fun gerarImagemDaFoto(mundoId: String, foto: Foto) {
+        if (!podeGerarImagem()) return
+        val mundo = _mundos.value.firstOrNull { it.id == mundoId } ?: return
+        val e = _estados.value[mundoId] ?: Estado()
+        val prompt = buildString {
+            append("Foto realista tirada com a câmera de um celular: enquadramento casual, luz natural do ambiente, ")
+            append("sem texto, legenda ou marca d'água. ")
+            append("O que aparece: ").append(foto.descricao).append(". ")
+            val lugar = foto.local.ifBlank { lugarCurto(e.local) }
+            if (lugar.isNotBlank()) append("Lugar: ").append(lugar).append(". ")
+            if (foto.hora.isNotBlank() || e.clima.isNotBlank()) append("Momento: ").append(listOf(foto.hora, e.clima).filter { it.isNotBlank() }.joinToString(", ")).append(". ")
+            if (foto.deQuem.isNotBlank()) {
+                append("Foi ").append(foto.deQuem).append(" que tirou. ")
+                val ap = aparenciaDe(mundo, foto.deQuem)
+                if (ap.isNotBlank()) append("Se ").append(foto.deQuem.substringBefore(' ')).append(" aparecer, é assim: ").append(ap.take(500)).append(" ")
+            }
+        }
+        val referencias = foto.deQuem.takeIf { it.isNotBlank() }?.let { retratoDe(mundoId, it) }?.let { dataUrl(it) }
+        val refs = listOfNotNull(referencias)
+        val prompt2 = if (refs.isNotEmpty()) prompt + "A pessoa da imagem de referência é ${foto.deQuem}: se ela aparecer, mantenha o mesmo rosto." else prompt
+        _gerandoFotos.update { it + foto.id }
+        scope.launch {
+            val caminho = gerarESalvar(prompt2, "3:4", refs, foto.id)
+            _gerandoFotos.update { it - foto.id }
+            if (caminho != null) {
+                _celulares.update { m ->
+                    val c = m[mundoId] ?: return@update m
+                    m + (mundoId to c.copy(fotos = c.fotos.map { if (it.id == foto.id) it.copy(arquivo = caminho) else it }))
+                }
+                gravar()
+            }
+        }
+    }
+
+    /** Gera de novo a imagem de uma foto que ficou só na descrição. */
+    fun gerarImagemDeNovo(mundoId: String, fotoId: String) {
+        celular(mundoId).fotos.firstOrNull { it.id == fotoId }?.let { gerarImagemDaFoto(mundoId, it) }
+    }
+
+    /** Foto de perfil de alguém: vira o rosto de referência das fotos que a pessoa mandar. */
+    fun gerarRetrato(mundoId: String, nome: String) {
+        if (!podeGerarImagem()) return
+        val mundo = _mundos.value.firstOrNull { it.id == mundoId } ?: return
+        val k = "retrato|$nome"
+        if (k in _gerandoFotos.value) return
+        val ap = aparenciaDe(mundo, nome).ifBlank { perfil(mundoId, nome).sobre }
+        val prompt = "Foto de perfil realista, estilo selfie de rede social, rosto bem visível, luz natural, fundo simples e " +
+            "desfocado, sem texto. A pessoa: $nome. " + ap.take(700) +
+            " Contexto do mundo: " + mundo.premissa.take(300)
+        _gerandoFotos.update { it + k }
+        scope.launch {
+            val caminho = gerarESalvar(prompt, "1:1", emptyList(), "retrato_" + novaId())
+            _gerandoFotos.update { it - k }
+            if (caminho != null) {
+                _celulares.update { m ->
+                    val c = m[mundoId] ?: Celular()
+                    c.retratos[nome]?.let { velho -> runCatching { File(velho).delete() } }
+                    m + (mundoId to c.copy(retratos = c.retratos + (nome to caminho)))
+                }
+                gravar()
+            }
+        }
+    }
+
     fun mandarFoto(mundoId: String, contato: String, foto: Foto) {
-        registrarMsg(mundoId, contato, MsgCel(true, "📷 Foto: ${foto.descricao}", _estados.value[mundoId]?.hora.orEmpty()), naoLida = false)
+        registrarMsg(mundoId, contato, MsgCel(true, "📷 Foto: ${foto.descricao}", _estados.value[mundoId]?.hora.orEmpty(), fotoId = foto.id), naoLida = false)
         gravar()
         responderPeloCelular(mundoId, contato)
     }
@@ -1265,15 +1418,14 @@ object MundoRepository {
                 _digitando.update { it - k }
                 val hora = _estados.value[mundoId]?.hora.orEmpty()
                 val foto = Regex("^\\[foto:\\s*(.+?)\\]$", RegexOption.IGNORE_CASE).find(l)?.groupValues?.get(1)
-                if (foto != null) {
-                    val f = Foto(novaId(), foto, hora, "", deQuem = contato)
-                    _celulares.update { m -> m + (mundoId to celular(mundoId).let { it.copy(fotos = it.fotos + f) }) }
-                }
+                val f = foto?.let { Foto(novaId(), it, hora, "", deQuem = contato) }
+                if (f != null) adicionarFoto(mundoId, f)
                 registrarMsg(
                     mundoId, contato,
                     MsgCel(
                         false, if (foto != null) "📷 Foto: $foto" else l, hora,
                         citacao = citada?.texto?.take(160).orEmpty(), citacaoDeMim = citada?.deMim == true,
+                        fotoId = f?.id.orEmpty(),
                     ),
                     naoLida = true,
                 )
@@ -1660,10 +1812,7 @@ object MundoRepository {
             val junto = novo.sobre(_estados.value[mundoId] ?: Estado())
             _estados.update { it + (mundoId to sincronizarDinheiro(mundoId, novo, atualizarBaterias(mundoId, junto))) }
             novo.contatos.forEach { salvarContato(mundoId, it) }
-            novo.fotos.forEach { d ->
-                val foto = Foto(novaId(), d, novo.hora.ifBlank { junto.hora }, lugarCurto(junto.local))
-                _celulares.update { m -> m + (mundoId to celular(mundoId).let { it.copy(fotos = it.fotos + foto) }) }
-            }
+            novo.fotos.forEach { d -> adicionarFoto(mundoId, Foto(novaId(), d, novo.hora.ifBlank { junto.hora }, lugarCurto(junto.local))) }
             novo.mensagens.forEach { linha ->
                 lerMensagem(linha)?.let { (nome, msg) -> registrarMsg(mundoId, nome, MsgCel(false, msg, novo.hora), naoLida = true) }
             }
@@ -1956,7 +2105,7 @@ object MundoRepository {
                 append("vezes nem responde). Não invente mensagens toda hora; só quando fizer sentido.")
                 append("\n\nFormato do bloco (sempre no fim, depois da narração):")
                 append("\n<estado>\nlocal: lugar exato\nhora: dia da semana e hora (ex.: terça, 14:52)")
-                append("\nclima: tempo e temperatura\ndinheiro: copie do estado atual\nmovimentos: -38,00 o que foi; +100,00 o que foi (ou -)\nfotos: o que aparece na foto (ou -)\ncontatos: quem trocou número neste turno (ou -)\nenergia: 0-100")
+                append("\nclima: tempo e temperatura\ndinheiro: valores exatos com números, ex.: R$ 1.250,00 (Conta principal); R$ 40,00 (Carteira); se já existe saldo, copie o do estado\nmovimentos: -38,00 o que foi; +100,00 o que foi (ou -)\nfotos: o que aparece na foto (ou -)\ncontatos: quem trocou número neste turno (ou -)\nenergia: 0-100")
                 append("\nhumor: uma palavra ou duas\ninventario: item; item; item")
                 append("\nrelacoes: Nome 0-100 como está; Nome 0-100 como está")
                 append("\nobjetivos: objetivo; objetivo\nteste: Habilidade — N/20 — resultado (ou -)")
@@ -1981,6 +2130,15 @@ object MundoRepository {
                     append("\nagenda: ").append(estado.compromissos.joinToString("; ").ifBlank { "-" })
                     append("\ntrabalho: ").append(estado.trabalho.ifBlank { "-" })
                     append("\nposses: ").append(estado.bens.joinToString("; ").ifBlank { "-" })
+                }
+                val cel = celular(mundo.id)
+                if (saldoDefinido(cel)) {
+                    append("\n\nSaldo EXATO do usuário agora (o app controla; se ele conferir o saldo, olhar o banco ou ")
+                    append("perguntar quanto tem, use exatamente estes valores): ").append(textoDinheiro(cel.contas))
+                } else {
+                    append("\n\nSaldo do usuário: AINDA NÃO DEFINIDO. Defina já neste turno em «dinheiro», com números ")
+                    append("exatos (nada de «uns» ou «cerca de»), coerente com a história, com quem ele é e com o que já foi dito ")
+                    append("sobre dinheiro (ex.: R$ 2.340,50 (Conta principal); R$ 85,00 (Carteira)).")
                 }
                 _progressos.value[mundo.id]?.let { p ->
                     if (p.conquistas.isNotEmpty()) {

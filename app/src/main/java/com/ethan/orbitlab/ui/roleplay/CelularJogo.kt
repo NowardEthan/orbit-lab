@@ -13,6 +13,18 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import com.ethan.orbitlab.data.PrefsRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -202,6 +214,7 @@ internal fun CelularJogo(
     }
     BackHandler { if (semBateria) onFechar() else voltar() }
 
+    CompositionLocalProvider(LocalRetratos provides celular.retratos) {
     Box(
         Modifier
             .fillMaxSize()
@@ -280,6 +293,7 @@ internal fun CelularJogo(
             }
         }
     }
+}
 }
 
 private fun horaCurta(hora: String): String =
@@ -472,7 +486,7 @@ private fun AppMensagens(celular: MundoRepository.Celular, contatos: List<String
                         .padding(vertical = 10.dp, horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    MonogramaPersonagem(nome, tamanho = 46)
+                    AvatarContato(nome, 46)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -545,7 +559,7 @@ private fun AppConversa(
                 Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).orbitPressable(onClick = onPerfil).padding(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                MonogramaPersonagem(contato, tamanho = 38)
+                AvatarContato(contato, 38)
                 Spacer(Modifier.width(10.dp))
                 Column {
                     Text(contato, color = OrbitTokens.textHiN, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -583,6 +597,7 @@ private fun AppConversa(
                     onResponder = { respondendo = m },
                     onMenu = { menuDe = m },
                     onCurtir = { if (!m.deMim) MundoRepository.reagir(mundoId, contato, m.id, "❤️") },
+                    fotoReal = m.fotoId.takeIf { it.isNotBlank() }?.let { id -> celular.fotos.firstOrNull { it.id == id } },
                     onCitacao = {
                         val alvo = msgs.indexOfLast { it.texto.startsWith(m.citacao.take(40)) }
                         if (alvo >= 0) escopo.launch { lista.animateScrollToItem(alvo) }
@@ -716,6 +731,7 @@ private fun BolhaCel(
     onMenu: () -> Unit,
     onCurtir: () -> Unit,
     onCitacao: () -> Unit,
+    fotoReal: MundoRepository.Foto? = null,
 ) {
     val pix = m.texto.startsWith("💸")
     val foto = m.texto.startsWith("📷")
@@ -794,7 +810,7 @@ private fun BolhaCel(
                     if (foto) {
                         val desc = m.texto.removePrefix("📷").trim().removePrefix("Foto:").trim()
                         Box(Modifier.width(220.dp).aspectRatio(4f / 3f)) {
-                            MiniFoto(MundoRepository.Foto("", desc, m.hora, ""), mostrarTexto = true)
+                            MiniFoto(fotoReal ?: MundoRepository.Foto("", desc, m.hora, ""), mostrarTexto = true)
                         }
                     } else if (pix) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -993,7 +1009,7 @@ private fun AppContatos(mundoId: String, contatos: List<String>, justo: Boolean,
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).orbitPressable(onClick = { abrir(n) }).padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        MonogramaPersonagem(n, tamanho = 40)
+                        AvatarContato(n, 40)
                         Spacer(Modifier.width(12.dp))
                         Text(n, color = OrbitTokens.textHiN, fontSize = 15.sp)
                     }
@@ -1036,8 +1052,19 @@ private fun AppPerfil(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            MonogramaPersonagem(nome, tamanho = 96)
+            AvatarContato(nome, 110)
             Text(nome, color = OrbitTokens.textHiN, fontSize = 24.sp, fontFamily = FontFamily.Serif)
+            val modeloImagem by PrefsRepository.roleplayModeloImagem.collectAsState()
+            val gerando by MundoRepository.gerandoFotos.collectAsState()
+            if (modeloImagem.isNotBlank()) {
+                if ("retrato|$nome" in gerando) {
+                    Text("Gerando foto de perfil…", color = Perola, fontSize = 12.sp)
+                } else {
+                    Chip(if (retratoDoContato(LocalRetratos.current, nome) == null) "Gerar foto de perfil" else "Nova foto de perfil") {
+                        MundoRepository.gerarRetrato(mundoId, nome)
+                    }
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 AcaoPerfil(Icons.Rounded.Chat, "Mensagem", onMensagem)
                 AcaoPerfil(Icons.Rounded.AccountBalance, "Pix", onPix)
@@ -1638,11 +1665,23 @@ private fun MiniFoto(f: MundoRepository.Foto, mostrarTexto: Boolean = false) {
     val h = ((f.descricao.hashCode() % 360) + 360) % 360
     val c1 = Color.hsv(h.toFloat(), 0.32f, 0.42f)
     val c2 = Color.hsv(((h + 50) % 360).toFloat(), 0.38f, 0.2f)
+    val gerando by MundoRepository.gerandoFotos.collectAsState()
+    val imagem = imagemDoArquivo(f.arquivo)
     Box(
         Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)).background(Brush.linearGradient(listOf(c1, c2))),
         contentAlignment = Alignment.Center,
     ) {
-        if (mostrarTexto) {
+        if (imagem != null) {
+            Image(imagem, contentDescription = f.descricao, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        } else if (f.id.isNotBlank() && f.id in gerando) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                CircularProgressIndicator(color = Color.White.copy(alpha = 0.8f), strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
+                if (mostrarTexto) {
+                    Spacer(Modifier.height(8.dp))
+                    Text("revelando…", color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
+                }
+            }
+        } else if (mostrarTexto) {
             Column(Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(Icons.Rounded.PhotoCamera, contentDescription = null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(20.dp))
                 Spacer(Modifier.height(6.dp))
@@ -1651,6 +1690,43 @@ private fun MiniFoto(f: MundoRepository.Foto, mostrarTexto: Boolean = false) {
         } else {
             Icon(Icons.Rounded.PhotoCamera, contentDescription = null, tint = Color.White.copy(alpha = 0.45f), modifier = Modifier.size(18.dp))
         }
+    }
+}
+
+private val LocalRetratos = compositionLocalOf<Map<String, String>> { emptyMap() }
+
+private fun retratoDoContato(retratos: Map<String, String>, nome: String): String? {
+    val primeiro = nome.substringBefore(' ')
+    return retratos.entries.firstOrNull { it.key.substringBefore(' ').equals(primeiro, ignoreCase = true) }?.value
+}
+
+private val cacheImagens = android.util.LruCache<String, ImageBitmap>(48)
+
+/** Lê a imagem do aparelho (fora da thread de UI), com cache. */
+@Composable
+private fun imagemDoArquivo(caminho: String): ImageBitmap? {
+    if (caminho.isBlank()) return null
+    val estado by produceState(cacheImagens.get(caminho), caminho) {
+        if (value == null) {
+            value = withContext(Dispatchers.IO) {
+                runCatching {
+                    val opcoes = BitmapFactory.Options().apply { inSampleSize = 2 }
+                    BitmapFactory.decodeFile(caminho, opcoes)?.asImageBitmap()
+                }.getOrNull()
+            }?.also { cacheImagens.put(caminho, it) }
+        }
+    }
+    return estado
+}
+
+/** Foto de perfil gerada, ou a inicial de sempre. */
+@Composable
+private fun AvatarContato(nome: String, tamanho: Int) {
+    val img = imagemDoArquivo(retratoDoContato(LocalRetratos.current, nome).orEmpty())
+    if (img != null) {
+        Image(img, contentDescription = nome, contentScale = ContentScale.Crop, modifier = Modifier.size(tamanho.dp).clip(CircleShape))
+    } else {
+        MonogramaPersonagem(nome, tamanho = tamanho)
     }
 }
 
@@ -1719,7 +1795,13 @@ private fun AppVerFoto(mundoId: String, f: MundoRepository.Foto?, contatos: List
             }
         }
         Column(Modifier.weight(1f).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Box(Modifier.fillMaxWidth().aspectRatio(3f / 4f)) { MiniFoto(f, mostrarTexto = true) }
+            Box(Modifier.fillMaxWidth().aspectRatio(3f / 4f)) { MiniFoto(f, mostrarTexto = f.arquivo.isBlank()) }
+            if (f.arquivo.isNotBlank()) Text(f.descricao, color = OrbitTokens.textHiN, fontSize = 14.sp, lineHeight = 20.sp)
+            val modeloImagem by PrefsRepository.roleplayModeloImagem.collectAsState()
+            val gerando by MundoRepository.gerandoFotos.collectAsState()
+            if (f.arquivo.isBlank() && modeloImagem.isNotBlank() && f.id !in gerando) {
+                Chip("Gerar imagem") { MundoRepository.gerarImagemDeNovo(mundoId, f.id) }
+            }
             Text(
                 listOf(if (f.deQuem.isNotBlank()) "De ${f.deQuem}" else null, f.local.ifBlank { null }, f.hora.ifBlank { null })
                     .filterNotNull().joinToString(" · "),
@@ -1884,6 +1966,29 @@ private fun AppAjustes(mundoId: String, ap: MundoRepository.Aparencia, onVoltar:
                 ChipEscolha("Coloridos", marcado = ap.coloridos) { MundoRepository.salvarAparencia(mundoId, ap.copy(coloridos = true)) }
                 ChipEscolha("Grafite", marcado = !ap.coloridos) { MundoRepository.salvarAparencia(mundoId, ap.copy(coloridos = false)) }
             }
+            TituloSecao("Fotos com IA")
+            val modeloImagem by PrefsRepository.roleplayModeloImagem.collectAsState()
+            val opcoes = listOf(
+                "Desligado" to "",
+                "Econômico" to "black-forest-labs/flux-3-image-klein",
+                "Qualidade" to "bytedance-seed/seedream-5-0-flash",
+                "Rosto fiel" to "google/gemini-nano-banana-2.1",
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                opcoes.take(2).forEach { (n, m) -> ChipEscolha(n, marcado = modeloImagem == m) { PrefsRepository.salvarRoleplayModeloImagem(m) } }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                opcoes.drop(2).forEach { (n, m) -> ChipEscolha(n, marcado = modeloImagem == m) { PrefsRepository.salvarRoleplayModeloImagem(m) } }
+            }
+            Text(
+                if (modeloImagem.isBlank()) "As fotos ficam só na descrição. Ligue pra gerar imagens com a sua chave do OpenRouter."
+                else "Gera a imagem quando você tira uma foto ou alguém te manda uma. Custo aproximado por imagem: " +
+                    "Econômico ~US$ 0,01 · Qualidade ~US$ 0,02 · Rosto fiel ~US$ 0,05. " +
+                    "Limite de ${PrefsRepository.ROLEPLAY_IMAGENS_POR_DIA} por dia (restam ${PrefsRepository.roleplayImagensRestantes()} hoje).",
+                color = OrbitTokens.textMidN,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+            )
             TituloSecao("Seu nome no celular")
             Campo("Nome", nome, { nome = it }, "Aparece no banco e nos e-mails")
             Spacer(Modifier.height(12.dp))
