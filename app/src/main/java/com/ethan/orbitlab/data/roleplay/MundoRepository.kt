@@ -321,7 +321,7 @@ object MundoRepository {
                 val arr = ss.getJSONArray(id)
                 (0 until arr.length()).map { i ->
                     val o = arr.getJSONObject(i)
-                    Fala(o.getString("id"), o.optBoolean("usuario"), o.optString("texto"))
+                    Fala(o.getString("id"), o.optBoolean("usuario"), o.optString("texto"), o.optString("falante").ifBlank { null })
                 }
             }
             val es = raiz.optJSONObject("estados") ?: JSONObject()
@@ -508,7 +508,7 @@ object MundoRepository {
                             id,
                             JSONArray().apply {
                                 falas.forEach {
-                                    put(JSONObject().put("id", it.id).put("usuario", it.doUsuario).put("texto", it.texto))
+                                    put(JSONObject().put("id", it.id).put("usuario", it.doUsuario).put("texto", it.texto).apply { it.falanteId?.let { f -> put("falante", f) } })
                                 }
                             },
                         )
@@ -1572,6 +1572,32 @@ object MundoRepository {
         }
     }
 
+    /**
+     * A pessoa está na mesma cena que o usuário agora? (Aparece na última narração ou num gesto depois dela.)
+     * Aí a mensagem vira papo escondido: ela lê ali do lado e reage com o corpo também.
+     */
+    fun pertoDeVoce(mundoId: String, contato: String): Boolean {
+        val primeiro = contato.trim().substringBefore(' ').ifBlank { return false }
+        val re = Regex("\\b" + Regex.escape(primeiro) + "\\b", RegexOption.IGNORE_CASE)
+        val falas = _sessoes.value[mundoId].orEmpty()
+        val iUlt = falas.indexOfLast { !it.doUsuario && it.falanteId != GESTO }
+        if (iUlt < 0) return false
+        val ult = semEstado(falas[iUlt].texto)
+        // Saiu de cena no fim da narração? («Isabella vai embora», «se despede»)
+        val fim = ult.takeLast(400)
+        val saiu = re.containsMatchIn(fim) && Regex("(vai embora|foi embora|se despede|sai da sala|saiu|se afasta|desaparece)", RegexOption.IGNORE_CASE).containsMatchIn(fim)
+        return !saiu && (re.containsMatchIn(ult) || falas.drop(iUlt + 1).any { it.falanteId == GESTO && re.containsMatchIn(it.texto) })
+    }
+
+    /** Nome do contato (como está no celular) a partir do primeiro nome; senão o próprio nome. */
+    fun contatoPorNome(mundoId: String, primeiro: String): String {
+        val c = celular(mundoId)
+        return (c.conversas.keys + c.contatos).firstOrNull { it.substringBefore(' ').equals(primeiro, ignoreCase = true) } ?: primeiro
+    }
+
+    /** Marca das falas curtas de gesto (quem está na cena reagindo a uma mensagem). */
+    const val GESTO = "gesto"
+
     private fun contextoDoContato(mundo: Mundo, contato: String, email: Boolean): String {
         val e = _estados.value[mundo.id] ?: Estado()
         val narracoes = _sessoes.value[mundo.id].orEmpty().filter { !it.doUsuario }
@@ -1623,6 +1649,17 @@ object MundoRepository {
             append("\n\nO mundo: ").append(mundo.titulo).append("\n").append(mundo.premissa.take(1500))
             if (mundo.voce.isNotBlank()) append("\n\nQuem é o usuário: ").append(mundo.voce.take(500))
             if (e.hora.isNotBlank()) append("\n\nAgora na história: ").append(e.hora)
+            if (!email && pertoDeVoce(mundo.id, contato)) {
+                append("\n\nAGORA VOCÊS ESTÃO NO MESMO LUGAR")
+                if (e.local.isNotBlank()) append(" (").append(e.local).append(")")
+                append(". O usuário está aí do seu lado e escolheu mandar mensagem em vez de falar em voz alta: é um papo ")
+                append("discreto, escondido de quem está em volta. Você sabe que ele está te vendo. Responda por mensagem ")
+                append("(pode ser cúmplice, provocar, mandar ele prestar atenção, rir da situação), e diga o que você faz com o ")
+                append("corpo, numa linha só: [gesto: o que os outros veriam você fazer, em terceira pessoa, presente, sem o seu ")
+                append("nome no começo, ex.: «pega o celular por baixo da mesa, lê e segura o riso, sem olhar pra você»]. ")
+                append("Às vezes o gesto basta (um olhar, um chute de leve no pé, um bilhete), sem mensagem nenhuma. ")
+                append("Se fizer mais sentido falar baixinho em vez de digitar, use o gesto pra isso (ex.: «se inclina e cochicha: …»).")
+            }
             if (recentes.isNotBlank()) {
                 append("\n\nO que acabou de acontecer na história (você só sabe disso se estava lá ou ficou sabendo; ")
                 append("não comente o que não viu):\n").append(recentes)
@@ -1708,7 +1745,16 @@ object MundoRepository {
                 }
                 gravar()
             }
-            val linhas = todas.map { LEMBRAR.replace(it, "").trim() }.filter { it.isNotBlank() && !reacao.matches(it) }.take(4)
+            // [gesto: …] → o que ela faz na cena; entra na história como uma linha curta.
+            val gestoRe = Regex("\\[gesto:\\s*(.+?)\\]", RegexOption.IGNORE_CASE)
+            todas.firstNotNullOfOrNull { gestoRe.find(it)?.groupValues?.get(1)?.trim() }?.takeIf { it.isNotBlank() }?.let { g ->
+                val nome = contato.substringBefore(' ')
+                val frase = g.trim().trimEnd('.').let { if (it.startsWith(nome, ignoreCase = true)) it else "$nome ${it.replaceFirstChar { c -> c.lowercase() }}" }
+                _sessoes.update { s -> s + (mundoId to s[mundoId].orEmpty() + Fala(novaId(), false, "*$frase.*", falanteId = GESTO)) }
+                _aviso.value = "$frase."
+                gravar()
+            }
+            val linhas = todas.map { gestoRe.replace(LEMBRAR.replace(it, ""), "").trim() }.filter { it.isNotBlank() && !reacao.matches(it) }.take(4)
             if (linhas.isEmpty() || (linhas.first().startsWith("[") &&
                     !linhas.first().startsWith("[foto", ignoreCase = true) && !linhas.first().startsWith("[re:", ignoreCase = true))
             ) {
@@ -2130,8 +2176,9 @@ object MundoRepository {
     fun refazer(mundoId: String) {
         if (_gerando.value != null) return
         val falas = _sessoes.value[mundoId].orEmpty()
-        val ultima = falas.lastOrNull() ?: return comecar(mundoId)
-        if (!ultima.doUsuario) _sessoes.update { it + (mundoId to falas.dropLast(1)) }
+        val semGestos = falas.dropLastWhile { it.falanteId == GESTO }
+        val ultima = semGestos.lastOrNull() ?: return comecar(mundoId)
+        if (!ultima.doUsuario) _sessoes.update { it + (mundoId to semGestos.dropLast(1)) }
         if (_sessoes.value[mundoId].orEmpty().isEmpty()) comecar(mundoId) else narrar(mundoId)
     }
 
@@ -2815,7 +2862,9 @@ object MundoRepository {
             if (trocadas.isNotEmpty()) {
                 partes += "MENSAGENS DE CELULAR TROCADAS DESDE A ÚLTIMA CENA (aconteceram de verdade: chegaram, foram " +
                     "lidas, e quem respondeu sabe o que respondeu; nunca diga que não chegou ou que a pessoa não sabe):\n" +
-                    trocadas.joinToString("\n") { (c, m) -> (if (m.deMim) "usuário → $c: " else "$c → usuário: ") + m.texto.take(200) }
+                    trocadas.joinToString("\n") { (c, m) -> (if (m.deMim) "usuário → $c: " else "$c → usuário: ") + m.texto.take(200) } +
+                    "\nSe quem trocou mensagem está na cena, foi um papo escondido ali mesmo: continue a cena a partir disso " +
+                    "(olhares, risadas contidas, alguém percebendo, o professor chamando atenção) sem repetir as mensagens."
             }
             partes += "Termine com o bloco <estado> completo."
         }

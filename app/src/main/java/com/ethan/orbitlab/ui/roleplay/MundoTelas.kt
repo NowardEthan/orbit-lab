@@ -385,7 +385,7 @@ internal fun EditorMundo(id: String?, onBack: () -> Unit, onSalvo: (String) -> U
 
 // ───────────── Sessão ─────────────
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 internal fun SessaoMundo(
     id: String,
@@ -557,6 +557,22 @@ internal fun SessaoMundo(
                 itemsIndexed(falas, key = { _, f -> f.id }) { i, f ->
                     if (f.doUsuario) {
                         FalaRp(texto = f.texto, doUsuario = true, onLongClick = { if (!ocupado) falaApagar = f })
+                    } else if (f.falanteId == MundoRepository.GESTO) {
+                        // Reação de quem está na cena a uma mensagem discreta.
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 8.dp).combinedClickable(onClick = { celularAberto = MundoRepository.contatoPorNome(id, f.texto.trim('*', ' ').substringBefore(' ')) }, onLongClick = { if (!ocupado) falaApagar = f }),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, tint = OrbitTokens.textLowN, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                f.texto.trim('*', ' '),
+                                color = OrbitTokens.textMidN,
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp,
+                                fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                            )
+                        }
                     } else {
                         val est = locais.getOrNull(i)
                         val anterior = locais.take(i).lastOrNull { !it?.local.isNullOrBlank() }?.local

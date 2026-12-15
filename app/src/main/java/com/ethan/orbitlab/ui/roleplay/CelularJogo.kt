@@ -535,6 +535,15 @@ private fun AppConversa(
     val msgs = celular.conversas.entries.firstOrNull { it.key.equals(contato, ignoreCase = true) }?.value.orEmpty()
     val digitando by MundoRepository.digitando.collectAsState()
     val escrevendo = "$mundoId|$contato" in digitando
+    val sessoes by MundoRepository.sessoes.collectAsState()
+    val falasMundo = sessoes[mundoId].orEmpty()
+    val perto = remember(falasMundo.size, contato) { MundoRepository.pertoDeVoce(mundoId, contato) }
+    // Último gesto dela na cena (depois da última narração), pra ver a reação ali do lado.
+    val gesto = remember(falasMundo.size, contato) {
+        falasMundo.takeLastWhile { it.falanteId == MundoRepository.GESTO }
+            .lastOrNull { it.texto.contains(contato.substringBefore(' '), ignoreCase = true) }
+            ?.texto?.trim('*', ' ')
+    }
     var texto by remember { mutableStateOf("") }
     var anexo by remember { mutableStateOf(false) }
     var escolherFoto by remember { mutableStateOf(false) }
@@ -564,12 +573,31 @@ private fun AppConversa(
                 Column {
                     Text(contato, color = OrbitTokens.textHiN, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        if (escrevendo) "digitando…" else "toque pra ver o perfil",
+                        when {
+                            escrevendo -> "digitando…"
+                            perto -> "aqui do seu lado · conversa discreta"
+                            else -> "toque pra ver o perfil"
+                        },
                         color = if (escrevendo) Perola else OrbitTokens.textLowN,
                         fontSize = 12.sp,
                     )
                 }
             }
+        }
+        if (perto && gesto != null) {
+            Text(
+                gesto,
+                color = OrbitTokens.textMidN,
+                fontSize = 12.sp,
+                fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                lineHeight = 16.sp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(OrbitTokens.graphiteSurf)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            )
         }
         LazyColumn(
             state = lista,
