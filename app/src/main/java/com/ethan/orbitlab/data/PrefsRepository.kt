@@ -44,6 +44,8 @@ object PrefsRepository {
     private const val KEY_ROLEPLAY_LIBERADO = "orbit.lab.roleplay.liberado"
     private const val KEY_ROLEPLAY_MODELO_MEMORIA = "orbit.lab.roleplay.modelo.memoria"
     private const val KEY_ROLEPLAY_MODELO_IMAGEM = "orbit.lab.roleplay.modelo.imagem"
+    private const val KEY_ROLEPLAY_RITMO = "orbit.lab.roleplay.ritmo"
+    private const val KEY_ROLEPLAY_INICIATIVA = "orbit.lab.roleplay.iniciativa"
     private const val KEY_ROLEPLAY_IMAGENS_DIA = "orbit.lab.roleplay.imagens.dia"
     private const val KEY_ROLEPLAY_IMAGENS_CONTA = "orbit.lab.roleplay.imagens.conta"
     /** Teto de imagens geradas por dia (protege os créditos do dono). */
@@ -144,6 +146,12 @@ object PrefsRepository {
     /** Modelo de imagem das fotos do jogo. Vazio = desligado (fica o degradê com a descrição). */
     private val _roleplayModeloImagem = MutableStateFlow("")
     val roleplayModeloImagem: StateFlow<String> = _roleplayModeloImagem.asStateFlow()
+    /** Minutos do jogo por minuto real com a tela aberta (0 = relógio parado). */
+    private val _roleplayRitmo = MutableStateFlow(1)
+    val roleplayRitmo: StateFlow<Int> = _roleplayRitmo.asStateFlow()
+    /** Pessoas mandam mensagem por conta própria enquanto o tempo passa. */
+    private val _roleplayIniciativa = MutableStateFlow(true)
+    val roleplayIniciativa: StateFlow<Boolean> = _roleplayIniciativa.asStateFlow()
 
     private val _bolhaAtiva = MutableStateFlow(false)
     /** Preferência: usuário quer a bolha ligada (o serviço pode estar morto até religar). */
@@ -188,6 +196,8 @@ object PrefsRepository {
         _roleplayLiberado.value = prefs.getBoolean(KEY_ROLEPLAY_LIBERADO, false)
         _roleplayModeloMemoria.value = prefs.getString(KEY_ROLEPLAY_MODELO_MEMORIA, "").orEmpty()
         _roleplayModeloImagem.value = prefs.getString(KEY_ROLEPLAY_MODELO_IMAGEM, "").orEmpty()
+        _roleplayRitmo.value = prefs.getInt(KEY_ROLEPLAY_RITMO, 1)
+        _roleplayIniciativa.value = prefs.getBoolean(KEY_ROLEPLAY_INICIATIVA, true)
         _bolhaAtiva.value = prefs.getBoolean(KEY_BOLHA_ATIVA, false)
         bolhaLadoEsquerdo = prefs.getBoolean(KEY_BOLHA_LADO_ESQ, true)
         bolhaY = prefs.getInt(KEY_BOLHA_Y, BOLHA_Y_DEFAULT)
@@ -390,6 +400,16 @@ object PrefsRepository {
         val limpo = modelo.trim()
         _roleplayModeloMemoria.value = limpo
         if (::prefs.isInitialized) prefs.edit().putString(KEY_ROLEPLAY_MODELO_MEMORIA, limpo).apply()
+    }
+
+    fun salvarRoleplayRitmo(ritmo: Int) {
+        _roleplayRitmo.value = ritmo
+        if (::prefs.isInitialized) prefs.edit().putInt(KEY_ROLEPLAY_RITMO, ritmo).apply()
+    }
+
+    fun salvarRoleplayIniciativa(ligado: Boolean) {
+        _roleplayIniciativa.value = ligado
+        if (::prefs.isInitialized) prefs.edit().putBoolean(KEY_ROLEPLAY_INICIATIVA, ligado).apply()
     }
 
     fun salvarRoleplayModeloImagem(modelo: String) {

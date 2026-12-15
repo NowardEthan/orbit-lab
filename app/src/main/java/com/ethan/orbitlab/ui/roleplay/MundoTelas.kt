@@ -92,6 +92,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -408,6 +409,11 @@ internal fun SessaoMundo(
     val bateriasTodas by MundoRepository.baterias.collectAsState()
     val baterias = bateriasTodas[id]?.itens.orEmpty()
     val mundo = mundos.firstOrNull { it.id == id }
+    // Relógio do mundo: anda só com a tela aberta e o app na frente.
+    val ciclo = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(id, ciclo) {
+        ciclo.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) { MundoRepository.rodarRelogio(id) }
+    }
     val falas = sessoes[id].orEmpty()
     val estado = estados[id] ?: MundoRepository.Estado()
     val jogo = mundo?.jogo == true
@@ -1358,7 +1364,7 @@ private fun iconeDaPosse(nome: String): androidx.compose.ui.graphics.vector.Imag
 
 /** Linha com título, explicação e um interruptor (Editor do mundo). */
 @Composable
-private fun LinhaSwitch(titulo: String, dica: String, marcado: Boolean, onMudar: (Boolean) -> Unit) {
+internal fun LinhaSwitch(titulo: String, dica: String, marcado: Boolean, onMudar: (Boolean) -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()

@@ -1342,7 +1342,7 @@ object MundoRepository {
         }
     }
 
-    private fun responderPeloCelular(mundoId: String, contato: String) {
+    private fun responderPeloCelular(mundoId: String, contato: String, iniciativa: Boolean = false) {
         val mundo = _mundos.value.firstOrNull { it.id == mundoId } ?: return
         val chave = PrefsRepository.roleplayChave()
         val modelo = PrefsRepository.roleplayModelo.value
@@ -1353,6 +1353,18 @@ object MundoRepository {
         val msgs = buildList {
             add(ChatMessage("system", contextoDoContato(mundo, contato, email = false)))
             historico.forEach { m -> add(ChatMessage(if (m.deMim) "user" else "assistant", msgParaModelo(m))) }
+            if (iniciativa) {
+                val hora = _estados.value[mundoId]?.hora.orEmpty()
+                add(
+                    ChatMessage(
+                        "user",
+                        "[O usuário não escreveu nada. Agora é $hora. Se fizer sentido pra você, mande uma mensagem por " +
+                            "iniciativa própria: algo natural pro momento, pro que está rolando na sua vida ou pra algo que ficou " +
+                            "pendente entre vocês. Nada de «oi sumido» genérico. Se não tiver motivo real pra escrever agora, " +
+                            "responda só [nada].]",
+                    ),
+                )
+            }
         }.fold(mutableListOf<ChatMessage>()) { acc, m ->
             val ult = acc.lastOrNull()
             if (ult != null && ult.role == m.role) acc[acc.lastIndex] = ChatMessage(m.role, ult.content + "\n" + m.content) else acc += m
@@ -1360,8 +1372,10 @@ object MundoRepository {
         }
         scope.launch {
             kotlinx.coroutines.delay(1200L + random.nextInt(2500))
-            marcarVistas(mundoId, contato)
-            gravar()
+            if (!iniciativa) {
+                marcarVistas(mundoId, contato)
+                gravar()
+            }
             _digitando.update { it + k }
             val resposta = runCatching {
                 kotlinx.coroutines.withTimeoutOrNull(40_000) {
@@ -1647,6 +1661,90 @@ object MundoRepository {
     // ───────────── Relógio ─────────────
 
     private val DIAS = listOf("domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado")
+
+    /** «terça, 23:50» + 20 → «quarta, 00:10». Sem dia na hora, só troca o horário. */
+    fun somarMinutos(hora: String, n: Int): String? {
+        val m = minutos(hora) ?: return null
+        var total = m + n
+        var d = dia(hora)
+        while (total >= 24 * 60) {
+            total -= 24 * 60
+            d = d?.let { (it + 1) % 7 }
+        }
+        val hh = "%02d:%02d".format(total / 60, total % 60)
+        return if (d != null) "${DIAS[d]}, $hh" else Regex("\\b\\d{1,2}\\s*(?::|h)\\s*(\\d{2})?").replaceFirst(hora, hh)
+    }
+
+    // ───────────── Relógio do mundo (o tempo anda sozinho enquanto você joga) ─────────────
+
+    private val avisados = mutableSetOf<String>()
+    private var semMensagemDesde = 0
+    private var minutoFracao = 0.0
+    private var gastoEnergia = 0
+
+    /**
+     * Roda enquanto a tela do mundo está aberta e o app em primeiro plano: a hora anda
+     * (no ritmo escolhido), as baterias acompanham, a agenda avisa e as pessoas às vezes puxam assunto.
+     */
+    suspend fun rodarRelogio(mundoId: String) {
+        while (true) {
+            kotlinx.coroutines.delay(15_000)
+            val ritmo = PrefsRepository.roleplayRitmo.value
+            if (ritmo <= 0 || _gerando.value != null) continue
+            if (_mundos.value.firstOrNull { it.id == mundoId }?.jogo != true) continue
+            minutoFracao += ritmo * 0.25
+            val n = minutoFracao.toInt()
+            if (n <= 0) continue
+            minutoFracao -= n
+            avancarRelogio(mundoId, n)
+        }
+    }
+
+    private fun avancarRelogio(mundoId: String, n: Int) {
+        val e = _estados.value[mundoId] ?: return
+        val nova = somarMinutos(e.hora, n) ?: return
+        // Cansaço: 1 ponto de energia a cada 20 minutos acordado.
+        gastoEnergia += n
+        val energia = e.energia?.let { en -> (en - gastoEnergia / 20).coerceAtLeast(0).also { gastoEnergia %= 20 } }
+        val e2 = atualizarBaterias(mundoId, e.copy(hora = nova, energia = energia ?: e.energia))
+        _estados.update { it + (mundoId to e2) }
+        // Agenda: avisa uma vez quando falta pouco.
+        val agora = minutos(nova)
+        if (agora != null) {
+            e2.compromissos.forEach { c ->
+                val m = minutos(c) ?: return@forEach
+                val d = dia(c)
+                if (d != null && dia(nova) != null && d != dia(nova)) return@forEach
+                val falta = m - agora
+                val k = "$mundoId|$c"
+                if (falta in 0..15 && k !in avisados) {
+                    avisados += k
+                    _aviso.value = if (falta == 0) "Agora: $c" else "Em $falta min: $c"
+                }
+            }
+        }
+        bateriaDoCelular(mundoId)?.let { b ->
+            val k = "$mundoId|bateria${b.inteiro / 5}"
+            if (!b.carregando && b.inteiro in listOf(15, 5) && k !in avisados) {
+                avisados += k
+                _aviso.value = "Bateria do celular em ${b.inteiro}%"
+            }
+        }
+        // De vez em quando alguém puxa conversa.
+        semMensagemDesde += n
+        if (PrefsRepository.roleplayIniciativa.value && semMensagemDesde >= 40 && random.nextInt(100) < 30) {
+            semMensagemDesde = 0
+            val cel = celular(mundoId)
+            val ocupados = _digitando.value
+            val candidatos = cel.contatos.filter { c ->
+                "$mundoId|$c" !in ocupados &&
+                    (cel.conversas[c].orEmpty().isNotEmpty() || e2.relacoes.any { it.contains(c.substringBefore(' '), ignoreCase = true) })
+            }
+            val celularVivo = (bateriaDoCelular(mundoId)?.inteiro ?: 100) > 0
+            if (candidatos.isNotEmpty() && celularVivo) responderPeloCelular(mundoId, candidatos[random.nextInt(candidatos.size)], iniciativa = true)
+        }
+        gravar()
+    }
 
     /** Minutos desde 00:00 de «14:52», «14h», «14h30» (null se não tiver hora). */
     fun minutos(texto: String): Int? {

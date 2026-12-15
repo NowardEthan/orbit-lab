@@ -1997,6 +1997,29 @@ private fun AppAjustes(mundoId: String, ap: MundoRepository.Aparencia, onVoltar:
                 fontSize = 12.sp,
                 lineHeight = 17.sp,
             )
+            TituloSecao("Relógio do mundo")
+            val ritmo by PrefsRepository.roleplayRitmo.collectAsState()
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("Parado" to 0, "Normal" to 1, "Acelerado" to 5).forEach { (n, r) ->
+                    ChipEscolha(n, marcado = ritmo == r) { PrefsRepository.salvarRoleplayRitmo(r) }
+                }
+            }
+            Text(
+                when (ritmo) {
+                    0 -> "A hora só anda quando a história anda."
+                    1 -> "Com a tela aberta, 1 minuto real = 1 minuto no jogo. Bateria, energia e agenda acompanham."
+                    else -> "Com a tela aberta, 1 minuto real = $ritmo minutos no jogo. Bateria, energia e agenda acompanham."
+                },
+                color = OrbitTokens.textMidN,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+            )
+            val iniciativa by PrefsRepository.roleplayIniciativa.collectAsState()
+            LinhaSwitch(
+                "Pessoas puxam conversa",
+                "Enquanto o tempo passa, seus contatos às vezes mandam mensagem por conta própria.",
+                iniciativa,
+            ) { PrefsRepository.salvarRoleplayIniciativa(it) }
             TituloSecao("Seu nome no celular")
             Campo("Nome", nome, { nome = it }, "Aparece no banco e nos e-mails")
             Spacer(Modifier.height(12.dp))
