@@ -37,6 +37,10 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Casino
+import androidx.compose.material.icons.rounded.BatteryChargingFull
+import androidx.compose.material.icons.rounded.PowerOff
+import androidx.compose.material.icons.rounded.Power
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.Bed
@@ -399,6 +403,8 @@ internal fun SessaoMundo(
     val celulares by MundoRepository.celulares.collectAsState()
     val aviso by MundoRepository.aviso.collectAsState()
     val progressos by MundoRepository.progressos.collectAsState()
+    val bateriasTodas by MundoRepository.baterias.collectAsState()
+    val baterias = bateriasTodas[id]?.itens.orEmpty()
     val mundo = mundos.firstOrNull { it.id == id }
     val falas = sessoes[id].orEmpty()
     val estado = estados[id] ?: MundoRepository.Estado()
@@ -600,6 +606,7 @@ internal fun SessaoMundo(
             e = estado,
             jogador = jogador,
             progresso = progressos[id] ?: MundoRepository.Progresso(),
+            baterias = baterias,
             justo = mundo?.justo == true,
             onFechar = { painelAberto = false },
             onAcao = if (ocupado) null else { acao -> painelAberto = false; MundoRepository.enviar(id, acao) },
@@ -615,6 +622,7 @@ internal fun SessaoMundo(
                 .distinctBy { it.lowercase() },
             hora = estado.hora,
             dinheiro = estado.dinheiro,
+            bateria = bateriasTodas[id]?.itens?.entries?.firstOrNull { MundoRepository.temBateria(it.key) && Regex("celular|telefone|smartphone|iphone", RegexOption.IGNORE_CASE).containsMatchIn(it.key) }?.value,
             conversaInicial = aberto.ifBlank { null },
             ocupado = ocupado,
             onFechar = { celularAberto = null },
@@ -980,6 +988,7 @@ private fun PainelEstado(
     e: MundoRepository.Estado,
     jogador: MundoRepository.Jogador,
     progresso: MundoRepository.Progresso,
+    baterias: Map<String, MundoRepository.Bateria>,
     justo: Boolean,
     onFechar: () -> Unit,
     onAcao: ((String) -> Unit)?,
@@ -1124,7 +1133,9 @@ private fun PainelEstado(
                     e.inventario.chunked(3).forEach { linha ->
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             linha.forEach { item ->
-                                Box(Modifier.weight(1f)) { CartaoItem(item, onAcao) }
+                                Box(Modifier.weight(1f)) {
+                                    CartaoItem(item, baterias[MundoRepository.nomeDoItem(item).lowercase()], onAcao)
+                                }
                             }
                             repeat(3 - linha.size) { Spacer(Modifier.weight(1f)) }
                         }
@@ -1380,7 +1391,7 @@ private fun AcaoSugerida(texto: String, onClick: () -> Unit) {
 
 /** Um item do inventário: ícone pelo tipo, nome, e um menu de ações que viram sua jogada. */
 @Composable
-private fun CartaoItem(item: String, onAcao: ((String) -> Unit)?) {
+private fun CartaoItem(item: String, bateria: MundoRepository.Bateria?, onAcao: ((String) -> Unit)?) {
     var menu by remember { mutableStateOf(false) }
     val forma = RoundedCornerShape(16.dp)
     Box {
@@ -1414,7 +1425,19 @@ private fun CartaoItem(item: String, onAcao: ((String) -> Unit)?) {
                 overflow = TextOverflow.Ellipsis,
                 textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             )
-            MundoRepository.detalheDoItem(item).takeIf { it.isNotBlank() }?.let { d ->
+            if (bateria != null) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (bateria.carregando) {
+                        Icon(Icons.Rounded.Bolt, contentDescription = "Carregando", tint = Perola, modifier = Modifier.size(11.dp))
+                    }
+                    BarrinhaEnergia(bateria.inteiro, Modifier.width(30.dp))
+                    Text(
+                        "${bateria.inteiro}%",
+                        color = if (bateria.inteiro <= 15 && !bateria.carregando) Color(0xFFE8968A) else OrbitTokens.textMidN,
+                        fontSize = 10.sp,
+                    )
+                }
+            } else MundoRepository.detalheDoItem(item).takeIf { it.isNotBlank() }?.let { d ->
                 Text(
                     d,
                     color = OrbitTokens.textLowN,
@@ -1434,6 +1457,16 @@ private fun CartaoItem(item: String, onAcao: ((String) -> Unit)?) {
                 shape = RoundedCornerShape(18.dp),
             ) {
                 val coisa = MundoRepository.nomeDoItem(item).replaceFirstChar { it.lowercase() }
+                if (bateria != null) {
+                    if (bateria.carregando) {
+                        ItemMenuCena(Icons.Rounded.PowerOff, "Tirar do carregador") { menu = false; onAcao("*Tiro $coisa do carregador.*") }
+                    } else {
+                        ItemMenuCena(Icons.Rounded.Power, "Carregar na tomada") { menu = false; onAcao("*Coloco $coisa pra carregar na tomada.*") }
+                        if (!Regex("power ?bank", RegexOption.IGNORE_CASE).containsMatchIn(coisa)) {
+                            ItemMenuCena(Icons.Rounded.BatteryChargingFull, "Carregar no powerbank") { menu = false; onAcao("*Ligo $coisa no powerbank pra carregar.*") }
+                        }
+                    }
+                }
                 ItemMenuCena(Icons.Rounded.Search, "Examinar") { menu = false; onAcao("*Examino $coisa com calma.*") }
                 ItemMenuCena(Icons.Rounded.TouchApp, "Usar") { menu = false; onAcao("*Uso $coisa.*") }
                 ItemMenuCena(Icons.Rounded.PanTool, "Mostrar pra alguém") { menu = false; onAcao("*Mostro $coisa pra quem está comigo.*") }
@@ -1574,11 +1607,13 @@ private fun CelularDoJogo(
     contatos: List<String>,
     hora: String,
     dinheiro: String,
+    bateria: MundoRepository.Bateria?,
     conversaInicial: String?,
     ocupado: Boolean,
     onFechar: () -> Unit,
 ) {
     var aberta by remember { mutableStateOf(conversaInicial) }
+    val semBateria = bateria != null && bateria.inteiro <= 0
     var novoContato by remember { mutableStateOf("") }
     androidx.compose.material3.ModalBottomSheet(
         onDismissRequest = onFechar,
@@ -1596,7 +1631,23 @@ private fun CelularDoJogo(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Celular", color = OrbitTokens.textHiN, fontSize = 20.sp, fontFamily = FontFamily.Serif, modifier = Modifier.weight(1f))
+                    if (bateria != null) {
+                        if (bateria.carregando) Icon(Icons.Rounded.Bolt, contentDescription = "Carregando", tint = Perola, modifier = Modifier.size(13.dp))
+                        Text(
+                            "${bateria.inteiro}%  ",
+                            color = if (bateria.inteiro <= 15 && !bateria.carregando) Color(0xFFE8968A) else OrbitTokens.textMidN,
+                            fontSize = 12.sp,
+                        )
+                    }
                     Text(hora, color = OrbitTokens.textLowN, fontSize = 12.sp)
+                }
+                if (semBateria) {
+                    Text(
+                        "O celular está sem bateria. Coloque pra carregar (no painel, toque nele em «Com você») e espere um pouco.",
+                        color = Color(0xFFE8968A),
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                    )
                 }
                 if (dinheiro.isNotBlank()) {
                     Text("Saldo: " + dinheiro.replace(";", " ·"), color = OrbitTokens.textMidN, fontSize = 12.sp)
@@ -1656,7 +1707,7 @@ private fun CelularDoJogo(
                 }
             }
         } else {
-            ConversaCelular(mundoId, contato, celular.conversas[contato].orEmpty(), ocupado, onVoltar = { aberta = null }, onEnviado = onFechar)
+            ConversaCelular(mundoId, contato, celular.conversas[contato].orEmpty(), ocupado || semBateria, onVoltar = { aberta = null }, onEnviado = onFechar)
         }
     }
 }

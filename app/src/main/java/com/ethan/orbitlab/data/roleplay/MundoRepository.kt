@@ -123,6 +123,14 @@ object MundoRepository {
 
     data class Conquista(val titulo: String, val quando: String = "")
 
+    /** Bateria de um aparelho do inventário, calculada pelo app com o tempo da história. */
+    data class Bateria(val pct: Double, val carregando: Boolean = false, val noPowerbank: Boolean = false) {
+        val inteiro: Int get() = pct.toInt().coerceIn(0, 100)
+    }
+
+    /** Baterias de um mundo + a hora da história em que foram calculadas. */
+    data class Baterias(val itens: Map<String, Bateria> = emptyMap(), val hora: String = "")
+
     /** Uma mensagem no celular do jogo. */
     data class MsgCel(val deMim: Boolean, val texto: String, val hora: String = "")
 
@@ -188,6 +196,9 @@ object MundoRepository {
 
     private val _celulares = MutableStateFlow<Map<String, Celular>>(emptyMap())
     val celulares: StateFlow<Map<String, Celular>> = _celulares.asStateFlow()
+
+    private val _baterias = MutableStateFlow<Map<String, Baterias>>(emptyMap())
+    val baterias: StateFlow<Map<String, Baterias>> = _baterias.asStateFlow()
 
     private val _progressos = MutableStateFlow<Map<String, Progresso>>(emptyMap())
     val progressos: StateFlow<Map<String, Progresso>> = _progressos.asStateFlow()
@@ -262,6 +273,18 @@ object MundoRepository {
                     xp = mapa(o.optJSONObject("xp")),
                 )
             }
+            val bs = raiz.optJSONObject("baterias") ?: JSONObject()
+            _baterias.value = bs.keys().asSequence().associateWith { id ->
+                val o = bs.getJSONObject(id)
+                val it = o.optJSONObject("itens") ?: JSONObject()
+                Baterias(
+                    itens = it.keys().asSequence().associateWith { k ->
+                        val b = it.getJSONObject(k)
+                        Bateria(b.optDouble("pct", 50.0), b.optBoolean("carregando"), b.optBoolean("pb"))
+                    },
+                    hora = o.optString("hora"),
+                )
+            }
             val ps = raiz.optJSONObject("progressos") ?: JSONObject()
             _progressos.value = ps.keys().asSequence().associateWith { id ->
                 val o = ps.getJSONObject(id)
@@ -317,6 +340,7 @@ object MundoRepository {
         val js = _jogadores.value
         val cs = _celulares.value
         val ps = _progressos.value
+        val bs = _baterias.value
         scope.launch {
             val raiz = JSONObject()
             raiz.put(
@@ -406,6 +430,16 @@ object MundoRepository {
                 },
             )
             raiz.put(
+                "baterias",
+                JSONObject().apply {
+                    bs.forEach { (id, b) ->
+                        val itens = JSONObject()
+                        b.itens.forEach { (k, v) -> itens.put(k, JSONObject().put("pct", v.pct).put("carregando", v.carregando).put("pb", v.noPowerbank)) }
+                        put(id, JSONObject().put("itens", itens).put("hora", b.hora))
+                    }
+                },
+            )
+            raiz.put(
                 "progressos",
                 JSONObject().apply {
                     ps.forEach { (id, p) ->
@@ -477,6 +511,7 @@ object MundoRepository {
         _jogadores.update { it - id }
         _celulares.update { it - id }
         _progressos.update { it - id }
+        _baterias.update { it - id }
         gravar()
     }
 
@@ -490,6 +525,7 @@ object MundoRepository {
         _jogadores.update { it - id }
         _celulares.update { it - id }
         _progressos.update { it - id }
+        _baterias.update { it - id }
         gravar()
     }
 
@@ -671,6 +707,128 @@ object MundoRepository {
         Regex("apartamento|\\bapto\\b|\\bap\\b|casa|quarto|kitnet|kitinete|rep[uú]blica|dormit[oó]rio|loft|est[uú]dio|sobrado", RegexOption.IGNORE_CASE)
             .containsMatchIn(posse)
 
+    // ───────────── Baterias ─────────────
+
+    private enum class Aparelho(val carga: Double, val cargaPb: Double, val gasto: Double) {
+        // % por minuto da história: carregar na tomada, carregar no powerbank, gastar em uso normal.
+        CELULAR(1.1, 0.7, 0.12),
+        NOTEBOOK(0.8, 0.4, 0.35),
+        POWERBANK(0.45, 0.0, 0.002),
+        OUTRO(1.0, 0.7, 0.08),
+    }
+
+    private fun aparelho(nome: String): Aparelho? {
+        val t = nome.lowercase()
+        return when {
+            Regex("power ?bank|bateria (externa|port[aá]til)|carregador port[aá]til").containsMatchIn(t) -> Aparelho.POWERBANK
+            Regex("celular|telefone|smartphone|iphone|\\bcel\\b").containsMatchIn(t) -> Aparelho.CELULAR
+            Regex("notebook|laptop|macbook|computador port").containsMatchIn(t) -> Aparelho.NOTEBOOK
+            Regex("tablet|ipad|fone|airpod|headphone|smartwatch|rel[oó]gio inteligente|c[aâ]mera|kindle|console port|switch").containsMatchIn(t) -> Aparelho.OUTRO
+            else -> null
+        }
+    }
+
+    /** O item tem bateria? (pra mostrar a barrinha e o menu de carregar) */
+    fun temBateria(item: String) = aparelho(nomeDoItem(item)) != null
+
+    private val NAO_CARREGA = Regex("desconect|fora da tomada|tirei da tomada|sem carregar|parou de carregar|desplugad", RegexOption.IGNORE_CASE)
+    private val CARREGA = Regex("carregando|na tomada|conectad|plugad|no carregador|ligad[oa] no power ?bank|no power ?bank", RegexOption.IGNORE_CASE)
+
+    /** Minutos da história entre duas horas («terça, 14:52» → «terça, 16:10»). Null se não der pra saber. */
+    private fun minutosEntre(antes: String, depois: String): Int? {
+        val a = minutos(antes) ?: return null
+        val d = minutos(depois) ?: return null
+        val da = dia(antes)
+        val dd = dia(depois)
+        var delta = d - a
+        if (da != null && dd != null && da != dd) delta += ((dd - da + 7) % 7) * 24 * 60
+        else if (delta < 0) delta += 24 * 60
+        return delta.coerceIn(0, 24 * 60)
+    }
+
+    /**
+     * Faz as baterias andarem com o tempo da história: quem está carregando sobe, o resto gasta,
+     * e o powerbank perde o que passa pro aparelho. O narrador só diz se está ou não carregando
+     * (e pode baixar a carga num evento); os números são do app.
+     */
+    private fun atualizarBaterias(mundoId: String, e: Estado): Estado {
+        val antes = _baterias.value[mundoId] ?: Baterias()
+        val dt = minutosEntre(antes.hora, e.hora) ?: 0
+        val itens = antes.itens.toMutableMap()
+        // 1) O tempo passa com o estado que valia até agora.
+        if (dt > 0) {
+            val pbs = itens.keys.filter { aparelho(it) == Aparelho.POWERBANK }.toMutableList()
+            itens.keys.toList().forEach { k ->
+                val tipo = aparelho(k) ?: return@forEach
+                val b = itens[k] ?: return@forEach
+                if (tipo == Aparelho.POWERBANK) {
+                    if (!b.carregando) itens[k] = b.copy(pct = (b.pct - tipo.gasto * dt).coerceAtLeast(0.0))
+                    else itens[k] = b.copy(pct = (b.pct + tipo.carga * dt).coerceAtMost(100.0))
+                    return@forEach
+                }
+                if (!b.carregando) {
+                    itens[k] = b.copy(pct = (b.pct - tipo.gasto * dt).coerceAtLeast(0.0))
+                    return@forEach
+                }
+                if (b.noPowerbank) {
+                    val pb = pbs.firstOrNull { (itens[it]?.pct ?: 0.0) > 0.5 }
+                    if (pb == null) {
+                        itens[k] = b.copy(pct = (b.pct - tipo.gasto * dt).coerceAtLeast(0.0), carregando = false)
+                        return@forEach
+                    }
+                    val carga = itens[pb]!!
+                    // Quanto do powerbank sai pra cada 1% do aparelho (um powerbank comum enche o celular ~2x).
+                    val custo = if (tipo == Aparelho.NOTEBOOK) 1.5 else 0.5
+                    val ganho = minOf(tipo.cargaPb * dt, (100.0 - b.pct).coerceAtLeast(0.0), carga.pct / custo)
+                    itens[k] = b.copy(pct = b.pct + ganho)
+                    itens[pb] = carga.copy(pct = (carga.pct - ganho * custo).coerceAtLeast(0.0))
+                } else {
+                    itens[k] = b.copy(pct = (b.pct + tipo.carga * dt).coerceAtMost(100.0))
+                }
+            }
+        }
+        // 2) O que o narrador disse agora: aparelho novo, ligou/tirou do carregador, evento que gastou.
+        val presentes = mutableSetOf<String>()
+        val inventario = e.inventario.map { item ->
+            val nome = nomeDoItem(item)
+            if (aparelho(nome) == null) return@map item
+            val k = nome.lowercase()
+            presentes += k
+            val det = detalheDoItem(item)
+            val dito = Regex("(\\d{1,3})\\s*%").find(det)?.groupValues?.get(1)?.toDoubleOrNull()?.coerceIn(0.0, 100.0)
+            val carregando = !NAO_CARREGA.containsMatchIn(det) && CARREGA.containsMatchIn(det)
+            val noPb = carregando && Regex("power ?bank", RegexOption.IGNORE_CASE).containsMatchIn(det)
+            val atual = itens[k]
+            val pct = when {
+                atual == null -> dito ?: if (aparelho(nome) == Aparelho.POWERBANK) 80.0 else 60.0
+                // Um evento da cena pode gastar bateria (vídeo, GPS, ligação longa); subir sem carregar, não.
+                dito != null && !carregando && dito < atual.pct - 3 -> dito
+                else -> atual.pct
+            }
+            val b = Bateria(pct, carregando, noPb)
+            itens[k] = b
+            reescreverBateria(item, b)
+        }
+        itens.keys.retainAll(presentes)
+        _baterias.update { it + (mundoId to Baterias(itens, e.hora.ifBlank { antes.hora })) }
+        return e.copy(inventario = inventario)
+    }
+
+    /** Põe o número do app no item: «celular (6-7%, carregando)» → «celular (31%, carregando)». */
+    private fun reescreverBateria(item: String, b: Bateria): String {
+        val pct = "${b.inteiro}%"
+        val num = Regex("\\d{1,3}\\s*(?:-\\s*\\d{1,3}\\s*)?%")
+        if (num.containsMatchIn(item)) return num.replaceFirst(item, pct)
+        val i = item.indexOf(" (")
+        return if (i >= 0) item.substring(0, i + 2) + pct + ", " + item.substring(i + 2) else "$item ($pct)"
+    }
+
+    fun bateriaDe(mundoId: String, item: String): Bateria? = _baterias.value[mundoId]?.itens?.get(nomeDoItem(item).lowercase())
+
+    /** Bateria do celular do personagem (pra tela do celular). */
+    fun bateriaDoCelular(mundoId: String): Bateria? =
+        _baterias.value[mundoId]?.itens?.entries?.firstOrNull { aparelho(it.key) == Aparelho.CELULAR }?.value
+
     // ───────────── Relógio ─────────────
 
     private val DIAS = listOf("domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado")
@@ -814,7 +972,8 @@ object MundoRepository {
         val t = RoleplayRepository.semOutrosAlfabetos(texto).trim()
         if (t.isEmpty()) return
         lerEstado(t)?.let { novo ->
-            _estados.update { it + (mundoId to novo.sobre(it[mundoId] ?: Estado())) }
+            val junto = novo.sobre(_estados.value[mundoId] ?: Estado())
+            _estados.update { it + (mundoId to atualizarBaterias(mundoId, junto)) }
             novo.mensagens.forEach { linha ->
                 lerMensagem(linha)?.let { (nome, msg) -> registrarMsg(mundoId, nome, MsgCel(false, msg, novo.hora), naoLida = true) }
             }
@@ -896,7 +1055,7 @@ object MundoRepository {
                 val velho = a[k]
                 when {
                     velho == null -> saida += "+ " + nomeDoItem(item)
-                    norm(detalheDoItem(velho)) != norm(detalheDoItem(item)) && detalheDoItem(item).isNotBlank() ->
+                    !temBateria(item) && norm(detalheDoItem(velho)) != norm(detalheDoItem(item)) && detalheDoItem(item).isNotBlank() ->
                         saida += nomeDoItem(item) + ": " + detalheDoItem(item)
                 }
             }
@@ -1028,6 +1187,11 @@ object MundoRepository {
                 append("quando houve movimentação. Se ele não tiver o valor, a operação falha e a narração mostra isso.")
                 append("\n- Inventário: mantenha o MESMO nome do item de um turno pro outro; o estado dele vai entre ")
                 append("parênteses e pode mudar (ex.: celular (7%, carregando)). Nunca liste o mesmo item duas vezes.")
+                append("\n- Baterias: celular, notebook, powerbank e afins têm a carga entre parênteses (ex.: celular (42%, ")
+                append("carregando na tomada) ou notebook (30%) ou celular (12%, carregando no powerbank)). O APP calcula os ")
+                append("números com o tempo da história: copie os do estado atual, sem inventar. Você só muda se está ")
+                append("carregando ou não (quando o usuário liga ou tira do carregador, ou o cabo solta). Aparelho com 0% ")
+                append("não liga até carregar um pouco.")
                 append("\n- Energia cai com esforço, sono e fome e sobe com descanso e comida. Relações vão de 0 a 100.")
                 append("\n- Em «acoes», sugira de 2 a 4 próximos passos curtos e concretos que fazem sentido agora ")
                 append("(em primeira pessoa do usuário, ex.: «Perguntar pra Isabella sobre a aula»). Varie; inclua ")
