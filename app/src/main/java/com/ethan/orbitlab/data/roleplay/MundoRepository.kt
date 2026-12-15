@@ -1602,7 +1602,7 @@ object MundoRepository {
     private fun contextoDoContato(mundo: Mundo, contato: String, email: Boolean): String {
         val e = _estados.value[mundo.id] ?: Estado()
         val narracoes = _sessoes.value[mundo.id].orEmpty().filter { !it.doUsuario }
-        val recentes = narracoes.takeLast(2).joinToString("\n\n") { semEstado(it.texto).takeLast(900) }
+        val recentes = narracoes.takeLast(2).joinToString("\n\n") { MSG_NA_NARRACAO.replace(semEstado(it.texto), "").takeLast(900) }
         val primeiro = contato.substringBefore(' ')
         val nomeRe = Regex("\\b" + Regex.escape(primeiro) + "\\b", RegexOption.IGNORE_CASE)
         // Cenas em que essa pessoa apareceu de verdade (fora as duas últimas, que já vão abaixo).
@@ -1688,6 +1688,9 @@ object MundoRepository {
                 append("uma numa linha só, no fim: [lembrar: o fato, curto e concreto]. Se algo já estabelecido mudar, ")
                 append("registre a versão nova. Essas linhas não aparecem pro usuário.")
             }
+            append("\n- As mensagens entre vocês são EXATAMENTE as do histórico desta conversa, todas mandadas pelo próprio ")
+            append("usuário. Nunca suspeite de impostor, celular clonado ou «alguém fingindo ser ele»; se algo parecer não bater, ")
+            append("é só confusão normal: pergunte de boa.")
             append("\n- Português do Brasil, sem palavras em inglês soltas.")
         }
     }
@@ -2298,6 +2301,7 @@ object MundoRepository {
         val novo = lerEstado(t)
         if (novo != null) aplicarEstado(mundoId, novo)
         else if (_mundos.value.firstOrNull { it.id == mundoId }?.jogo == true) completarEstado(mundoId, t)
+        sincronizarMensagensDaNarracao(mundoId, t)
         val falaUsuario = _sessoes.value[mundoId].orEmpty().lastOrNull()?.takeIf { it.doUsuario }?.texto.orEmpty()
         _sessoes.update { s -> s + (mundoId to s[mundoId].orEmpty() + Fala(novaId(), false, t)) }
         synchronized(msgsDesdeCena) { msgsDesdeCena.remove(mundoId) }
@@ -2376,6 +2380,36 @@ object MundoRepository {
                 _estados.value[mundoId]?.let { e -> _estados.update { it + (mundoId to sincronizarDinheiro(mundoId, Estado(), e)) } }
                 gravar()
             }
+        }
+    }
+
+    /** «📱 **Nome:** texto» dentro da narração. */
+    private val MSG_NA_NARRACAO = Regex("^\\s*(?:📱|📲|💬)\\s*(?:\\*\\*)?([^*:\\n]{1,40}?)(?:\\*\\*)?\\s*:\\s*(?:\\*\\*)?\\s*(.+)$", RegexOption.MULTILINE)
+
+    /**
+     * O celular é a verdade das mensagens: o que a narração mostra como mensagem (📱) e ainda não está
+     * no celular entra nele. Assim ninguém «recebe» na história uma mensagem que o celular não tem.
+     */
+    private fun sincronizarMensagensDaNarracao(mundoId: String, narracao: String) {
+        val hora = _estados.value[mundoId]?.hora.orEmpty()
+        MSG_NA_NARRACAO.findAll(semEstado(narracao)).toList().take(8).forEach { m ->
+            val nome = m.groupValues[1].trim()
+            val texto = m.groupValues[2].trim().trim('"', '“', '”', '«', '»').replace("**", "").trim()
+            if (texto.isBlank()) return@forEach
+            val minha = nome.lowercase() in setOf("você", "voce", "eu", "usuário", "usuario")
+            // Mensagem minha na narração: vai pra conversa com quem aparece por perto na mesma linha/cena.
+            val contato = if (minha) {
+                val anterior = narracao.substring(0, m.range.first)
+                MSG_NA_NARRACAO.findAll(anterior).lastOrNull()?.groupValues?.get(1)?.trim()
+                    ?.takeIf { it.lowercase() !in setOf("você", "voce", "eu") }
+                    ?: celular(mundoId).let { c -> (c.conversas.keys + c.contatos).firstOrNull { k -> Regex("\\b" + Regex.escape(k.substringBefore(' ')) + "\\b", RegexOption.IGNORE_CASE).containsMatchIn(narracao) } }
+                    ?: return@forEach
+            } else nome
+            val c = celular(mundoId)
+            val chave = (c.conversas.keys + c.contatos).firstOrNull { it.substringBefore(' ').equals(contato.substringBefore(' '), ignoreCase = true) } ?: contato
+            val conversa = c.conversas[chave].orEmpty()
+            if (repetida(texto, conversa.takeLast(20).map { it.texto })) return@forEach
+            registrarMsg(mundoId, chave, MsgCel(minha, texto, hora, vista = minha), naoLida = !minha)
         }
     }
 
