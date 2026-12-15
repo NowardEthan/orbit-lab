@@ -214,7 +214,7 @@ internal fun CelularJogo(
     }
     BackHandler { if (semBateria) onFechar() else voltar() }
 
-    CompositionLocalProvider(LocalRetratos provides celular.retratos) {
+    CompositionLocalProvider(LocalRetratos provides celular.retratos, LocalMoeda provides MundoRepository.moeda(mundoId)) {
     Box(
         Modifier
             .fillMaxSize()
@@ -619,7 +619,7 @@ private fun AppConversa(
         AnimatedVisibility(visible = anexo) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 BotaoAnexo(Icons.Rounded.PhotoLibrary, "Foto") { anexo = false; escolherFoto = true }
-                BotaoAnexo(Icons.Rounded.AccountBalance, "Pix") { anexo = false; onPix() }
+                BotaoAnexo(Icons.Rounded.AccountBalance, if (LocalMoeda.current == "R$") "Pix" else "Dinheiro") { anexo = false; onPix() }
             }
         }
         AnimatedVisibility(visible = respondendo != null) {
@@ -1067,7 +1067,7 @@ private fun AppPerfil(
             }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 AcaoPerfil(Icons.Rounded.Chat, "Mensagem", onMensagem)
-                AcaoPerfil(Icons.Rounded.AccountBalance, "Pix", onPix)
+                AcaoPerfil(Icons.Rounded.AccountBalance, if (LocalMoeda.current == "R$") "Pix" else "Enviar", onPix)
                 AcaoPerfil(Icons.Rounded.Mail, "E-mail", onEmail)
             }
             if (p.relacao != null) {
@@ -1295,11 +1295,12 @@ private fun AppBanco(
     onTransferir: () -> Unit,
     onAjustar: () -> Unit,
 ) {
+    val moeda = LocalMoeda.current
     val ap = celular.aparencia
     val esconder = ap.esconderSaldo
     val buscando by MundoRepository.buscandoSaldo.collectAsState()
     LaunchedEffect(Unit) { MundoRepository.atualizarBancoPelaHistoria(mundoId) }
-    fun valor(c: Long) = if (esconder) "R$ ••••" else MundoRepository.emReais(c)
+    fun valor(c: Long) = if (esconder) "$moeda ••••" else MundoRepository.emReais(c, moeda)
     LazyColumn(Modifier.fillMaxSize()) {
         item {
             Column(
@@ -1340,7 +1341,7 @@ private fun AppBanco(
                 Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
-                AcaoBanco(Icons.Rounded.AccountBalance, "Pix", onPix)
+                AcaoBanco(Icons.Rounded.AccountBalance, if (moeda == "R$") "Pix" else "Enviar", onPix)
                 AcaoBanco(Icons.Rounded.SwapHoriz, "Transferir", onTransferir)
                 if (!justo) AcaoBanco(Icons.Rounded.Tune, "Ajustar", onAjustar)
             }
@@ -1412,7 +1413,7 @@ private fun AppBanco(
                     )
                 }
                 Text(
-                    if (esconder) "••••" else (if (entrada) "+ " else "− ") + MundoRepository.emReais(kotlin.math.abs(m.centavos)).removePrefix("R$ ").let { "R$ $it" },
+                    if (esconder) "••••" else (if (entrada) "+ " else "− ") + MundoRepository.emReais(kotlin.math.abs(m.centavos), moeda),
                     color = if (entrada) Perola else OrbitTokens.textHiN,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
@@ -1441,7 +1442,7 @@ private fun AcaoBanco(icone: ImageVector, texto: String, onClick: () -> Unit) {
 @Composable
 private fun CampoValor(valor: String, onMudar: (String) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("R$ ", color = OrbitTokens.textMidN, fontSize = 28.sp)
+        Text(LocalMoeda.current + " ", color = OrbitTokens.textMidN, fontSize = 28.sp)
         Box(Modifier.weight(1f)) {
             if (valor.isEmpty()) Text("0,00", color = OrbitTokens.textLowN, fontSize = 36.sp, fontWeight = FontWeight.Light)
             BasicTextField(
@@ -1481,6 +1482,7 @@ private fun Comprovante(titulo: String, linhas: List<String>, onOk: () -> Unit) 
 
 @Composable
 private fun AppPix(mundoId: String, celular: MundoRepository.Celular, contatos: List<String>, contatoInicial: String?, onVoltar: () -> Unit) {
+    val moeda = LocalMoeda.current
     var para by remember { mutableStateOf(contatoInicial) }
     var valor by remember { mutableStateOf("") }
     var mensagem by remember { mutableStateOf("") }
@@ -1488,9 +1490,10 @@ private fun AppPix(mundoId: String, celular: MundoRepository.Celular, contatos: 
     var conta by remember { mutableStateOf(contasPix.firstOrNull()?.nome) }
     var erro by remember { mutableStateOf<String?>(null) }
     var feito by remember { mutableStateOf<List<String>?>(null) }
-    feito?.let { Comprovante("Pix enviado", it, onVoltar); return }
+    val nomePix = if (moeda == "R$") "Pix" else "Transferência"
+    feito?.let { Comprovante("$nomePix enviado", it, onVoltar); return }
     Column(Modifier.fillMaxSize()) {
-        TopoApp("Pix", onVoltar)
+        TopoApp(nomePix, onVoltar)
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1526,7 +1529,7 @@ private fun AppPix(mundoId: String, celular: MundoRepository.Celular, contatos: 
                     }
                 }
                 contasPix.firstOrNull { it.nome == conta }?.let {
-                    Text("Disponível: ${MundoRepository.emReais(it.centavos)}", color = OrbitTokens.textLowN, fontSize = 12.sp)
+                    Text("Disponível: ${MundoRepository.emReais(it.centavos, moeda)}", color = OrbitTokens.textLowN, fontSize = 12.sp)
                 }
                 CampoLinha("Mensagem", mensagem) { mensagem = it }
                 erro?.let { Text(it, color = Coral, fontSize = 13.sp) }
@@ -1534,11 +1537,11 @@ private fun AppPix(mundoId: String, celular: MundoRepository.Celular, contatos: 
         }
         if (para != null) {
             Box(Modifier.fillMaxWidth().padding(16.dp)) {
-                BotaoPilula("Enviar Pix", cheio = true) {
+                BotaoPilula("Enviar", cheio = true) {
                     val e = MundoRepository.fazerPix(mundoId, para!!, valor, conta, mensagem)
                     if (e == null) {
                         val v = MundoRepository.centavosDe(valor) ?: 0
-                        feito = listOf(MundoRepository.emReais(v) + " pra " + para, "de " + (conta ?: "sua conta"))
+                        feito = listOf(MundoRepository.emReais(v, moeda) + " pra " + para, "de " + (conta ?: "sua conta"))
                     } else {
                         erro = e
                     }
@@ -1550,6 +1553,7 @@ private fun AppPix(mundoId: String, celular: MundoRepository.Celular, contatos: 
 
 @Composable
 private fun AppTransferir(mundoId: String, celular: MundoRepository.Celular, onVoltar: () -> Unit) {
+    val moeda = LocalMoeda.current
     var de by remember { mutableStateOf(celular.contas.firstOrNull()?.nome) }
     var para by remember { mutableStateOf(celular.contas.getOrNull(1)?.nome) }
     var valor by remember { mutableStateOf("") }
@@ -1582,7 +1586,7 @@ private fun AppTransferir(mundoId: String, celular: MundoRepository.Celular, onV
                 BotaoPilula("Transferir", cheio = true) {
                     val e = MundoRepository.transferir(mundoId, de.orEmpty(), para.orEmpty(), valor)
                     if (e == null) {
-                        feito = listOf(MundoRepository.emReais(MundoRepository.centavosDe(valor) ?: 0), "de $de pra $para")
+                        feito = listOf(MundoRepository.emReais(MundoRepository.centavosDe(valor) ?: 0, moeda), "de $de pra $para")
                     } else {
                         erro = e
                     }
@@ -1594,6 +1598,7 @@ private fun AppTransferir(mundoId: String, celular: MundoRepository.Celular, onV
 
 @Composable
 private fun AppAjustarSaldo(mundoId: String, celular: MundoRepository.Celular, onVoltar: () -> Unit) {
+    val moeda = LocalMoeda.current
     var editando by remember { mutableStateOf<String?>(null) }
     var nome by remember { mutableStateOf("") }
     var valor by remember { mutableStateOf("") }
@@ -1618,14 +1623,14 @@ private fun AppAjustarSaldo(mundoId: String, celular: MundoRepository.Celular, o
                         .background(OrbitTokens.graphiteSurf)
                         .orbitPressable(onClick = {
                             editando = c.nome; novo = false; nome = c.nome
-                            valor = MundoRepository.emReais(c.centavos).removePrefix("R$ ").removePrefix("−R$ ")
+                            valor = MundoRepository.emReais(c.centavos, "").trim().removePrefix("−").trim()
                             erro = null
                         })
                         .padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(c.nome, color = OrbitTokens.textHiN, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                    Text(MundoRepository.emReais(c.centavos), color = OrbitTokens.textMidN, fontSize = 14.sp)
+                    Text(MundoRepository.emReais(c.centavos, moeda), color = OrbitTokens.textMidN, fontSize = 14.sp)
                     Spacer(Modifier.width(8.dp))
                     Icon(Icons.Rounded.Edit, contentDescription = "Editar", tint = OrbitTokens.textLowN, modifier = Modifier.size(16.dp))
                 }
@@ -1702,6 +1707,7 @@ private fun MiniFoto(f: MundoRepository.Foto, mostrarTexto: Boolean = false) {
 }
 
 private val LocalRetratos = compositionLocalOf<Map<String, String>> { emptyMap() }
+private val LocalMoeda = compositionLocalOf { "R$" }
 
 private fun retratoDoContato(retratos: Map<String, String>, nome: String): String? {
     val primeiro = nome.substringBefore(' ')

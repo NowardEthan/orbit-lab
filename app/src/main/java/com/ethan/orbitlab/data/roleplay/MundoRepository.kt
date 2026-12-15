@@ -297,6 +297,7 @@ object MundoRepository {
         if (arquivo != null) return
         val f = File(context.applicationContext.filesDir, ARQUIVO)
         arquivo = f
+        carregarFichas()
         if (!f.exists()) return
         runCatching {
             val raiz = JSONObject(f.readText())
@@ -891,22 +892,119 @@ object MundoRepository {
 
     /** «R$ 1.234,56», «134», «38,9», «12.90» → centavos. Null se não tiver número. */
     fun centavosDe(texto: String): Long? {
-        val m = Regex("\\d{1,3}(?:\\.\\d{3})+(?:,\\d{1,2})?|\\d+,\\d{1,2}|\\d+\\.\\d{1,2}(?!\\d)|\\d+").find(texto.replace(" ", "")) ?: return null
-        val v = m.value
-        val (inteiro, frac) = when {
-            v.contains(',') -> v.substringBefore(',').replace(".", "") to v.substringAfter(',')
-            Regex("^\\d+\\.\\d{1,2}$").matches(v) -> v.substringBefore('.') to v.substringAfter('.')
-            else -> v.replace(".", "") to ""
+        val t = texto.replace(" ", "")
+        val m = Regex("\\d[\\d.,]*").find(t) ?: return null
+        val v = m.value.trimEnd('.', ',')
+        val ultimoPonto = v.lastIndexOf('.')
+        val ultimaVirgula = v.lastIndexOf(',')
+        // Qual é o separador decimal? O último, se os dois aparecem; sozinho, só se tiver 1-2 dígitos depois.
+        val decimal = when {
+            ultimoPonto >= 0 && ultimaVirgula >= 0 -> if (ultimoPonto > ultimaVirgula) '.' else ','
+            ultimaVirgula >= 0 && v.length - ultimaVirgula - 1 in 1..2 -> ','
+            ultimoPonto >= 0 && v.length - ultimoPonto - 1 in 1..2 && v.count { it == '.' } == 1 -> '.'
+            else -> null
         }
-        val c = (frac + "00").take(2)
-        return (inteiro.toLongOrNull() ?: return null) * 100 + (c.toLongOrNull() ?: 0)
+        val (inteiro, frac) = if (decimal == null) v.filter { it.isDigit() } to "" else {
+            v.substringBeforeLast(decimal).filter { it.isDigit() } to v.substringAfterLast(decimal)
+        }
+        var c = (inteiro.toLongOrNull() ?: return null) * 100 + ((frac + "00").take(2).toLongOrNull() ?: 0)
+        // «2 bilhões», «3,5 mil»: multiplica.
+        val depois = t.substring(m.range.last + 1).lowercase().take(12)
+        when {
+            depois.startsWith("bilh") -> c *= 1_000_000_000L
+            depois.startsWith("milh") -> c *= 1_000_000L
+            depois.startsWith("mil") -> c *= 1_000L
+        }
+        return c
     }
 
-    fun emReais(centavos: Long): String {
+    fun emReais(centavos: Long, simbolo: String = "R$"): String {
         val f = java.text.NumberFormat.getNumberInstance(java.util.Locale("pt", "BR"))
         f.minimumFractionDigits = 2
         f.maximumFractionDigits = 2
-        return (if (centavos < 0) "−R$ " else "R$ ") + f.format(kotlin.math.abs(centavos) / 100.0)
+        return (if (centavos < 0) "−$simbolo " else "$simbolo ") + f.format(kotlin.math.abs(centavos) / 100.0)
+    }
+
+    /** Moeda do mundo (pela ficha fixa); R$ quando não se sabe. */
+    fun moeda(mundoId: String): String = _fichas.value[mundoId]?.moeda?.ifBlank { null } ?: "R$"
+
+    // ───────────── Ficha fixa do mundo (quem é quem, nomes, moeda) ─────────────
+
+    data class Ficha(val texto: String, val moeda: String, val chave: String)
+
+    private val _fichas = MutableStateFlow<Map<String, Ficha>>(emptyMap())
+    val fichas: StateFlow<Map<String, Ficha>> = _fichas.asStateFlow()
+    private val gerandoFicha = mutableSetOf<String>()
+
+    private fun arquivoFichas(): File? = arquivo?.parentFile?.let { File(it, "roleplay_fichas.json") }
+
+    private fun carregarFichas() {
+        val f = arquivoFichas() ?: return
+        if (!f.exists()) return
+        runCatching {
+            val o = JSONObject(f.readText())
+            _fichas.value = o.keys().asSequence().associateWith { k ->
+                val x = o.getJSONObject(k)
+                Ficha(x.optString("texto"), x.optString("moeda"), x.optString("chave"))
+            }
+        }
+    }
+
+    private fun gravarFichas() {
+        val f = arquivoFichas() ?: return
+        val o = JSONObject()
+        _fichas.value.forEach { (k, v) -> o.put(k, JSONObject().put("texto", v.texto).put("moeda", v.moeda).put("chave", v.chave)) }
+        scope.launch { runCatching { f.writeText(o.toString()) } }
+    }
+
+    private fun chaveFicha(m: Mundo) = (m.premissa + "|" + m.voce + "|" + m.elenco.joinToString(",")).hashCode().toString()
+
+    /** Monta (uma vez, ou quando a premissa muda) a ficha fixa: elenco, nomes, cursos, relações, moeda, regras. */
+    private fun garantirFicha(mundo: Mundo) {
+        if (_fichas.value[mundo.id]?.chave == chaveFicha(mundo) || mundo.id in gerandoFicha) return
+        val chave = PrefsRepository.roleplayChave()
+        val modelo = PrefsRepository.roleplayModeloMemoria.value.ifBlank { PrefsRepository.roleplayModelo.value }
+        if (chave.isBlank() || modelo.isBlank()) return
+        gerandoFicha += mundo.id
+        val biblioteca = RoleplayRepository.personagens.value.associateBy { it.id }
+        val dono = celular(mundo.id).aparencia.nomeDono
+        val pedido = buildString {
+            append("Monte a FICHA FIXA deste mundo de roleplay, em português do Brasil, só com o que está escrito ")
+            append("abaixo (ou consequência direta). Não invente. Formato exato, linhas curtas:\n")
+            append("MOEDA: símbolo da moeda do lugar onde a história se passa (EUA = US$, Brasil = R$, Europa = €, Reino Unido = £)\n")
+            append("JOGADOR: nome (se souber) — quem é — curso/ocupação e semestre/ano — onde mora\n")
+            append("PESSOAS:\n- Nome Sobrenome — idade — curso/ocupação e semestre — de onde é — onde mora — relação com o jogador — como chamar (ex.: Professora Ashford)\n")
+            append("LUGARES:\n- Nome — o que é\n")
+            append("REGRAS:\n- fatos que nunca mudam (ex.: o sobrenome Callum é só do Derek; o jogador não tem esse sobrenome)\n")
+            append("\nPremissa:\n").append(mundo.premissa.take(5000))
+            append("\n\nQuem é o jogador:\n").append(mundo.voce.take(1500))
+            if (dono.isNotBlank()) append("\nNome do jogador: ").append(dono)
+            mundo.elenco.mapNotNull { biblioteca[it] }.forEach { p ->
+                append("\n\nPersonagem ").append(p.nome).append(":\n").append(p.persona.take(1200))
+            }
+        }
+        scope.launch {
+            val resposta = runCatching {
+                kotlinx.coroutines.withTimeoutOrNull(60_000) {
+                    OpenRouterClient.chatComChave(
+                        chave, modelo, listOf(ChatMessage("user", pedido)), temperatura = 0.1,
+                        extras = mapOf("max_tokens" to 1200, "reasoning" to RoleplayRepository.semRaciocinio()),
+                    )
+                }
+            }.getOrNull().orEmpty()
+            gerandoFicha -= mundo.id
+            val texto = RoleplayRepository.semOutrosAlfabetos(resposta).trim()
+            if (texto.length < 40) return@launch
+            val moeda = Regex("MOEDA:\\s*([^\\s\\n]+)", RegexOption.IGNORE_CASE).find(texto)?.groupValues?.get(1)
+                ?.trim()?.take(4).orEmpty()
+            _fichas.update { it + (mundo.id to Ficha(texto.take(3500), moeda, chaveFicha(mundo))) }
+            gravarFichas()
+            // Reescreve o dinheiro do estado com a moeda certa.
+            val cel = celular(mundo.id)
+            if (cel.contas.isNotEmpty()) {
+                _estados.update { m -> m[mundo.id]?.let { m + (mundo.id to it.copy(dinheiro = textoDinheiro(cel.contas, moeda.ifBlank { "R$" }))) } ?: m }
+            }
+        }
     }
 
     private val APROXIMADO = Regex("~|aprox|uns |umas |cerca|quase|mais ou menos|por volta", RegexOption.IGNORE_CASE)
@@ -939,7 +1037,7 @@ object MundoRepository {
     }
 
     /** Escreve o «dinheiro» do estado a partir das contas (o app é a verdade). */
-    private fun textoDinheiro(contas: List<Conta>) = contas.joinToString("; ") { "${emReais(it.centavos)} (${it.nome})" }
+    private fun textoDinheiro(contas: List<Conta>, simbolo: String = "R$") = contas.joinToString("; ") { "${emReais(it.centavos, simbolo)} (${it.nome})" }
 
     /**
      * O dinheiro é do app: contas com centavos e extrato. O narrador só manda «movimentos»
@@ -952,7 +1050,11 @@ object MundoRepository {
         val c = celular(mundoId)
         var contas = c.contas
         val extrato = c.extrato.toMutableList()
-        val segmentos = e.dinheiro.split(';').map { it.trim() }.filter { it.isNotBlank() && Regex("\\d").containsMatchIn(it) }
+        val segmentos = e.dinheiro.split(';').map { it.trim() }.filter {
+            it.isNotBlank() && Regex("\\d").containsMatchIn(it) &&
+                // Cartão de crédito, limite e fatura não são saldo.
+                !Regex("cart[aã]o|limite|cr[eé]dito|fatura|final \\d|••|▪▪", RegexOption.IGNORE_CASE).containsMatchIn(it)
+        }
         if (!saldoDefinido(c)) {
             // Saldo ainda não existe: nasce do que a história disser, com números.
             val nascidas = segmentos.mapNotNull { seg -> centavosDe(seg)?.let { Conta(nomeDaConta(seg), it) } }
@@ -1000,12 +1102,12 @@ object MundoRepository {
             }
         }
         _celulares.update { it + (mundoId to c.copy(contas = contas, extrato = extrato)) }
-        return e.copy(dinheiro = textoDinheiro(contas))
+        return e.copy(dinheiro = textoDinheiro(contas, moeda(mundoId)))
     }
 
     private fun aplicarBanco(mundoId: String, contas: List<Conta>, extrato: List<Movimento>) {
         _celulares.update { it + (mundoId to celular(mundoId).copy(contas = contas, extrato = extrato)) }
-        _estados.update { m -> m[mundoId]?.let { m + (mundoId to it.copy(dinheiro = textoDinheiro(contas))) } ?: m }
+        _estados.update { m -> m[mundoId]?.let { m + (mundoId to it.copy(dinheiro = textoDinheiro(contas, moeda(mundoId)))) } ?: m }
         gravar()
     }
 
@@ -1016,14 +1118,14 @@ object MundoRepository {
         if (c.contas.isEmpty()) return "Você ainda não tem conta no banco. Defina o saldo em «Ajustar»."
         val conta = c.contas.firstOrNull { it.nome == deConta } ?: c.contas.firstOrNull { it.nome != "Carteira" } ?: c.contas.first()
         if (conta.nome == "Carteira") return "Pix sai de uma conta, não da carteira."
-        if (conta.centavos < v) return "Saldo insuficiente em ${conta.nome} (${emReais(conta.centavos)})."
+        if (conta.centavos < v) return "Saldo insuficiente em ${conta.nome} (${emReais(conta.centavos, moeda(mundoId))})."
         val hora = _estados.value[mundoId]?.hora.orEmpty()
         aplicarBanco(
             mundoId,
             c.contas.map { if (it.nome == conta.nome) it.copy(centavos = it.centavos - v) else it },
-            c.extrato + Movimento(novaId(), conta.nome, -v, "Pix enviado · $contato", hora),
+            c.extrato + Movimento(novaId(), conta.nome, -v, (if (moeda(mundoId) == "R$") "Pix enviado · " else "Transferência pra ") + contato, hora),
         )
-        registrarMsg(mundoId, contato, MsgCel(true, "💸 Pix de ${emReais(v)}" + (if (mensagem.isNotBlank()) " — $mensagem" else ""), hora), naoLida = false)
+        registrarMsg(mundoId, contato, MsgCel(true, "💸 " + (if (moeda(mundoId) == "R$") "Pix" else "Transferência") + " de ${emReais(v, moeda(mundoId))}" + (if (mensagem.isNotBlank()) " — $mensagem" else ""), hora), naoLida = false)
         gravar()
         responderPeloCelular(mundoId, contato)
         return null
@@ -1935,7 +2037,7 @@ object MundoRepository {
             append("mudou do estado anterior. Valores de dinheiro sempre exatos, com números.")
             append("\n\nEstado anterior:")
             append("\nlocal: ").append(antes.local).append("\nhora: ").append(antes.hora).append("\nclima: ").append(antes.clima)
-            append("\ndinheiro: ").append(if (saldoDefinido(cel)) textoDinheiro(cel.contas) else antes.dinheiro)
+            append("\ndinheiro: ").append(if (saldoDefinido(cel)) textoDinheiro(cel.contas, moeda(mundoId)) else antes.dinheiro)
             append("\nenergia: ").append(antes.energia?.toString().orEmpty()).append("\nhumor: ").append(antes.humor)
             append("\ninventario: ").append(antes.inventario.joinToString("; "))
             append("\nrelacoes: ").append(antes.relacoes.joinToString("; "))
@@ -2111,7 +2213,7 @@ object MundoRepository {
                 val entrada = t.startsWith("+")
                 val desc = t.trimStart('+', '-', '−', ' ').replace(Regex("^R\\$\\s*"), "").replace(Regex("^[\\d.,]+\\s*"), "")
                     .trim().trimStart('—', '-', ':', ' ').substringBefore(" (")
-                saida += (if (entrada) "+ " else "− ") + emReais(v) + (if (desc.isNotBlank()) " · " + desc.take(28) else "")
+                saida += (if (entrada) "+ " else "− ") + emReais(v, Regex("US\\$|R\\$|€|£").find(depois.dinheiro)?.value ?: "R$") + (if (desc.isNotBlank()) " · " + desc.take(28) else "")
             }
         } else {
             val da = antes.dinheiro.filter { it.isDigit() }
@@ -2186,6 +2288,7 @@ object MundoRepository {
         val biblioteca = RoleplayRepository.personagens.value.associateBy { it.id }
         val elenco = mundo.elenco.mapNotNull { biblioteca[it] }
         val mem = _memorias.value[mundo.id] ?: Memoria()
+        garantirFicha(mundo)
         val sistema = buildString {
             append("Você é o NARRADOR (mestre) de um roleplay de mundo aberto com o usuário. ")
             append("O usuário é um personagem dentro deste mundo; você é todo o resto: os lugares, o clima, ")
@@ -2220,6 +2323,17 @@ object MundoRepository {
             append("R$38, a conta é R$38 até alguém mudar isso por um motivo.")
             append("\n- Tempo: a hora e o dia são os que a cena já estabeleceu; avance devagar e de forma coerente ")
             append("com o que acontece (uma conversa leva minutos, não horas).")
+            append("\n- O USUÁRIO É DONO DO PERSONAGEM DELE: nunca escreva falas, mensagens, e-mails, pensamentos, ")
+            append("sentimentos ou reações do corpo dele (pulso, coração, rubor). Se ele disser que escreve ou manda algo ")
+            append("sem dizer o texto, narre só que ele começou; o texto é dele. Faça TODAS as ações que ele declarou, na ")
+            append("ordem, antes de avançar a cena (se ele disse «converso com a Lívia e depois vou pra aula», a conversa ")
+            append("acontece). Não atribua a ele o que ele não fez nem diga que alguém fez por ele o que ele fez.")
+            append("\n- Português do Brasil: use «você»; se um personagem usar «tu», conjugue como no Brasil (tu tem, tu vai), ")
+            append("nunca «tu tens». Sem palavras em inglês no meio das frases.")
+            append("\n- Não repita a mesma imagem ou detalhe (um anel girando, uma luz piscando, um barulho) em turnos ")
+            append("seguidos. Ganchos misteriosos só se forem pra usar depois; não espalhe mistério à toa.")
+            append("\n- Cada personagem está onde faz sentido pra quem ele é (curso, rotina, horário). Não ponha alguém numa ")
+            append("aula, lugar ou conversa que não combina com a ficha dele sem um motivo dito na cena.")
             append("\n- FATOS PRIMEIRO: antes de narrar, confira o que já está registrado (estado atual, saldo do banco, ")
             append("celular, contatos, mensagens, e-mails, agenda, inventário, posses, memória da história e o que foi ")
             append("combinado com cada pessoa). Isso é a verdade do mundo: nunca contradiga. Se o usuário conferir algo ")
@@ -2319,7 +2433,7 @@ object MundoRepository {
                 val cel = celular(mundo.id)
                 if (saldoDefinido(cel)) {
                     append("\n\nSaldo EXATO do usuário agora (o app controla; se ele conferir o saldo, olhar o banco ou ")
-                    append("perguntar quanto tem, use exatamente estes valores): ").append(textoDinheiro(cel.contas))
+                    append("perguntar quanto tem, use exatamente estes valores): ").append(textoDinheiro(cel.contas, moeda(mundo.id)))
                     append(". Não invente extrato nem transações antigas: o extrato de verdade fica no app do banco.")
                 } else {
                     append("\n\nSaldo do usuário: AINDA NÃO DEFINIDO. Defina já neste turno em «dinheiro», com números ")
@@ -2488,7 +2602,7 @@ object MundoRepository {
             val ficha = buildList {
                 if (e.hora.isNotBlank()) add("hora: ${e.hora}")
                 if (e.local.isNotBlank()) add("local: ${e.local}")
-                add("saldo: " + if (saldoDefinido(cel)) textoDinheiro(cel.contas) else "ainda não definido")
+                add("saldo: " + if (saldoDefinido(cel)) textoDinheiro(cel.contas, moeda(mundoId)) else "ainda não definido")
                 bateriaDoCelular(mundoId)?.let { add("celular: ${it.inteiro}%" + if (it.carregando) " (carregando)" else "") }
                 add("contatos no celular: " + cel.contatos.joinToString(", ").ifBlank { "nenhum" })
                 if (e.compromissos.isNotEmpty()) add("agenda: " + e.compromissos.take(4).joinToString("; "))
@@ -2496,7 +2610,11 @@ object MundoRepository {
                 if (pendentes.isNotEmpty()) add("mensagens que ele ainda não respondeu: " + pendentes.joinToString(", "))
             }
             partes += "Fatos fixos agora (confira antes de narrar; não contradiga): " + ficha.joinToString(" · ") + "."
+            partes += "Moeda do mundo: ${moeda(mundoId)} (use sempre ela nos preços e saldos)."
             partes += "Termine com o bloco <estado> completo."
+        }
+        _fichas.value[mundoId]?.texto?.let {
+            partes += "FICHA FIXA DO MUNDO (quem é quem; nomes, sobrenomes, cursos, relações e moeda valem sempre):\n$it"
         }
         val batidas = RoleplayRepository.expressoesBatidas(minhas)
         if (batidas.isNotEmpty()) {

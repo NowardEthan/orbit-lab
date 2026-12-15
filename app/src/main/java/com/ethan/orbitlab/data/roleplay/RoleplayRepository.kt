@@ -1002,8 +1002,16 @@ object RoleplayRepository {
     }
 
     /** Modelos chineses às vezes soltam ideogramas no meio do português: some com eles. */
+    private val CIRILICO_PARECIDO = mapOf(
+        'а' to 'a', 'е' to 'e', 'о' to 'o', 'р' to 'p', 'с' to 'c', 'у' to 'y', 'х' to 'x', 'і' to 'i',
+        'А' to 'A', 'Е' to 'E', 'О' to 'O', 'Р' to 'P', 'С' to 'C', 'Х' to 'X', 'Т' to 'T', 'М' to 'M', 'Н' to 'H', 'К' to 'K', 'В' to 'B',
+    )
+
     internal fun semOutrosAlfabetos(texto: String): String =
         texto.replace(Regex("[\\p{IsHan}\\p{IsHiragana}\\p{IsKatakana}\\p{IsHangul}]+"), "")
+            // Letras cirílicas que se disfarçam de latinas no meio da palavra («gemе»).
+            .map { CIRILICO_PARECIDO[it] ?: it }.joinToString("")
+            .replace(Regex("\\p{IsCyrillic}+"), "")
 
     private val INGLES = setOf(
         "though", "saying", "semester", "actually", "anyway", "whatever", "really", "gonna", "wanna",
@@ -1011,6 +1019,8 @@ object RoleplayRepository {
         "seriously", "sorry", "please", "something", "nothing", "everything", "alright",
         "building", "hallway", "smile", "slowly", "those", "else", "colleague", "cable", "putting",
         "connected", "okay", "sure", "still", "about", "right", "though", "kinda", "sorta", "guess",
+        "interesting", "think", "commenting", "interested", "illuminate", "load", "swing", "supports",
+        "saturday", "sunday", "monday", "tuesday", "wednesday", "thursday", "friday",
     )
 
     /** Palavras em inglês que escaparam no texto (pra direção pedir português na próxima). */
