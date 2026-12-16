@@ -218,7 +218,7 @@ object MundoRepository {
     /** Cartão, limite, crédito ou fatura: aparece no banco, mas não é dinheiro seu. */
     fun ehLimite(nome: String): Boolean = Regex("cart[aã]o|limite|cr[eé]dito|fatura", RegexOption.IGNORE_CASE).containsMatchIn(nome)
 
-    private val MULTIPLICADOR = Regex("\\s*\\b(bilh[õo]es|bilh[ãa]o|milh[õo]es|milh[ãa]o|mil)\\b\\s*", RegexOption.IGNORE_CASE)
+    private val MULTIPLICADOR = Regex("\\s*\\b(bilh[õo]es|bilh[ãa]o|billions?|milh[õo]es|milh[ãa]o|millions?|mil)\\b\\s*", RegexOption.IGNORE_CASE)
 
     /**
      * Conserta conta de versões antigas que leram «US$ 2 bilhões» como US$ 2,00 e deixaram
@@ -228,8 +228,8 @@ object MundoRepository {
         val m = MULTIPLICADOR.find(c.nome) ?: return c
         val palavra = m.groupValues[1].lowercase()
         val vezes = when {
-            palavra.startsWith("bilh") -> 1_000_000_000L
-            palavra.startsWith("milh") -> 1_000_000L
+            palavra.startsWith("bilh") || palavra.startsWith("billion") -> 1_000_000_000L
+            palavra.startsWith("milh") || palavra.startsWith("million") -> 1_000_000L
             else -> 1_000L
         }
         val nome = c.nome.replace(MULTIPLICADOR, " ").replace(Regex("\\s+"), " ").trim().ifBlank { "Conta" }
@@ -1065,8 +1065,11 @@ object MundoRepository {
 
     // ───────────── Banco (saldo exato, em centavos) ─────────────
 
-    /** «R$ 1.234,56», «134», «38,9», «12.90» → centavos. Null se não tiver número. */
-    fun centavosDe(texto: String): Long? {
+    /** «R$ 1.234,56», «134», «38,9», «12.90», «2 bilhões», «2B», «3,5 mil» → centavos. Null se não tiver número. */
+    fun centavosDe(texto: String): Long? = centavosSemMultiplicador(texto)?.let { it * multiplicadorDe(texto) }
+
+    /** Só o número, sem o «bilhões»/«B»/«mil» depois dele. */
+    internal fun centavosSemMultiplicador(texto: String): Long? {
         val t = texto.replace(" ", "")
         val m = Regex("\\d[\\d.,]*").find(t) ?: return null
         val v = m.value.trimEnd('.', ',')
@@ -1082,15 +1085,56 @@ object MundoRepository {
         val (inteiro, frac) = if (decimal == null) v.filter { it.isDigit() } to "" else {
             v.substringBeforeLast(decimal).filter { it.isDigit() } to v.substringAfterLast(decimal)
         }
-        var c = (inteiro.toLongOrNull() ?: return null) * 100 + ((frac + "00").take(2).toLongOrNull() ?: 0)
-        // «2 bilhões», «3,5 mil»: multiplica.
-        val depois = t.substring(m.range.last + 1).lowercase().take(12)
-        when {
-            depois.startsWith("bilh") || Regex("^bi(?![\\p{L}])").containsMatchIn(depois) -> c *= 1_000_000_000L
-            depois.startsWith("milh") || Regex("^mi(?![\\p{L}])").containsMatchIn(depois) -> c *= 1_000_000L
-            depois.startsWith("mil") -> c *= 1_000L
+        return (inteiro.toLongOrNull() ?: return null) * 100 + ((frac + "00").take(2).toLongOrNull() ?: 0)
+    }
+
+    private const val FIM_PALAVRA = "(?![\\p{L}])"
+
+    /** O que vem logo depois do primeiro número: «bilhões», «bi», «B», «bn», «milhões», «M», «mil», «k»… */
+    internal fun multiplicadorDe(texto: String): Long {
+        val m = Regex("\\d[\\d.,]*").find(texto) ?: return 1
+        val depois = texto.substring(m.range.last + 1).trimStart().take(14)
+        val d = depois.lowercase()
+        fun comeca(r: String, alvo: String = d) = Regex("^(?:$r)").containsMatchIn(alvo)
+        return when {
+            comeca("trilh|trillion") || comeca("(?:tri|tn)$FIM_PALAVRA") -> 1_000_000_000_000L
+            comeca("bilh|billion") || comeca("(?:bi|bn|b)$FIM_PALAVRA") -> 1_000_000_000L
+            comeca("milh|million") || comeca("(?:mi|mm)$FIM_PALAVRA") || comeca("M$FIM_PALAVRA", depois) -> 1_000_000L
+            comeca("(?:mil|thousand|k)$FIM_PALAVRA") -> 1_000L
+            else -> 1L
         }
-        return c
+    }
+
+    /**
+     * Conta que ficou salva só com o número (US$ 2,00 no lugar de US$ 2 bi, «2B»): procura na história
+     * o valor dela com o multiplicador e conserta. Só mexe quando o número bate exatamente.
+     */
+    private fun repararSaldosPequenos(mundoId: String) {
+        val c = celular(mundoId)
+        fun suspeita(conta: Conta) = !ehLimite(conta.nome) && conta.centavos in 1 until 1_000_00
+        if (c.contas.none { suspeita(it) }) return
+        val falas = _sessoes.value[mundoId].orEmpty()
+        val doEstado = falas.filter { ehNarracao(it) }.mapNotNull { lerEstado(it.texto)?.dinheiro }.flatMap { it.split(';') }
+        // Também o que foi dito na história e no seu personagem («tenho 2B na conta secundária»).
+        val mundo = _mundos.value.firstOrNull { it.id == mundoId }
+        val textos = falas.filter { ehNarracao(it) || it.doUsuario }.map { semEstado(it.texto) } + listOfNotNull(mundo?.voce, mundo?.premissa)
+        val ditos = textos.flatMap { it.split(Regex("\\n|;|\\.\\s")) }.filter { linha -> multiplicadorDe(linha) > 1 }
+        val segmentos = (ditos + doEstado).map { it.trim() }.filter { it.isNotBlank() }
+        if (segmentos.isEmpty()) return
+        var mudou = false
+        val contas = c.contas.map { conta ->
+            if (!suspeita(conta)) return@map conta
+            val achado = segmentos.asReversed().firstNotNullOfOrNull { seg ->
+                val vezes = multiplicadorDe(seg)
+                val base = centavosSemMultiplicador(seg)
+                if (vezes > 1 && base == conta.centavos && mesmaConta(nomeDaConta(seg), conta.nome)) base * vezes else null
+            }
+            if (achado != null) {
+                mudou = true
+                conta.copy(centavos = achado)
+            } else conta
+        }
+        if (mudou) aplicarBanco(mundoId, contas, c.extrato)
     }
 
     fun emReais(centavos: Long, simbolo: String = "R$"): String {
@@ -1513,7 +1557,9 @@ object MundoRepository {
 
     /** «R$ 134 (banco principal)» → «Banco principal». */
     private fun nomeDaConta(segmento: String): String {
-        val limpo = segmento.replace(Regex("~?\\s*R\\$\\s*[\\d.,]+|[\\d.,]+\\s*reais|\\b\\d[\\d.,]*\\b"), " ")
+        val limpo = segmento
+            .replace(Regex("\\d[\\d.,]*\\s*(?:tri|tn|bn|bi|b|mi|mm|m|k)(?![\\p{L}])", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("~?\\s*R\\$\\s*[\\d.,]+|[\\d.,]+\\s*reais|\\b\\d[\\d.,]*\\b"), " ")
             .replace(MULTIPLICADOR, " ").replace(Regex("\\b(US|R|U)\\$|[$€£]"), " ")
             .replace(Regex("[()~:—–-]"), " ")
             .replace(Regex("^\\s*(na|no|em|de|da|do)\\s+", RegexOption.IGNORE_CASE), "")
@@ -3011,6 +3057,7 @@ object MundoRepository {
 
     /** Banco vazio: lê a última narração pra achar quanto ele tem (e cai no estado, se nada). */
     fun atualizarBancoPelaHistoria(mundoId: String) {
+        repararSaldosPequenos(mundoId)
         if (saldoDefinido(celular(mundoId)) || mundoId in _buscandoSaldo.value) return
         val ultima = _sessoes.value[mundoId].orEmpty().lastOrNull { ehNarracao(it) }?.texto
         if (ultima == null) {
