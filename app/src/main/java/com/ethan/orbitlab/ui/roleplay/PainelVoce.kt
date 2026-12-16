@@ -754,7 +754,8 @@ private data class Relacao(val nome: String, val valor: Int?, val nota: String)
 private fun lerRelacao(r: String): Relacao {
     val m = Regex("^(.+?)\\s*[:—–-]?\\s*(\\d{1,3})\\b\\s*[:—–-]?\\s*(.*)$").find(r.trim())
     val nome = m?.groupValues?.get(1)?.trim()?.trimEnd(':', '-', '—') ?: r.trim()
-    val valor = m?.groupValues?.get(2)?.toIntOrNull()?.coerceIn(0, 100)
+    // Acima de 100 vale: é o vínculo que foi além do máximo.
+    val valor = m?.groupValues?.get(2)?.toIntOrNull()?.coerceAtLeast(0)
     val nota = m?.groupValues?.get(3).orEmpty().trim().trimStart('(', '—', '-', ' ').trimEnd(')')
     return Relacao(nome, valor, nota)
 }
@@ -817,7 +818,7 @@ private fun MapaDeGente(nomes: List<String>, relacaoDe: (String) -> Relacao?, pe
         }
         nomes.forEachIndexed { i, nome ->
             val v = relacaoDe(nome)?.valor
-            val f = if (v == null) 0.95f else (0.3f + (100 - v) / 100f * 0.7f)
+            val f = if (v == null) 0.95f else (0.3f + (100 - v.coerceAtMost(100)) / 100f * 0.7f)
             val ang = (i * 2 * PI / nomes.size - PI / 2).toFloat()
             val x = w / 2 + raioMax * f * cos(ang)
             val y = h / 2 + raioMax * f * sin(ang)
@@ -894,7 +895,21 @@ private fun CartaoGente(
                 Spacer(Modifier.width(10.dp))
                 BarrinhaEnergia(r.valor, Modifier.weight(1f))
                 Spacer(Modifier.width(10.dp))
-                Text("${r.valor}", color = OrbitTokens.textHiN, fontSize = 13.sp, fontFamily = FontFamily.Serif)
+                if (r.valor > 100) {
+                    // Passou do máximo: selo em vez de número quebrado.
+                    Text(
+                        "Além do máximo · ${r.valor}",
+                        color = Color(0xFF17181B),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(Brush.linearGradient(listOf(Color(0xFFF3E7C4), Perola)))
+                            .padding(horizontal = 9.dp, vertical = 3.dp),
+                    )
+                } else {
+                    Text("${r.valor}", color = OrbitTokens.textHiN, fontSize = 13.sp, fontFamily = FontFamily.Serif)
+                }
             }
         }
         msgs.lastOrNull()?.let { m ->

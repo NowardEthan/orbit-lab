@@ -811,6 +811,7 @@ object MundoRepository {
         _noticias.update { it - id }
         gravarNoticias()
         esquecerControles(id)
+        instantaneos.remove(id)
         gravar()
     }
 
@@ -844,6 +845,7 @@ object MundoRepository {
     }
 
     fun apagarFala(mundoId: String, falaId: String) {
+        desfazerEstadoDe(mundoId, falaId)
         _sessoes.value[mundoId].orEmpty().indexOfFirst { it.id == falaId }.takeIf { it >= 0 }?.let { desfazerMemoriaDesde(mundoId, it) }
         _sessoes.update { s -> s + (mundoId to s[mundoId].orEmpty().filterNot { it.id == falaId }) }
         val total = _sessoes.value[mundoId].orEmpty().size
@@ -2903,6 +2905,48 @@ object MundoRepository {
         )
     }
 
+    /**
+     * Como o jogo estava logo antes de uma narração entrar: estado, banco, bateria, XP. Refazer ou
+     * apagar essa narração volta tudo isso (mensagens do celular ficam: elas aconteceram).
+     */
+    private data class Instantaneo(
+        val estado: Estado?,
+        val contas: List<Conta>,
+        val extrato: List<Movimento>,
+        val baterias: Baterias?,
+        val jogador: Jogador?,
+        val progresso: Progresso?,
+    )
+
+    /** Por mundo: id da narração → como estava antes dela. Só as últimas, em memória. */
+    private val instantaneos = mutableMapOf<String, LinkedHashMap<String, Instantaneo>>()
+
+    private fun tirarInstantaneo(mundoId: String): Instantaneo {
+        val c = celular(mundoId)
+        return Instantaneo(
+            _estados.value[mundoId], c.contas, c.extrato, _baterias.value[mundoId], _jogadores.value[mundoId], _progressos.value[mundoId],
+        )
+    }
+
+    private fun guardarInstantaneo(mundoId: String, falaId: String, i: Instantaneo) {
+        val m = instantaneos.getOrPut(mundoId) { LinkedHashMap() }
+        m[falaId] = i
+        while (m.size > 12) m.remove(m.keys.first())
+    }
+
+    /** Volta o jogo pra antes da narração [falaId], se ela for a última e a gente tiver como estava. */
+    private fun desfazerEstadoDe(mundoId: String, falaId: String) {
+        val falas = _sessoes.value[mundoId].orEmpty()
+        val ultimaNarracao = falas.lastOrNull { ehNarracao(it) }?.id
+        if (falaId != ultimaNarracao) return
+        val i = instantaneos[mundoId]?.remove(falaId) ?: return
+        _estados.update { m -> if (i.estado != null) m + (mundoId to i.estado) else m - mundoId }
+        _celulares.update { m -> m + (mundoId to celular(mundoId).copy(contas = i.contas, extrato = i.extrato)) }
+        _baterias.update { m -> if (i.baterias != null) m + (mundoId to i.baterias) else m - mundoId }
+        _jogadores.update { m -> if (i.jogador != null) m + (mundoId to i.jogador) else m - mundoId }
+        _progressos.update { m -> if (i.progresso != null) m + (mundoId to i.progresso) else m - mundoId }
+    }
+
     fun refazer(mundoId: String) {
         if (_gerando.value != null) return
         val falas = _sessoes.value[mundoId].orEmpty()
@@ -2911,6 +2955,7 @@ object MundoRepository {
         val ultima = falas[i]
         if (!ultima.doUsuario) {
             // Sai a narração e os gestos que reagiam a ela. Mensagens de celular ficam: elas aconteceram.
+            desfazerEstadoDe(mundoId, ultima.id)
             desfazerMemoriaDesde(mundoId, i)
             _sessoes.update { s ->
                 s + (mundoId to s[mundoId].orEmpty().filterIndexed { k, f -> k < i || (k > i && f.falanteId != GESTO) })
@@ -3015,12 +3060,15 @@ object MundoRepository {
     private fun anexar(mundoId: String, texto: String) {
         val t = RoleplayRepository.semOutrosAlfabetos(texto).trim()
         if (t.isEmpty()) return
+        val antes = tirarInstantaneo(mundoId)
+        val falaId = novaId()
+        guardarInstantaneo(mundoId, falaId, antes)
         val novo = lerEstado(t)
         if (novo != null) aplicarEstado(mundoId, novo)
         else if (_mundos.value.firstOrNull { it.id == mundoId }?.jogo == true) completarEstado(mundoId, t)
         sincronizarMensagensDaNarracao(mundoId, t)
         val falaUsuario = _sessoes.value[mundoId].orEmpty().lastOrNull { it.doUsuario || ehNarracao(it) }?.takeIf { it.doUsuario }?.texto.orEmpty()
-        _sessoes.update { s -> s + (mundoId to s[mundoId].orEmpty() + Fala(novaId(), false, t)) }
+        _sessoes.update { s -> s + (mundoId to s[mundoId].orEmpty() + Fala(falaId, false, t)) }
         atualizarPessoas(mundoId, t, falaUsuario)
         espalharNoticias(mundoId)
         gravar()
@@ -3240,7 +3288,7 @@ object MundoRepository {
             humor = v("humor"),
             inventario = l("inventario"),
             relacoes = l("relacoes"),
-            objetivos = l("objetivos"),
+            objetivos = l("objetivos").take(5),
             teste = v("teste"),
             acoes = l("acoes").take(4),
             agenda = if ("agenda" in p) l("agenda") else null,
@@ -3540,12 +3588,14 @@ object MundoRepository {
                 append("dele tem um motivo real e novo pra escrever (no máximo uma a cada várias cenas). Nunca coloque ali mensagens ")
                 append("que já foram trocadas (elas já estão no celular), nem respostas às mensagens dele: essas o app gera sozinho. ")
                 append("Quem está na cena com ele fala em voz alta, não manda mensagem.")
+                append("\n- Idioma: português do Brasil. Nome próprio pode ficar em inglês (Marston Library, Ridgeway Apartments), ")
+                append("mas palavra comum não: prédio, não building; bicicleta, não bicycle; dizendo, não saying.")
                 append("\n\nFormato do bloco (sempre no fim, depois da narração):")
                 append("\n<estado>\nlocal: lugar exato\nhora: dia da semana e hora (ex.: terça, 14:52)")
                 append("\nclima: tempo e temperatura\ndinheiro: valores exatos com números, ex.: R$ 1.250,00 (Conta principal); R$ 40,00 (Carteira); se já existe saldo, copie o do estado\nmovimentos: -38,00 o que foi; +100,00 o que foi (ou -)\nfotos: o que aparece na foto (ou -)\ncontatos: quem trocou número neste turno (ou -)\nenergia: 0-100")
                 append("\nhumor: uma palavra ou duas\ninventario: item; item; item")
-                append("\nrelacoes: Nome 0-100 como está; Nome 0-100 como está")
-                append("\nobjetivos: objetivo; objetivo\nteste: Habilidade — N/20 — resultado (ou -)")
+                append("\nrelacoes: Nome 0-100 como está; Nome 0-100 como está (pode passar de 100 só quando o vínculo foi além do máximo: confiança total, inseparáveis; nunca é erro)")
+                append("\nobjetivos: no máximo 5 ativos, o mais urgente primeiro; tire os concluídos ou esquecidos\nteste: Habilidade — N/20 — resultado (ou -)")
                 append("\nagenda: terça 14:00 aula de Cálculo; sexta 20:00 festa (ou -)")
                 append("\ntrabalho: emprego — quanto paga — quando (ou -)")
                 append("\nposses: Coisa — detalhe; Coisa — detalhe (ou -)")
