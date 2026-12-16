@@ -152,6 +152,14 @@ object MundoRepository {
         val expediente: String = "",
         /** Quem está na cena com o usuário agora. null = não se sabe; vazia = ninguém. */
         val presentes: List<String>? = null,
+        /** Rotinas que ficaram claras neste turno: «Ana — seg a sex 08:00-17:00 Faculdade». */
+        val rotinas: List<String> = emptyList(),
+        /** Data da história («14 de março»), quando o narrador diz. */
+        val data: String = "",
+        /** «Bia — 12/03». */
+        val aniversarios: List<String> = emptyList(),
+        /** Deslocamento deste turno: «Ônibus — 25 min». */
+        val deslocamento: String = "",
     ) {
         val vazio: Boolean get() = local.isBlank() && hora.isBlank() && clima.isBlank() && inventario.isEmpty() && relacoes.isEmpty()
 
@@ -438,6 +446,7 @@ object MundoRepository {
         Lembrancas.iniciar(context.applicationContext.filesDir)
         Vida.iniciar(context.applicationContext.filesDir)
         FichaDoTurno.iniciar(context.applicationContext.filesDir)
+        MundoVivo.iniciar(context.applicationContext.filesDir)
         carregarFichas()
         carregarPessoas()
         carregarNoticias()
@@ -877,6 +886,7 @@ object MundoRepository {
         gravarFichas()
         Vida.apagar(id)
         FichaDoTurno.apagar(id)
+        MundoVivo.apagar(id)
         esquecerControles(id)
         gravar()
     }
@@ -903,6 +913,7 @@ object MundoRepository {
         gravarMurais()
         Vida.apagar(id)
         FichaDoTurno.apagar(id)
+        MundoVivo.apagar(id)
         esquecerControles(id)
         instantaneos.remove(id)
         gravar()
@@ -2458,6 +2469,7 @@ object MundoRepository {
             append("\n\nO mundo: ").append(mundo.titulo).append("\n").append(mundo.premissa.take(1500))
             if (mundo.voce.isNotBlank()) append("\n\nQuem é o usuário: ").append(mundo.voce.take(500))
             if (e.hora.isNotBlank()) append("\n\nAgora na história: ").append(e.hora)
+            append(MundoVivo.paraContato(mundo.id, contato, dia(e.hora), minutos(e.hora)))
             if (!email && pertoDeVoce(mundo.id, contato)) {
                 append("\n\nAGORA VOCÊS ESTÃO NO MESMO LUGAR")
                 if (e.local.isNotBlank()) append(" (").append(e.local).append(")")
@@ -2577,6 +2589,13 @@ object MundoRepository {
             return
         }
         if (!iniciativa) anotarSemResposta(k, null)
+        // Época sem celular: a carta viaja. A resposta só sai quando o tempo da viagem passar no relógio do jogo.
+        if (!mundo.temCelular && !iniciativa && !deNovoAgora && furou == null) {
+            val atraso = 1440 * (1 + random.nextInt(2)) + random.nextInt(600)
+            MundoVivo.enviarCarta(mundoId, contato, agoraAbsoluto(mundoId), atraso)
+            _aviso.value = "Carta enviada pra $contato. A resposta leva uns dias."
+            return
+        }
         // Uma resposta por vez: se já está respondendo, só anota que tem mensagem nova.
         val ocupado = synchronized(respondendoAgora) {
             if (k in respondendoAgora) { if (!iniciativa) deNovo += k; true } else { respondendoAgora += k; false }
@@ -3047,6 +3066,7 @@ object MundoRepository {
         _estados.update { it + (mundoId to e2) }
         passarDiasDaVida(mundoId, e.hora, nova, n)
         if (Vida.estaNoTrabalho(Vida.de(mundoId), e2.local, dia(nova), minutos(nova))) Vida.marcarTrabalho(mundoId, null)
+        entregarCartas(mundoId)
         // Agenda: avisa uma vez quando falta pouco.
         val agora = minutos(nova)
         if (agora != null) {
@@ -3127,7 +3147,9 @@ object MundoRepository {
     private fun passarDiasDaVida(mundoId: String, horaAntes: String, horaDepois: String, minutosPassados: Int? = null) {
         val n = viradasDeDia(horaAntes, horaDepois, minutosPassados)
         if (n <= 0) return
-        val (lancamentos, avisos) = Vida.virarDias(mundoId, n, dia(horaAntes))
+        val (lancamentos, avisosVida) = Vida.virarDias(mundoId, n, dia(horaAntes))
+        val atual = _mundos.value.firstOrNull { it.id == mundoId }?.epocaReal == Epoca.ATUAL
+        val avisos = MundoVivo.novoDia(mundoId, Vida.de(mundoId).dia, atual) + avisosVida
         if (lancamentos.isNotEmpty()) lancarDaVida(mundoId, lancamentos, horaDepois)
         if (avisos.isNotEmpty()) _aviso.value = avisos.take(3).joinToString(" · ")
     }
@@ -3145,12 +3167,41 @@ object MundoRepository {
         aplicarBanco(mundoId, contas, extrato)
     }
 
+    /** Minutos absolutos do jogo (dia da Vida + hora), pro correio. */
+    private fun agoraAbsoluto(mundoId: String): Long =
+        Vida.de(mundoId).dia * 1440L + (minutos(_estados.value[mundoId]?.hora.orEmpty()) ?: 720)
+
+    /** Cartas cujo tempo de viagem passou: a resposta chega agora. */
+    private fun entregarCartas(mundoId: String) {
+        val chegaram = MundoVivo.cartasQueChegaram(mundoId, agoraAbsoluto(mundoId))
+        chegaram.forEach { c -> responderPeloCelular(mundoId, c, deNovoAgora = true) }
+        if (chegaram.isNotEmpty()) _aviso.value = "Chegou carta de " + chegaram.joinToString(" e ")
+    }
+
     /** Depois de cada <estado>: emprego, custos, expediente, presença no trabalho e viradas de dia. */
     private fun atualizarVida(mundoId: String, novo: Estado, junto: Estado, anterior: Estado?) {
         val v = Vida.de(mundoId)
         val trabalho = novo.trabalho.ifBlank { if (v.emprego == null) junto.trabalho else "" }.takeIf { it.isNotBlank() }
         Vida.aoNovoEstado(mundoId, trabalho, novo.custos)
-        if (anterior != null) passarDiasDaVida(mundoId, anterior.hora, junto.hora)
+        MundoVivo.aoNovasRotinas(mundoId, novo.rotinas)
+        MundoVivo.aoAniversarios(mundoId, novo.aniversarios)
+        if (novo.data.isNotBlank()) MundoVivo.aoNovaData(mundoId, novo.data, v.dia)
+        var horaFinal = junto.hora
+        val mundo = _mundos.value.firstOrNull { it.id == mundoId }
+        MundoVivo.lerDeslocamento(novo.deslocamento, mundo?.epocaReal == Epoca.ATUAL)?.let { (mins, custo, meio) ->
+            if (custo > 0 && saldoDefinido(celular(mundoId))) lancarDaVida(mundoId, listOf(-custo to meio), junto.hora)
+            // A viagem leva o tempo que leva: se o narrador adiantou menos, o app completa.
+            val ma = anterior?.hora?.let { minutos(it) }
+            val md = minutos(junto.hora)
+            if (anterior != null && ma != null && md != null && viradasDeDia(anterior.hora, junto.hora) == 0 && md - ma < mins) {
+                somarMinutos(anterior.hora, mins)?.let { h ->
+                    horaFinal = h
+                    _estados.update { m -> m[mundoId]?.let { m + (mundoId to it.copy(hora = h)) } ?: m }
+                }
+            }
+        }
+        if (anterior != null) passarDiasDaVida(mundoId, anterior.hora, horaFinal)
+        entregarCartas(mundoId)
         val horas = Regex("(\\d+(?:[.,]\\d+)?)\\s*h").find(novo.expediente.lowercase())?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull()
         if (novo.expediente.isNotBlank()) Vida.marcarTrabalho(mundoId, horas)
         else if (Vida.estaNoTrabalho(Vida.de(mundoId), junto.local, dia(junto.hora), minutos(junto.hora))) Vida.marcarTrabalho(mundoId, null)
@@ -3240,6 +3291,7 @@ object MundoRepository {
         val progresso: Progresso?,
         val vida: Vida.EstadoVida?,
         val ficha: FichaDoTurno.Dados?,
+        val vivo: MundoVivo.Dados?,
     )
 
     /** Por mundo: id da narração → como estava antes dela. Só as últimas, em memória. */
@@ -3251,6 +3303,7 @@ object MundoRepository {
             _estados.value[mundoId], c.contas, c.extrato, _baterias.value[mundoId], _jogadores.value[mundoId], _progressos.value[mundoId],
             Vida.vidas.value[mundoId],
             FichaDoTurno.dados.value[mundoId],
+            MundoVivo.dados.value[mundoId],
         )
     }
 
@@ -3273,6 +3326,7 @@ object MundoRepository {
         _progressos.update { m -> if (i.progresso != null) m + (mundoId to i.progresso) else m - mundoId }
         Vida.restaurar(mundoId, i.vida)
         FichaDoTurno.restaurar(mundoId, i.ficha)
+        MundoVivo.restaurar(mundoId, i.vivo)
     }
 
     fun refazer(mundoId: String) {
@@ -3642,7 +3696,8 @@ object MundoRepository {
                 "e-?mails?" to "emails", "movimentos?" to "movimentos", "fotos?" to "fotos", "contatos?" to "contatos",
                 "mana" to "mana", "habilidades|poderes" to "habilidades",
                 "custos|contas fixas" to "custos", "expediente" to "expediente",
-                "presentes|na cena" to "presentes",
+                "presentes|na cena" to "presentes", "rotinas?" to "rotinas", "data" to "data",
+                "anivers[aá]rios?" to "aniversarios", "deslocamento|viagem" to "deslocamento",
             ),
         )
         if (p.isEmpty()) return null
@@ -3678,6 +3733,10 @@ object MundoRepository {
             expediente = v("expediente"),
             presentes = if ("presentes" in p) l("presentes").map { it.substringBefore(" (").trim() }
                 .filterNot { Regex("(?i)^(ningu[eé]m|sozinh|s[oó] voc[eê]|nenhum)").containsMatchIn(it) }.take(8) else null,
+            rotinas = l("rotinas").take(8),
+            data = v("data"),
+            aniversarios = l("aniversarios").take(6),
+            deslocamento = v("deslocamento"),
         )
     }
 
@@ -4022,6 +4081,10 @@ object MundoRepository {
                 append("\ntrabalho: Cargo — Empresa — quanto paga (ex.: ${if (mundo.temCelular) "R$ 2.400/mês" else moedaDaEpoca(mundo) + " 30/semana"}) — dias e horário (ex.: seg a sex 09:00-18:00) (ou -)")
                 append("\ncustos: contas fixas da vida dele, ex.: Aluguel — 1.200/mês; Internet — 99/mês (copie do estado; mude só quando a história mudar, ou -)")
                 append("\nexpediente: quantas horas ele trabalhou NESTE turno, ex.: 8 horas (quase sempre -)")
+                append("\ndeslocamento: se ele foi de um lugar a outro neste turno, meio e tempo, ex.: Ônibus — 25 min (ou -)")
+                append("\ndata: dia e mês de hoje na história, ex.: 14 de março (só quando ficar claro; depois -)")
+                append("\nrotinas: rotina de alguém que ficou clara neste turno, ex.: Ana — seg a sex 08:00-17:00 Faculdade (quase sempre -)")
+                append("\naniversarios: Nome — dd/mm, quando alguém disser o aniversário (quase sempre -)")
                 append("\nposses: Coisa — detalhe; Coisa — detalhe (ou -)")
                 append("\nconquistas: título curto (quase sempre -)")
                 append("\nemails: Remetente — Assunto — texto (quase sempre -)")
@@ -4062,6 +4125,12 @@ object MundoRepository {
                     )
                 }
                 append(Vida.paraNarrador(mundo.id, moeda(mundo.id)))
+                append(
+                    MundoVivo.paraNarrador(
+                        mundo.id, Vida.de(mundo.id).dia, dia(estado.hora), minutos(estado.hora), estado.presentes,
+                        _pessoas.value[mundo.id].orEmpty().map { it.nome }.take(12), mundo.epocaReal == Epoca.ATUAL,
+                    ),
+                )
                 _progressos.value[mundo.id]?.let { p ->
                     if (p.conquistas.isNotEmpty()) {
                         append("\nConquistas que ele já tem (não repita): ").append(p.conquistas.takeLast(15).joinToString("; ") { it.titulo })
@@ -4998,7 +5067,13 @@ object MundoRepository {
         if (mundoId in _muralAndando.value || modeloDoMural() == null) return
         _muralAndando.update { it + mundoId }
         mexerMural(mundoId) { it.copy(narracaoGerada = n) }
+        val semCelular = _mundos.value.firstOrNull { it.id == mundoId }?.temCelular == false
         val pedido = buildString {
+            if (semCelular) {
+                append("ÉPOCA SEM CELULAR: aqui o Mural é o mural da praça e a boca do povo. Cada post é um boato, um recado ")
+                append("pregado ou uma notícia de pregoeiro, escrito no jeito da época; «foto» descreve a cena do boato (não existe ")
+                append("fotografia); «usuario» é um apelido simples (ex.: ferreiro_tomas); curtidas são quantos comentam o boato.\n\n")
+            }
             append("Você simula o Mural, a rede social de fotos deste mundo de roleplay. Crie de 2 a 4 posts NOVOS que fariam ")
             append("sentido agora, neste momento da história. Devolva SÓ um JSON:\n")
             append("{\"posts\":[{\"usuario\":\"handle_sem_arroba\",\"nome\":\"Nome\",\"pessoa\":\"nome da pessoa da história ou vazio\",")

@@ -81,6 +81,7 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Contacts
@@ -2280,6 +2281,7 @@ private val NOMES_ANTIGOS = mapOf(
     "Agenda" to "Diário",
     "Notas" to "Anotações",
     "Banco" to "Bolsa de moedas",
+    "Mural" to "Boatos da praça",
 )
 
 /** Tela inicial numa época sem celular: o que a pessoa leva consigo (cartas, moedas, diário). */
@@ -2293,6 +2295,7 @@ private fun InicioBolsa(estado: MundoRepository.Estado, celular: MundoRepository
         Triple(Icons.Rounded.CalendarMonth, "Diário", TelaCel.Agenda),
         Triple(Icons.Rounded.EditNote, "Anotações", TelaCel.Notas),
         Triple(Icons.Rounded.Map, "Mapa", TelaCel.Mapa),
+        Triple(Icons.Rounded.Campaign, "Boatos da praça", TelaCel.Mural),
     )
     Column(
         Modifier
