@@ -46,7 +46,63 @@ object MundoRepository {
         val justo: Boolean = false,
         /** Ficção adulta: cenas íntimas explícitas entre adultos são liberadas (o dono que liga). */
         val adulto: Boolean = false,
-    )
+        /** Época do mundo («atual», «historico», «fantasia», «futuro»). Vazio = deduz pela premissa. */
+        val epoca: String = "",
+        /** Tem poderes/magia (mana e habilidades no jogo). */
+        val poderes: Boolean = false,
+    ) {
+        /** A época que vale: a escolhida ou a deduzida pela premissa. */
+        val epocaReal: Epoca get() = Epoca.de(epoca) ?: Epoca.deduzir(premissa + " " + titulo)
+
+        /** Mana e habilidades no jogo: ligado no editor ou a premissa fala de poderes/magia. */
+        val temPoderesNoJogo: Boolean get() = poderes || Epoca.temPoderes(premissa)
+
+        /** Celular de verdade só no mundo atual ou no futuro (lá é comunicador). */
+        val temCelular: Boolean get() = epocaReal == Epoca.ATUAL || epocaReal == Epoca.FUTURO
+    }
+
+    /** Época do mundo: muda o que existe (celular, banco, foto) e como se fala do tempo e do dinheiro. */
+    enum class Epoca(val chave: String, val rotulo: String) {
+        ATUAL("atual", "Atual"),
+        HISTORICO("historico", "Histórico"),
+        FANTASIA("fantasia", "Medieval / fantasia"),
+        FUTURO("futuro", "Futuro");
+
+        companion object {
+            fun de(chave: String): Epoca? = entries.firstOrNull { it.chave == chave.trim().lowercase() }
+
+            private val FUTURO_PISTAS = Regex(
+                "(?i)\\b(nave|espacial|espaço sideral|galáxia|galaxia|planeta|colônia marciana|marte|cyberpunk|ciborgue|androide|" +
+                    "implante|neon|distopia|ano (2[1-9]\\d\\d|[3-9]\\d{3})|século (xxi[i-v]|xx[v-x])|futurist\\w*|pós-apocal\\w*)\\b",
+            )
+            private val FANTASIA_PISTAS = Regex(
+                "(?i)\\b(medieval|reino|castelo|cavaleir\\w*|feudo|espada|magia|mago|maga|feiticeir\\w*|bruxa\\w*|dragão|dragões|elfo|elfa|" +
+                    "anão|anões|orc\\w*|taverna|estalagem|masmorra|guilda|rei |rainha|príncipe|princesa|vila de|aldeia|" +
+                    "fantasia|feudal|samurai|xogunato|vikings?)\\b",
+            )
+            private val HISTORICO_PISTAS = Regex(
+                "(?i)\\b(roma antiga|império romano|imperio romano|legião|legionário|gladiador\\w*|senado romano|césar|cesar|" +
+                    "grécia antiga|atenas antiga|esparta|faraó|egito antigo|babilônia|mesopotâmia|era vitoriana|vitorian\\w*|" +
+                    "brasil colônia|brasil império|colonial|escravid\\w*|século (x{0,2}i{1,3}|x{0,2}iv|x{0,2}vi{0,3}|x{0,2}ix|x{1,2})|" +
+                    "(?:em|ano de|no ano|desde) 1[0-8]\\d\\d|anos (20|30|40) do século passado|velho oeste|faroeste|idade média|renascen\\w*|antiguidade)\\b",
+            )
+
+            /** Deduz pela premissa; na dúvida, é o mundo atual. */
+            fun deduzir(texto: String): Epoca = when {
+                FUTURO_PISTAS.containsMatchIn(texto) -> FUTURO
+                HISTORICO_PISTAS.containsMatchIn(texto) -> HISTORICO
+                FANTASIA_PISTAS.containsMatchIn(texto) -> FANTASIA
+                else -> ATUAL
+            }
+
+            private val PODERES_PISTAS = Regex(
+                "(?i)\\b(poderes|superpoder\\w*|mutante\\w*|magia|mago|maga|feitiç\\w*|feitic\\w*|mana|chakra|ki |telecin\\w*|" +
+                    "telepat\\w*|psíquic\\w*|habilidades especiais|despertad\\w*|herói|heróis|vilão|vilões|bruxa\\w*|feiticeir\\w*)\\b",
+            )
+
+            fun temPoderes(texto: String): Boolean = PODERES_PISTAS.containsMatchIn(texto)
+        }
+    }
 
     /**
      * Estado do jogo, mantido pelo narrador num bloco `<estado>` no fim de cada narração
@@ -86,6 +142,10 @@ object MundoRepository {
         val fotos: List<String> = emptyList(),
         /** Quem trocou número com o usuário neste turno. */
         val contatos: List<String> = emptyList(),
+        /** Mana/foco pra usar poderes, 0 a 100 (só em mundo com poderes). */
+        val mana: Int? = null,
+        /** Poderes/magias que o usuário sabe usar: «Nome — o que faz». null = não veio no bloco. */
+        val habilidades: List<String>? = null,
     ) {
         val vazio: Boolean get() = local.isBlank() && hora.isBlank() && clima.isBlank() && inventario.isEmpty() && relacoes.isEmpty()
 
@@ -96,6 +156,8 @@ object MundoRepository {
             clima = clima.ifBlank { antes.clima },
             dinheiro = dinheiro.ifBlank { antes.dinheiro },
             energia = energia ?: antes.energia,
+            mana = mana ?: antes.mana,
+            habilidades = habilidades ?: antes.habilidades,
             humor = humor.ifBlank { antes.humor },
             inventario = inventario.ifEmpty { antes.inventario },
             relacoes = relacoes.ifEmpty { antes.relacoes },
@@ -388,6 +450,8 @@ object MundoRepository {
                     jogo = o.optBoolean("jogo", true),
                     justo = o.optBoolean("justo", false),
                     adulto = o.optBoolean("adulto", false),
+                    epoca = o.optString("epoca"),
+                    poderes = o.optBoolean("poderes", false),
                 )
             }
             val ss = raiz.optJSONObject("sessoes") ?: JSONObject()
@@ -415,6 +479,8 @@ object MundoRepository {
                     agenda = lista(o.optJSONArray("agenda")),
                     trabalho = o.optString("trabalho"),
                     posses = lista(o.optJSONArray("posses")),
+                    mana = if (o.has("mana")) o.optInt("mana") else null,
+                    habilidades = if (o.has("habilidades")) lista(o.optJSONArray("habilidades")) else null,
                 )
             }
             val js = raiz.optJSONObject("jogadores") ?: JSONObject()
@@ -574,7 +640,8 @@ object MundoRepository {
                                 .put("abertura", it.abertura)
                                 .put("elenco", JSONArray(it.elenco))
                                 .put("jogo", it.jogo)
-                                .put("justo", it.justo).put("adulto", it.adulto),
+                                .put("justo", it.justo).put("adulto", it.adulto)
+                                .put("epoca", it.epoca).put("poderes", it.poderes),
                         )
                     }
                 },
@@ -630,6 +697,8 @@ object MundoRepository {
                             .put("trabalho", e.trabalho)
                             .put("posses", JSONArray(e.bens))
                         e.energia?.let { o.put("energia", it) }
+                        e.mana?.let { o.put("mana", it) }
+                        e.habilidades?.let { o.put("habilidades", JSONArray(it)) }
                         put(id, o)
                     }
                 },
@@ -763,9 +832,11 @@ object MundoRepository {
         jogo: Boolean = true,
         justo: Boolean = false,
         adulto: Boolean = false,
+        epoca: String = "",
+        poderes: Boolean = false,
     ): String {
         val novoId = id ?: novaId()
-        val m = Mundo(novoId, titulo.trim(), premissa.trim(), voce.trim(), abertura.trim(), elenco.distinct(), jogo, justo, adulto)
+        val m = Mundo(novoId, titulo.trim(), premissa.trim(), voce.trim(), abertura.trim(), elenco.distinct(), jogo, justo, adulto, epoca, poderes)
         _mundos.update { l -> if (l.any { it.id == novoId }) l.map { if (it.id == novoId) m else it } else l + m }
         if (id == null && m.abertura.isNotBlank()) {
             _sessoes.update { it + (novoId to listOf(Fala(novaId(), false, m.abertura))) }
@@ -1294,7 +1365,11 @@ object MundoRepository {
     }
 
     /** Moeda do mundo (pela ficha fixa); R$ quando não se sabe. */
-    fun moeda(mundoId: String): String = _fichas.value[mundoId]?.moeda?.ifBlank { null } ?: "R$"
+    fun moeda(mundoId: String): String {
+        val mundo = _mundos.value.firstOrNull { it.id == mundoId }
+        if (mundo != null && mundo.epocaReal != Epoca.ATUAL) return moedaDaEpoca(mundo)
+        return _fichas.value[mundoId]?.moeda?.ifBlank { null } ?: "R$"
+    }
 
     // ───────────── Pessoas: um dossiê vivo de cada personagem ─────────────
 
@@ -2311,7 +2386,15 @@ object MundoRepository {
             _memorias.value[mundo.id]?.fatos.orEmpty().filter { nomeRe.containsMatchIn(it) }.take(6)
         return buildString {
             append("Você é ").append(contato).append(", ")
-            append(if (email) "respondendo um e-mail do usuário." else "trocando mensagens de celular com o usuário.")
+            append(
+                when {
+                    !mundo.temCelular -> "escrevendo uma carta ou bilhete pro usuário. É a época da premissa: não existe " +
+                        "celular, e-mail nem foto. Escreva como se escreve à mão nessa época (saudação, o assunto, despedida), " +
+                        "curto, no seu jeito, em português claro de hoje. Dinheiro na moeda da época (${moedaDaEpoca(mundo)})."
+                    email -> "respondendo um e-mail do usuário."
+                    else -> "trocando mensagens de celular com o usuário."
+                },
+            )
             append("\n\nQuem você é:\n").append(quemE(mundo, contato))
             // Mesma pessoa da história: o que a ficha fixa diz dela e como ela fala nas cenas.
             _fichas.value[mundo.id]?.texto?.lines()?.filter { nomeRe.containsMatchIn(it) }?.take(4)?.let { linhas ->
@@ -3446,6 +3529,7 @@ object MundoRepository {
                 "a[cç][oõ]es" to "acoes", "agenda" to "agenda", "mensagens" to "mensagens",
                 "trabalho" to "trabalho", "posses" to "posses", "conquistas?" to "conquistas",
                 "e-?mails?" to "emails", "movimentos?" to "movimentos", "fotos?" to "fotos", "contatos?" to "contatos",
+                "mana" to "mana", "habilidades|poderes" to "habilidades",
             ),
         )
         if (p.isEmpty()) return null
@@ -3475,6 +3559,8 @@ object MundoRepository {
                 .filter { it.isNotBlank() && it != "-" && it.contains("—") }.take(4),
             mensagens = p["mensagens"].orEmpty().lines().map { it.trim() }
                 .filter { it.isNotBlank() && it != "-" && it.contains(':') }.take(5),
+            mana = Regex("\\d{1,3}").find(v("mana"))?.value?.toIntOrNull()?.coerceIn(0, 100),
+            habilidades = if ("habilidades" in p) l("habilidades").take(8) else null,
         )
     }
 
@@ -3515,7 +3601,12 @@ object MundoRepository {
                 val entrada = t.startsWith("+")
                 val desc = t.trimStart('+', '-', '−', ' ').replace(Regex("^R\\$\\s*"), "").replace(Regex("^[\\d.,]+\\s*"), "")
                     .trim().trimStart('—', '-', ':', ' ').substringBefore(" (")
-                saida += (if (entrada) "+ " else "− ") + emReais(v, Regex("US\\$|R\\$|€|£").find(depois.dinheiro)?.value ?: "R$") + (if (desc.isNotBlank()) " · " + desc.take(28) else "")
+                saida += (if (entrada) "+ " else "− ") + emReais(
+                    v,
+                    Regex("US\\$|R\\$|€|£").find(depois.dinheiro)?.value
+                        ?: Regex("^\\s*([\\p{L} ]{2,20}?)\\s*\\d").find(depois.dinheiro)?.groupValues?.get(1)?.trim()
+                        ?: "R$",
+                ) + (if (desc.isNotBlank()) " · " + desc.take(28) else "")
             }
         } else {
             val da = antes.dinheiro.filter { it.isDigit() }
@@ -3525,6 +3616,13 @@ object MundoRepository {
         val ea = antes.energia
         val ed = depois.energia
         if (ea != null && ed != null && kotlin.math.abs(ed - ea) >= 5) saida += "Energia " + (if (ed > ea) "↑" else "↓") + kotlin.math.abs(ed - ea)
+        val ma = antes.mana
+        val md = depois.mana
+        if (ma != null && md != null && kotlin.math.abs(md - ma) >= 5) saida += "Mana " + (if (md > ma) "↑" else "↓") + kotlin.math.abs(md - ma)
+        if (antes.habilidades != null && depois.habilidades != null) {
+            val ja = antes.habilidades.map { norm(it.substringBefore(" — ")) }.toSet()
+            depois.habilidades.filter { norm(it.substringBefore(" — ")) !in ja }.forEach { saida += "✦ " + it.substringBefore(" — ") }
+        }
         val ra = relacoesEmMapa(antes.relacoes)
         relacoesEmMapa(depois.relacoes).forEach { (nome, v) ->
             val antesV = ra[nome] ?: return@forEach
@@ -3663,6 +3761,7 @@ object MundoRepository {
             append("\n- Siga o gênero, a época e as regras da premissa. Se ela não disser, é o mundo real, atual e ")
             append("realista: nada de magia ou sobrenatural, nada de drama de novela, emoções na medida, ")
             append("imprevistos do dia a dia.")
+            append(regraEpoca(mundo))
             append("\n- Nunca saia da narração para comentar como IA nem explicar regras.")
             if (mundo.adulto) append(REGRA_ADULTO)
             append("\n- Língua: TUDO em português do Brasil, inclusive as falas de quem é de outro país (a cena ")
@@ -3733,6 +3832,12 @@ object MundoRepository {
                 append("carregando ou não (quando o usuário liga ou tira do carregador, ou o cabo solta). Aparelho com 0% ")
                 append("não liga até carregar um pouco.")
                 append("\n- Energia cai com esforço, sono e fome e sobe com descanso e comida. Relações vão de 0 a 100.")
+                if (mundo.temPoderesNoJogo) {
+                    append("\n- PODERES: o usuário só usa os poderes de «habilidades» (aprende novos treinando, estudando ou num ")
+                    append("momento marcante da história, raro). Cada uso gasta mana conforme o tamanho (pequeno 5-10, médio 15-25, ")
+                    append("grande 30+); sem mana suficiente não sai, ou sai fraco e cobra energia. Mana volta devagar com descanso e ")
+                    append("meditação. Uso arriscado pede «teste». Outros personagens com poderes seguem as mesmas regras.")
+                }
                 append("\n- Em «acoes», sugira de 2 a 4 próximos passos curtos e concretos que fazem sentido agora ")
                 append("(em primeira pessoa do usuário, ex.: «Perguntar pra Isabella sobre a aula»). Varie; inclua ")
                 append("às vezes algo ousado ou inesperado.")
@@ -3764,6 +3869,9 @@ object MundoRepository {
                     append("\n- Modo livre: o que o usuário declarar sobre si mesmo (dinheiro, posses, habilidades, ")
                     append("contatos) vale e entra no estado na hora.")
                 }
+                if (!mundo.temCelular) {
+                    append(regraCartas(mundo))
+                } else {
                 append("\n- E-mail: quando alguém mandar um e-mail pro usuário (professor, universidade, trabalho, banco, ")
                 append("loja), escreva em «emails», um por linha: Remetente — Assunto — texto do e-mail. Na narração, só diga ")
                 append("que chegou um e-mail. Respostas que ele mandar chegam sozinhas pelo app.")
@@ -3775,12 +3883,21 @@ object MundoRepository {
                 append("dele tem um motivo real e novo pra escrever (no máximo uma a cada várias cenas). Nunca coloque ali mensagens ")
                 append("que já foram trocadas (elas já estão no celular), nem respostas às mensagens dele: essas o app gera sozinho. ")
                 append("Quem está na cena com ele fala em voz alta, não manda mensagem.")
+                }
                 append("\n- Idioma: português do Brasil. Nome próprio pode ficar em inglês (Marston Library, Ridgeway Apartments), ")
                 append("mas palavra comum não: prédio, não building; bicicleta, não bicycle; dizendo, não saying.")
                 append("\n\nFormato do bloco (sempre no fim, depois da narração):")
                 append("\n<estado>\nlocal: lugar exato\nhora: dia da semana e hora (ex.: terça, 14:52)")
-                append("\nclima: tempo e temperatura\ndinheiro: valores exatos com números, ex.: R$ 1.250,00 (Conta principal); R$ 40,00 (Carteira); se já existe saldo, copie o do estado\nmovimentos: -38,00 o que foi; +100,00 o que foi (ou -)\nfotos: o que aparece na foto (ou -)\ncontatos: SÓ o nome de quem trocou número neste turno, separados por ; e sem observação entre parênteses, ex.: Marina Duarte; Derek (ou -)\nenergia: 0-100")
+                if (mundo.temCelular) {
+                    append("\nclima: tempo e temperatura\ndinheiro: valores exatos com números, ex.: R$ 1.250,00 (Conta principal); R$ 40,00 (Carteira); se já existe saldo, copie o do estado\nmovimentos: -38,00 o que foi; +100,00 o que foi (ou -)\nfotos: o que aparece na foto (ou -)\ncontatos: SÓ o nome de quem trocou número neste turno, separados por ; e sem observação entre parênteses, ex.: Marina Duarte; Derek (ou -)\nenergia: 0-100")
+                } else {
+                    val m = moedaDaEpoca(mundo)
+                    append("\nclima: tempo e temperatura\ndinheiro: valores exatos com números, na moeda da época, ex.: $m 120 (Bolsa); $m 900 (Guardado em casa); se já existe, copie o do estado\nmovimentos: -3 o que foi; +40 o que foi (ou -)\nfotos: - (não existe foto nesta época)\ncontatos: SÓ o nome de quem passou a se corresponder com o usuário neste turno (sabe onde mandar carta), separados por ; (ou -)\nenergia: 0-100")
+                }
                 append("\nhumor: uma palavra ou duas\ninventario: item; item; item")
+                if (mundo.temPoderesNoJogo) {
+                    append("\nmana: 0-100 (a reserva pra usar poderes)\nhabilidades: Nome — o que faz; Nome — o que faz (só os que o usuário já sabe usar)")
+                }
                 append("\nrelacoes: Nome 0-100 como está; Nome 0-100 como está (pode passar de 100 só quando o vínculo foi além do máximo: confiança total, inseparáveis; nunca é erro)")
                 append("\nobjetivos: no máximo 5 ativos, o mais urgente primeiro; tire os concluídos ou esquecidos\nteste: Habilidade — N/20 — resultado (ou -)")
                 append("\nagenda: terça 14:00 aula de Cálculo; sexta 20:00 festa (ou -)")
@@ -3798,6 +3915,10 @@ object MundoRepository {
                     append("\ndinheiro: ").append(estado.dinheiro)
                     append("\nenergia: ").append(estado.energia?.toString().orEmpty())
                     append("\nhumor: ").append(estado.humor)
+                    if (mundo.temPoderesNoJogo) {
+                        append("\nmana: ").append(estado.mana?.toString().orEmpty())
+                        append("\nhabilidades: ").append(estado.habilidades.orEmpty().joinToString("; ").ifBlank { "-" })
+                    }
                     append("\ninventario: ").append(estado.inventario.joinToString("; "))
                     append("\nrelacoes: ").append(estado.relacoes.joinToString("; "))
                     append("\nobjetivos: ").append(estado.objetivos.joinToString("; "))
@@ -3813,7 +3934,10 @@ object MundoRepository {
                 } else {
                     append("\n\nSaldo do usuário: AINDA NÃO DEFINIDO. Defina já neste turno em «dinheiro», com números ")
                     append("exatos (nada de «uns» ou «cerca de»), coerente com a história, com quem ele é e com o que já foi dito ")
-                    append("sobre dinheiro (ex.: R$ 2.340,50 (Conta principal); R$ 85,00 (Carteira)).")
+                    append(
+                        if (mundo.temCelular) "sobre dinheiro (ex.: R$ 2.340,50 (Conta principal); R$ 85,00 (Carteira))."
+                        else "sobre dinheiro, na moeda da época (ex.: ${moedaDaEpoca(mundo)} 40 (Bolsa)).",
+                    )
                 }
                 _progressos.value[mundo.id]?.let { p ->
                     if (p.conquistas.isNotEmpty()) {
@@ -3827,7 +3951,7 @@ object MundoRepository {
                 val conversas = celular(mundo.id).conversas.entries
                     .sortedByDescending { it.value.size }.take(5)
                 val agenda = celular(mundo.id).contatos
-                append("\n\nContatos salvos no celular do usuário: ")
+                append(if (mundo.temCelular) "\n\nContatos salvos no celular do usuário: " else "\n\nCom quem o usuário se corresponde por carta: ")
                 append(if (agenda.isEmpty()) "nenhum ainda" else agenda.joinToString(", "))
                 val combinados = celular(mundo.id).fatosContato.filterValues { it.isNotEmpty() }
                 if (combinados.isNotEmpty()) {
@@ -4991,6 +5115,60 @@ object MundoRepository {
                 if (cs.isNotEmpty()) append("; comentários: ").append(cs.joinToString(" / ") { nomeDe(it.autor) + ": «" + it.texto.take(100) + "»" })
             }
         }
+    }
+
+    // ───────────── Épocas ─────────────
+
+    /** Moeda padrão da época, se a ficha do mundo não disser outra. */
+    fun moedaDaEpoca(mundo: Mundo): String {
+        val daFicha = _fichas.value[mundo.id]?.moeda?.ifBlank { null }
+        if (daFicha != null && daFicha != "R$") return daFicha
+        val t = (mundo.premissa + " " + mundo.titulo).lowercase()
+        return when (mundo.epocaReal) {
+            Epoca.ATUAL -> daFicha ?: "R$"
+            Epoca.FUTURO -> if ("créditos" in t || "creditos" in t) "créditos" else daFicha ?: "créditos"
+            Epoca.HISTORICO -> when {
+                "roma" in t || "romano" in t || "romana" in t -> "denários"
+                "grécia" in t || "grecia" in t || "atenas" in t || "esparta" in t -> "dracmas"
+                "egito" in t || "faraó" in t -> "debens"
+                "brasil" in t -> "réis"
+                "vitorian" in t || "londres" in t || "inglaterra" in t -> "xelins"
+                "oeste" in t || "faroeste" in t -> "dólares"
+                else -> "moedas"
+            }
+            Epoca.FANTASIA -> "moedas de prata"
+        }
+    }
+
+    /** Regras de época no narrador: nada fora do tempo; dinheiro, hora e tecnologia como eram. */
+    private fun regraEpoca(mundo: Mundo): String = when (mundo.epocaReal) {
+        Epoca.ATUAL -> ""
+        Epoca.FUTURO -> "\n- ÉPOCA: futuro. A tecnologia é a da premissa (comunicador, implantes, IA, naves, o que ela disser); " +
+            "o «celular» do usuário é o comunicador dessa época. Não traga coisas de hoje que já sumiram nesse futuro sem motivo."
+        Epoca.HISTORICO, Epoca.FANTASIA -> buildString {
+            append("\n- ÉPOCA: ")
+            append(if (mundo.epocaReal == Epoca.HISTORICO) "histórica. Respeite o período da premissa" else "medieval/fantasia. Respeite o mundo da premissa")
+            append(". NADA de anacronismo: não existe celular, internet, e-mail, foto, carro, eletricidade, banco com app ")
+            append("nem nada que não exista nesse tempo. Recado é de boca, por bilhete, carta, mensageiro ou escravo/servo ")
+            append("enviado, e leva o tempo da distância (horas, dias). Dinheiro é em ")
+            append(moedaDaEpoca(mundo))
+            append(" (moedas na bolsa, coisa guardada, dívida, escambo), nunca em reais. Hora se fala como na época ")
+            append("(ao amanhecer, na terceira hora, ao entardecer, na primeira vigília), mas no bloco <estado> a hora continua ")
+            append("com dia e hora em números (o app precisa). Costumes, comida, roupas, leis, religião e jeito de falar são os ")
+            append("da época, com detalhes concretos; o português é de hoje (claro), sem gírias modernas.")
+            if (mundo.poderes || Epoca.temPoderes(mundo.premissa)) {
+                append(" A magia/os poderes seguem as regras da premissa e cobram um preço (cansaço, mana, risco).")
+            }
+        }
+    }
+
+    /** No lugar do celular: cartas e mensageiros. Usa os mesmos campos do bloco (mensagens/contatos). */
+    private fun regraCartas(mundo: Mundo): String = buildString {
+        append("\n- Cartas e recados (não existe celular): quando alguém que NÃO está na cena manda carta, bilhete ou recado ")
+        append("pro usuário, escreva em «mensagens» (uma por linha, «Nome: texto», no jeito da pessoa e da época). Na narração, ")
+        append("mostre como chegou (um mensageiro na porta, um menino com um bilhete, um selo de cera). Carta não chega na hora: ")
+        append("conte a distância. «mensagens» é quase sempre -. Cartas que ele mandar são respondidas pelo app, no tempo certo. ")
+        append("«emails» é sempre -. Quem está na cena com ele fala em voz alta.")
     }
 
     // ───────────── Recentes (pra lista abrir no mundo de onde você parou) ─────────────

@@ -58,6 +58,7 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -87,6 +88,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.Mail
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Map
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.PhotoLibrary
@@ -255,6 +257,8 @@ internal fun CelularJogo(
     podeJogar: Boolean,
     onIr: (String) -> Unit,
     onFechar: () -> Unit,
+    /** Época sem celular (histórica, medieval): vira a «bolsa» com cartas, moedas e diário. */
+    antigo: Boolean = false,
 ) {
     var tela by remember { mutableStateOf<TelaCel>(if (inicial.isNullOrBlank()) TelaCel.Inicio else TelaCel.Conversa(inicial)) }
     val semBateria = bateria != null && bateria.inteiro <= 0
@@ -273,7 +277,7 @@ internal fun CelularJogo(
     }
     BackHandler { if (semBateria) onFechar() else voltar() }
 
-    CompositionLocalProvider(LocalRetratos provides celular.retratos, LocalMoeda provides MundoRepository.moeda(mundoId)) {
+    CompositionLocalProvider(LocalRetratos provides celular.retratos, LocalMoeda provides MundoRepository.moeda(mundoId), LocalEpocaAntiga provides antigo) {
     Box(
         Modifier
             .fillMaxSize()
@@ -281,7 +285,7 @@ internal fun CelularJogo(
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
     ) {
         Column(Modifier.fillMaxSize().imePadding().navigationBarsPadding()) {
-            BarraDoCelular(estado.hora, bateria)
+            if (antigo) Spacer(Modifier.statusBarsPadding().height(8.dp)) else BarraDoCelular(estado.hora, bateria)
             Box(Modifier.weight(1f)) {
                 if (semBateria) {
                     TelaSemBateria()
@@ -298,7 +302,7 @@ internal fun CelularJogo(
                         label = "celular",
                     ) { t ->
                         when (t) {
-                            TelaCel.Inicio -> InicioCelular(mundoId, estado, celular) { tela = it }
+                            TelaCel.Inicio -> if (antigo) InicioBolsa(estado, celular) { tela = it } else InicioCelular(mundoId, estado, celular) { tela = it }
                             TelaCel.Mensagens -> AppMensagens(mundoId, celular, contatos, onVoltar = voltar) { tela = TelaCel.Conversa(it) }
                             is TelaCel.Conversa -> AppConversa(
                                 mundoId, t.contato, celular, onVoltar = voltar,
@@ -631,6 +635,7 @@ private fun CabecalhoApp(
     corSub: Color = OrbitTokens.textLowN,
     acao: (@Composable () -> Unit)? = null,
 ) {
+    val titulo = if (LocalEpocaAntiga.current) NOMES_ANTIGOS[titulo] ?: titulo else titulo
     Column(Modifier.fillMaxWidth().padding(start = 6.dp, end = 14.dp, top = 2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onVoltar) {
@@ -2265,6 +2270,78 @@ private fun MiniFoto(f: MundoRepository.Foto, mostrarTexto: Boolean = false, can
 
 private val LocalRetratos = compositionLocalOf<Map<String, String>> { emptyMap() }
 private val LocalMoeda = compositionLocalOf { "R$" }
+
+/** Época sem celular: os apps viram coisas da bolsa. */
+private val LocalEpocaAntiga = compositionLocalOf { false }
+
+private val NOMES_ANTIGOS = mapOf(
+    "Mensagens" to "Cartas",
+    "Contatos" to "Conhecidos",
+    "Agenda" to "Diário",
+    "Notas" to "Anotações",
+    "Banco" to "Bolsa de moedas",
+)
+
+/** Tela inicial numa época sem celular: o que a pessoa leva consigo (cartas, moedas, diário). */
+@Composable
+private fun InicioBolsa(estado: MundoRepository.Estado, celular: MundoRepository.Celular, abrir: (TelaCel) -> Unit) {
+    val ouro = Color(0xFFD3B37C)
+    val itens = listOf(
+        Triple(Icons.Rounded.Mail, "Cartas", TelaCel.Mensagens),
+        Triple(Icons.Rounded.AccountBalanceWallet, "Bolsa de moedas", TelaCel.Banco),
+        Triple(Icons.Rounded.Contacts, "Conhecidos", TelaCel.Contatos),
+        Triple(Icons.Rounded.CalendarMonth, "Diário", TelaCel.Agenda),
+        Triple(Icons.Rounded.EditNote, "Anotações", TelaCel.Notas),
+        Triple(Icons.Rounded.Map, "Mapa", TelaCel.Mapa),
+    )
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Color(0xFF1C1712), Color(0xFF0E0C0A))))
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp),
+    ) {
+        Spacer(Modifier.height(24.dp))
+        Text("Sua bolsa", color = Color(0xFFF1E6D2), fontSize = 32.sp, fontFamily = FontFamily.Serif)
+        val quando = listOf(estado.hora, estado.clima).filter { it.isNotBlank() }.joinToString(" · ")
+        if (quando.isNotBlank()) Text(quando, color = Color(0xFFB8A88E), fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp))
+        val saldo = estado.dinheiro.substringBefore(';').trim()
+        if (saldo.isNotBlank()) {
+            Text(saldo, color = ouro, fontSize = 15.sp, modifier = Modifier.padding(top = 10.dp))
+        }
+        Spacer(Modifier.height(22.dp))
+        itens.forEach { (icone, nome, t) ->
+            val badge = if (t == TelaCel.Mensagens) celular.mensagensNaoLidas else 0
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 10.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color.White.copy(alpha = 0.05f))
+                    .border(1.dp, Color(0x33D3B37C), RoundedCornerShape(18.dp))
+                    .orbitPressable(onClick = { abrir(t) })
+                    .padding(horizontal = 16.dp, vertical = 15.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(icone, contentDescription = null, tint = ouro, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(14.dp))
+                Text(nome, color = Color(0xFFF1E6D2), fontSize = 16.sp, fontFamily = FontFamily.Serif, modifier = Modifier.weight(1f))
+                if (badge > 0) {
+                    Box(
+                        Modifier.size(22.dp).clip(CircleShape).background(ouro),
+                        contentAlignment = Alignment.Center,
+                    ) { Text("$badge", color = Color(0xFF1C1712), fontSize = 11.sp, fontWeight = FontWeight.Bold) }
+                }
+            }
+        }
+        Text(
+            "Cartas levam tempo pra chegar e pra voltar. Moedas, só as que você leva ou guardou.",
+            color = Color(0xFF8C7F6A),
+            fontSize = 12.sp,
+            modifier = Modifier.padding(top = 6.dp, bottom = 20.dp),
+        )
+    }
+}
 
 private fun retratoDoContato(retratos: Map<String, String>, nome: String): String? {
     val primeiro = nome.substringBefore(' ')

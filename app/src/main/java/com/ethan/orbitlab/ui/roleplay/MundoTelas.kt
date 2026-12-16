@@ -356,6 +356,8 @@ internal fun EditorMundo(id: String?, onBack: () -> Unit, onSalvo: (String) -> U
     var jogo by remember { mutableStateOf(existente?.jogo ?: true) }
     var justo by remember { mutableStateOf(existente?.justo ?: false) }
     var adulto by remember { mutableStateOf(existente?.adulto ?: false) }
+    var epoca by remember { mutableStateOf(existente?.epoca.orEmpty()) }
+    var poderes by remember { mutableStateOf(existente?.poderes ?: false) }
     var desenvolvendo by remember { mutableStateOf(false) }
     var aviso by remember { mutableStateOf<String?>(null) }
     var confirmarApagar by remember { mutableStateOf(false) }
@@ -371,7 +373,7 @@ internal fun EditorMundo(id: String?, onBack: () -> Unit, onSalvo: (String) -> U
     ) {
         val salvar = {
             if (titulo.isNotBlank() || premissa.isNotBlank()) {
-                onSalvo(MundoRepository.salvarMundo(id, titulo, premissa, voce, abertura, elenco.toList(), jogo, justo, adulto))
+                onSalvo(MundoRepository.salvarMundo(id, titulo, premissa, voce, abertura, elenco.toList(), jogo, justo, adulto, epoca, poderes))
             }
         }
         Cabecalho(
@@ -509,6 +511,25 @@ internal fun EditorMundo(id: String?, onBack: () -> Unit, onSalvo: (String) -> U
                 }
             }
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                TituloSecao("Época")
+                val deduzida = MundoRepository.Epoca.deduzir("$premissa $titulo")
+                val atual = MundoRepository.Epoca.de(epoca) ?: deduzida
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MundoRepository.Epoca.entries.forEach { ep ->
+                        ChipEscolha(ep.rotulo, ep == atual) { epoca = ep.chave }
+                    }
+                }
+                Text(
+                    when (atual) {
+                        MundoRepository.Epoca.ATUAL -> "Celular, banco, e-mail, fotos e Mural."
+                        MundoRepository.Epoca.FUTURO -> "O celular vira o comunicador da época; moeda em créditos (ou a da premissa)."
+                        else -> "Sem celular: recados por carta e mensageiro, moedas na bolsa, hora do jeito da época."
+                    } + if (epoca.isBlank()) " Detectada pela premissa." else "",
+                    color = OrbitTokens.textLowN,
+                    fontSize = 12.sp,
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 TituloSecao("Regras")
                 CartaoGrupo {
                     LinhaRegra(
@@ -525,6 +546,12 @@ internal fun EditorMundo(id: String?, onBack: () -> Unit, onSalvo: (String) -> U
                             recuo = true,
                         ) { justo = it }
                     }
+                    FioGrupo()
+                    LinhaRegra(
+                        "Poderes ou magia",
+                        if (poderes) "Mana e habilidades no painel; usar poder cansa e tem risco." else "Ninguém tem poderes, a não ser que a premissa diga.",
+                        poderes,
+                    ) { poderes = it }
                     FioGrupo()
                     LinhaRegra(
                         "Conteúdo adulto (+18)",
@@ -690,6 +717,7 @@ internal fun SessaoMundo(
             },
             ativo = aqui,
             naoLidas = if (jogo) celular.totalNaoLidas else null,
+            antigo = mundo?.temCelular == false,
             onCelular = { celularAberto = "" },
             onBack = onBack,
             onMemoria = onMemoria,
@@ -897,12 +925,13 @@ internal fun SessaoMundo(
                 celular = celular,
                 contatos = celular.contatos,
                 lugares = progressos[id]?.lugares.orEmpty(),
-                bateria = MundoRepository.bateriaDoCelular(id),
+                bateria = if (mundo?.temCelular == false) null else MundoRepository.bateriaDoCelular(id),
                 justo = mundo?.justo == true,
                 inicial = celularAberto,
                 podeJogar = !ocupado,
                 onIr = { l -> MundoRepository.enviar(id, "*Vou até $l.*") },
                 onFechar = { celularAberto = null },
+                antigo = mundo?.temCelular == false,
             )
         }
     }
@@ -961,6 +990,7 @@ private fun CabecalhoMundo(
     status: String,
     ativo: Boolean,
     naoLidas: Int?,
+    antigo: Boolean = false,
     onCelular: () -> Unit,
     onBack: () -> Unit,
     onMemoria: () -> Unit,
@@ -1001,7 +1031,11 @@ private fun CabecalhoMundo(
         if (naoLidas != null) {
             Box {
                 IconButton(onClick = onCelular) {
-                    Icon(Icons.Rounded.PhoneAndroid, contentDescription = "Celular", tint = OrbitTokens.textHiN)
+                    Icon(
+                        if (antigo) Icons.Rounded.Backpack else Icons.Rounded.PhoneAndroid,
+                        contentDescription = if (antigo) "Bolsa" else "Celular",
+                        tint = OrbitTokens.textHiN,
+                    )
                 }
                 if (naoLidas > 0) {
                     Box(
@@ -1563,6 +1597,13 @@ private fun BarraEstado(e: MundoRepository.Estado, onClick: () -> Unit) {
                 TextoPilula("$v")
             }
         }
+        e.mana?.let { v ->
+            PilulaEstado(onClick) {
+                Text("✦", color = Color(0xFFA996DA), fontSize = 11.sp)
+                BarrinhaEnergia(v, Modifier.width(26.dp), cor = Color(0xFFA996DA))
+                TextoPilula("$v")
+            }
+        }
         if (e.dinheiro.isNotBlank()) {
             // O saldo «pisca» claro quando muda.
             val dinheiro = e.dinheiro.substringBefore(';')
@@ -1614,7 +1655,7 @@ private fun BarraEstado(e: MundoRepository.Estado, onClick: () -> Unit) {
 }
 
 @Composable
-internal fun BarrinhaEnergia(valor: Int, modifier: Modifier = Modifier) {
+internal fun BarrinhaEnergia(valor: Int, modifier: Modifier = Modifier, cor: Color = Perola) {
     val fracao by androidx.compose.animation.core.animateFloatAsState(
         valor.coerceIn(0, 100) / 100f,
         androidx.compose.animation.core.tween(700),
@@ -1631,7 +1672,7 @@ internal fun BarrinhaEnergia(valor: Int, modifier: Modifier = Modifier) {
                 .fillMaxWidth(fracao)
                 .height(5.dp)
                 .clip(RoundedCornerShape(99.dp))
-                .background(if (valor < 25) Color(0xFFE8968A) else Perola),
+                .background(if (valor < 25 && cor == Perola) Color(0xFFE8968A) else cor),
         )
     }
 }

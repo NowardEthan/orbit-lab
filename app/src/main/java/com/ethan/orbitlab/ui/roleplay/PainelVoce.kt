@@ -185,6 +185,7 @@ private fun AbaVoce(
     onEsperar: ((String) -> Unit)?,
 ) {
     CartaoAgora(e)
+    if (e.mana != null || !e.habilidades.isNullOrEmpty()) PoderesDoUsuario(e)
     if (e.compromissos.isNotEmpty()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             TituloSecao("Agenda")
@@ -1000,6 +1001,42 @@ private fun CartaoGente(
             bloco("Fatos", p.fatos.takeLast(12).asReversed().joinToString("\n") { "• $it" })
             bloco("Momentos", p.momentos.takeLast(10).asReversed().joinToString("\n") { "• $it" })
             if (p.primeiraVez.isNotBlank()) Text("Conheceu: ${p.primeiraVez}", color = OrbitTokens.textLowN, fontSize = 11.sp)
+        }
+    }
+}
+
+/** Mana e poderes (só em mundo com poderes/magia). */
+@Composable
+private fun PoderesDoUsuario(e: MundoRepository.Estado) {
+    val violeta = Color(0xFFA996DA)
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        TituloSecao("Poderes")
+        e.mana?.let { m ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Mana", color = OrbitTokens.textMidN, fontSize = 13.sp, modifier = Modifier.width(52.dp))
+                BarrinhaEnergia(m, Modifier.weight(1f), cor = violeta)
+                Spacer(Modifier.width(10.dp))
+                Text("$m", color = OrbitTokens.textHiN, fontSize = 13.sp)
+            }
+        }
+        val hab = e.habilidades.orEmpty()
+        if (hab.isEmpty()) {
+            Text("Nenhum poder ainda. Treino, estudo ou um momento marcante podem despertar um.", color = OrbitTokens.textLowN, fontSize = 12.sp)
+        } else {
+            CartaoGrupo {
+                hab.forEachIndexed { i, h ->
+                    if (i > 0) FioGrupo()
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.Top) {
+                        Text("✦", color = violeta, fontSize = 14.sp, modifier = Modifier.width(22.dp))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(h.substringBefore(" — "), color = OrbitTokens.textHiN, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            h.substringAfter(" — ", "").takeIf { it.isNotBlank() }?.let {
+                                Text(it, color = OrbitTokens.textMidN, fontSize = 12.5.sp, lineHeight = 17.sp)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
