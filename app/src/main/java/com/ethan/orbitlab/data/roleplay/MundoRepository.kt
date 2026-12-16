@@ -304,6 +304,7 @@ object MundoRepository {
         Lembrancas.iniciar(context.applicationContext.filesDir)
         carregarFichas()
         carregarPessoas()
+        carregarNoticias()
         if (!f.exists()) return
         runCatching {
             val raiz = JSONObject(f.readText())
@@ -712,6 +713,8 @@ object MundoRepository {
         _baterias.update { it - id }
         _pessoas.update { it - id }
         gravarPessoas()
+        _noticias.update { it - id }
+        gravarNoticias()
         _fichas.update { it - id }
         gravarFichas()
         esquecerControles(id)
@@ -734,6 +737,8 @@ object MundoRepository {
         Lembrancas.apagarMundo(id)
         _pessoas.update { it - id }
         gravarPessoas()
+        _noticias.update { it - id }
+        gravarNoticias()
         esquecerControles(id)
         gravar()
     }
@@ -750,6 +755,10 @@ object MundoRepository {
      */
     private fun desfazerMemoriaDesde(mundoId: String, i: Int) {
         Lembrancas.esquecerDesde(mundoId, i)
+        if (_noticias.value[mundoId].orEmpty().any { it.ordem > i }) {
+            _noticias.update { m -> m + (mundoId to m[mundoId].orEmpty().filter { it.ordem <= i }) }
+            gravarNoticias()
+        }
         val mem = _memorias.value[mundoId] ?: return
         if (i >= mem.lembradas) return
         val tirados = Lembrancas.esquecerCapitulosDepois(mundoId, i)
@@ -1069,6 +1078,150 @@ object MundoRepository {
             )
         }
         scope.launch { runCatching { f.writeText(o.toString()) } }
+    }
+
+    // ───────────── Boca a boca ─────────────
+
+    /**
+     * Um acontecimento marcante (beijo, briga, segredo, presente caro…) e quem sabe dele.
+     * [sabem]: nome → como soube («estava lá», «a Isabella contou»). [vaoSaber]: quem tem um motivo
+     * concreto pra ficar sabendo depois, e qual. Ninguém fica sabendo sem motivo.
+     */
+    data class Noticia(
+        val id: String,
+        val fato: String,
+        val sabem: Map<String, String>,
+        val vaoSaber: Map<String, String> = emptyMap(),
+        /** Total de falas quando aconteceu (pra desfazer junto com a história). */
+        val ordem: Int,
+        /** Quantas narrações tinha quando foi registrada (o boato anda com as cenas). */
+        val narracao: Int,
+        /** Quem já reagiu a isso (na cena ou no celular). */
+        val reagiram: List<String> = emptyList(),
+    )
+
+    private val _noticias = MutableStateFlow<Map<String, List<Noticia>>>(emptyMap())
+    val noticias: StateFlow<Map<String, List<Noticia>>> = _noticias.asStateFlow()
+
+    private fun arquivoNoticias(): File? = arquivo?.parentFile?.let { File(it, "roleplay_noticias.json") }
+
+    private fun mapa(o: JSONObject?): Map<String, String> =
+        o?.let { x -> x.keys().asSequence().associateWith { x.optString(it) } }.orEmpty()
+
+    private fun carregarNoticias() {
+        val f = arquivoNoticias() ?: return
+        if (!f.exists()) return
+        runCatching {
+            val o = JSONObject(f.readText())
+            _noticias.value = o.keys().asSequence().associateWith { k ->
+                val arr = o.getJSONArray(k)
+                (0 until arr.length()).map { i ->
+                    val x = arr.getJSONObject(i)
+                    Noticia(
+                        x.optString("id"), x.optString("fato"), mapa(x.optJSONObject("sabem")), mapa(x.optJSONObject("vaoSaber")),
+                        x.optInt("ordem"), x.optInt("narracao"), lista(x.optJSONArray("reagiram")),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun gravarNoticias() {
+        val f = arquivoNoticias() ?: return
+        val o = JSONObject()
+        _noticias.value.forEach { (k, l) ->
+            o.put(
+                k,
+                JSONArray().apply {
+                    l.forEach { n ->
+                        put(
+                            JSONObject().put("id", n.id).put("fato", n.fato).put("sabem", JSONObject(n.sabem))
+                                .put("vaoSaber", JSONObject(n.vaoSaber)).put("ordem", n.ordem).put("narracao", n.narracao)
+                                .put("reagiram", JSONArray(n.reagiram)),
+                        )
+                    }
+                },
+            )
+        }
+        scope.launch { runCatching { f.writeText(o.toString()) } }
+    }
+
+    private fun mesmaPessoa(a: String, b: String) = a.trim().substringBefore(' ').equals(b.trim().substringBefore(' '), ignoreCase = true)
+
+    /** O que [nome] sabe (e como), dos acontecimentos marcantes. */
+    fun noticiasDe(mundoId: String, nome: String): List<Pair<Noticia, String>> =
+        _noticias.value[mundoId].orEmpty().mapNotNull { n -> n.sabem.entries.firstOrNull { mesmaPessoa(it.key, nome) }?.let { n to it.value } }
+
+    private fun ehTestemunha(como: String) = como.isBlank() || como.contains("estava lá", ignoreCase = true)
+
+    /** Notícias que [nome] ficou sabendo (sem estar lá) e ainda não comentou. */
+    private fun novidadesPara(mundoId: String, nome: String): List<Pair<Noticia, String>> =
+        noticiasDe(mundoId, nome).filter { (n, como) -> !ehTestemunha(como) && n.reagiram.none { mesmaPessoa(it, nome) } }
+
+    private fun marcarReagiu(mundoId: String, nome: String, ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        _noticias.update { m ->
+            m + (mundoId to m[mundoId].orEmpty().map { n -> if (n.id in ids && n.reagiram.none { mesmaPessoa(it, nome) }) n.copy(reagiram = n.reagiram + nome) else n })
+        }
+        gravarNoticias()
+    }
+
+    /** Guarda os marcos que a memória achou nas falas novas. */
+    private fun registrarMarcos(mundoId: String, arr: JSONArray?, ordem: Int) {
+        if (arr == null || arr.length() == 0) return
+        val nNarr = _sessoes.value[mundoId].orEmpty().count { ehNarracao(it) }
+        val novas = (0 until arr.length()).mapNotNull { i ->
+            val x = arr.optJSONObject(i) ?: return@mapNotNull null
+            val fato = x.optString("fato").trim().takeIf { it.length > 8 } ?: return@mapNotNull null
+            val la = lista(x.optJSONArray("estavam_la")).filterNot { ehVoce(it) }
+            val vao = x.optJSONArray("vao_saber")?.let { v ->
+                (0 until v.length()).mapNotNull { j ->
+                    val y = v.optJSONObject(j) ?: return@mapNotNull null
+                    val nome = y.optString("nome").trim()
+                    val como = y.optString("como").trim()
+                    if (nome.isBlank() || como.isBlank() || ehVoce(nome) || la.any { mesmaPessoa(it, nome) }) null else nome to como
+                }.toMap()
+            }.orEmpty()
+            Noticia(novaId(), fato.take(300), la.associateWith { "estava lá" }, vao, ordem, nNarr)
+        }.take(3)
+        if (novas.isEmpty()) return
+        _noticias.update { m -> m + (mundoId to (m[mundoId].orEmpty() + novas).takeLast(40)) }
+        gravarNoticias()
+    }
+
+    private fun ehVoce(nome: String) = nome.trim().lowercase() in setOf("você", "voce", "eu", "usuário", "usuario", "o usuário")
+
+    /**
+     * O boato anda com as cenas: depois de umas narrações, quem tinha motivo fica sabendo. Quem
+     * aparece na cena junto de alguém que sabe também pode ficar sabendo ali (já está na lista de motivos).
+     * Às vezes, quem soube e não está perto puxa o assunto pelo celular.
+     */
+    private fun espalharNoticias(mundoId: String) {
+        val todas = _noticias.value[mundoId].orEmpty()
+        if (todas.none { it.vaoSaber.isNotEmpty() }) return
+        val nNarr = _sessoes.value[mundoId].orEmpty().count { ehNarracao(it) }
+        val souberam = mutableListOf<String>()
+        val novas = todas.map { n ->
+            if (n.vaoSaber.isEmpty() || nNarr - n.narracao < 2) return@map n
+            // Um de cada vez, pra não chegar todo mundo sabendo junto.
+            val (nome, como) = n.vaoSaber.entries.first().toPair()
+            souberam += nome
+            n.copy(sabem = n.sabem + (nome to como), vaoSaber = n.vaoSaber - nome, narracao = nNarr)
+        }
+        if (souberam.isEmpty()) return
+        _noticias.update { it + (mundoId to novas) }
+        gravarNoticias()
+        if (!PrefsRepository.roleplayIniciativa.value) return
+        val cel = celular(mundoId)
+        val quem = souberam.firstOrNull { nome ->
+            val contato = (cel.contatos + cel.conversas.keys).firstOrNull { mesmaPessoa(it, nome) } ?: return@firstOrNull false
+            "$mundoId|$contato" !in _digitando.value && cel.conversas[contato].orEmpty().lastOrNull()?.deMim != false &&
+                !pertoDeVoce(mundoId, contato)
+        } ?: return
+        if (random.nextInt(100) < 60) {
+            val contato = (cel.contatos + cel.conversas.keys).first { mesmaPessoa(it, quem) }
+            responderPeloCelular(mundoId, contato, iniciativa = true)
+        }
     }
 
     fun pessoa(mundoId: String, nome: String): Pessoa? {
@@ -1810,6 +1963,11 @@ object MundoRepository {
                 append("\n\nO que você lembra e tem a ver com esta conversa (você viveu ou ficou sabendo; o resto você NÃO sabe):\n")
                 append(lembra)
             }
+            noticiasDe(mundo.id, contato).takeIf { it.isNotEmpty() }?.let { sabe ->
+                append("\n\nAcontecimentos que você sabe (e como soube). De outros acontecimentos com o usuário que não ")
+                append("estão aqui nem nas cenas acima, você NÃO sabe:")
+                sabe.takeLast(6).forEach { (n, como) -> append("\n- ").append(n.fato).append(" (").append(como).append(")") }
+            }
             if (fatos.isNotEmpty()) {
                 append("\n\nO que já ficou estabelecido (é verdade nesta história; não contradiga, só mude se algo na ")
                 append("história der motivo):")
@@ -1943,6 +2101,7 @@ object MundoRepository {
         if (iniciativa && historico.lastOrNull()?.deMim == false) return@launch
         // Nada novo do usuário pra responder (ex.: duas chamadas pra mesma mensagem).
         if (!iniciativa && !deNovoAgora && historico.lastOrNull()?.deMim != true) return@launch
+        val novidades = if (iniciativa) novidadesPara(mundoId, contato) else emptyList()
         val msgs = buildList {
             add(ChatMessage("system", contextoDoContato(mundo, contato, email = false, lembra = lembra)))
             val fotos = celular(mundoId).fotos
@@ -1953,6 +2112,16 @@ object MundoRepository {
                         "user",
                         "[Lembrete: vocês estão no mesmo lugar agora. O que você diria em voz alta vai em [gesto: …]; " +
                             "mensagem é só o que você digitaria no celular, escondido de quem está em volta.]",
+                    ),
+                )
+            }
+            if (novidades.isNotEmpty()) {
+                add(
+                    ChatMessage(
+                        "user",
+                        "[Você ficou sabendo há pouco: " + novidades.joinToString("; ") { (n, como) -> "${n.fato} (${como})" } +
+                            ". Se tiver a ver com você, puxe esse assunto do seu jeito: curiosidade, provocação, preocupação, " +
+                            "ciúme, o que combinar com quem você é e com a relação de vocês.]",
                     ),
                 )
             }
@@ -2081,6 +2250,7 @@ object MundoRepository {
                 )
                 gravar()
             }
+            if (novidades.isNotEmpty()) marcarReagiu(mundoId, contato, novidades.map { it.first.id })
             // A troca vira lembrança (só a pessoa e o usuário sabem).
             run {
                 val minhas = historico.takeLastWhile { it.deMim }.joinToString(" / ") { it.texto.take(160) }
@@ -2601,6 +2771,7 @@ object MundoRepository {
         val falaUsuario = _sessoes.value[mundoId].orEmpty().lastOrNull { it.doUsuario || ehNarracao(it) }?.takeIf { it.doUsuario }?.texto.orEmpty()
         _sessoes.update { s -> s + (mundoId to s[mundoId].orEmpty() + Fala(novaId(), false, t)) }
         atualizarPessoas(mundoId, t, falaUsuario)
+        espalharNoticias(mundoId)
         gravar()
         val total = _sessoes.value[mundoId].orEmpty().size
         val lembradas = _memorias.value[mundoId]?.lembradas ?: 0
@@ -3368,6 +3539,23 @@ object MundoRepository {
             if (emCena.isNotEmpty()) {
                 partes += "DOSSIÊ DE QUEM ESTÁ EM JOGO (é a mesma pessoa no celular e na cena; mantenha jeito, fatos e relação):\n" +
                     emCena.joinToString("\n") { dossie(it, curto = true) }
+                // Boca a boca: quem ficou sabendo de algo reage; quem não sabe, não comenta.
+                val recentes = _noticias.value[mundoId].orEmpty().takeLast(6)
+                if (recentes.isNotEmpty()) {
+                    val linhas = mutableListOf<String>()
+                    emCena.forEach { p ->
+                        val novas = novidadesPara(mundoId, p.nome)
+                        novas.forEach { (n, como) ->
+                            linhas += "${p.primeiro} ficou sabendo: ${n.fato} ($como). Reage do jeito dela/dele quando fizer sentido " +
+                                "(curiosidade, comentário, provocação, preocupação, ciúme), sem forçar."
+                        }
+                        if (novas.isNotEmpty()) marcarReagiu(mundoId, p.nome, novas.map { it.first.id })
+                        recentes.filter { n -> n.sabem.keys.none { mesmaPessoa(it, p.nome) } }.takeLast(2).forEach { n ->
+                            linhas += "${p.primeiro} NÃO sabe que ${n.fato.replaceFirstChar { it.lowercase() }}; não comenta nem dá a entender."
+                        }
+                    }
+                    if (linhas.isNotEmpty()) partes += "QUEM SABE O QUÊ (boca a boca):\n" + linhas.joinToString("\n") { "- $it" }
+                }
             }
         }
         _fichas.value[mundoId]?.texto?.let {
@@ -3569,7 +3757,7 @@ object MundoRepository {
                 val sistema = """
                     Você mantém a memória de um roleplay de mundo aberto (um narrador e o usuário). Junte a
                     memória atual com as falas novas. Responda SOMENTE com um JSON válido, sem nada antes ou depois:
-                    {"capitulo": "...", "resumo": "...", "local": "...", "fatos": ["..."], "personagens": ["..."], "ganchos": ["..."]}
+                    {"capitulo": "...", "resumo": "...", "local": "...", "fatos": ["..."], "personagens": ["..."], "ganchos": ["..."], "marcos": []}
                     - capitulo: o que aconteceu SÓ nas FALAS NOVAS, de 4 a 8 frases no passado, com detalhes concretos
                       que não podem se perder: nomes, objetos, descobertas, segredos, quem sabe o quê, combinados, lugares.
                     - resumo: até 12 frases, no passado, com o essencial da história até agora.
@@ -3579,6 +3767,13 @@ object MundoRepository {
                     - personagens: até 20 itens «Nome — quem é, como fala e como está com o usuário».
                     - ganchos: até 6 fios soltos, planos de personagens ou situações que o narrador pode puxar
                       depois — específicos, coerentes com o mundo, nada genérico.
+                    - marcos: de 0 a 3 acontecimentos das FALAS NOVAS que as pessoas comentariam (beijo, briga, segredo
+                      contado, presente caro, convite, promessa, algo que muda uma relação). Formato:
+                      {"fato": "...", "estavam_la": ["quem viu e ouviu"], "vao_saber": [{"nome": "...", "como": "..."}]}.
+                      vao_saber só com quem tem um motivo CONCRETO pra ficar sabendo depois (é melhor amiga de quem estava
+                      lá e elas contam tudo uma pra outra; viu de longe; mora junto; alguém comentou no grupo). Em «como»,
+                      escreva o motivo («a Isabella contou pra ela no intervalo»). Ninguém sem motivo; pode ficar vazio.
+                      Nunca o usuário. Coisa pequena do dia a dia não é marco: devolva [] se nada marcante aconteceu.
                     Escreva em português do Brasil.
                 """.trimIndent()
                 val usuario = buildString {
@@ -3618,6 +3813,7 @@ object MundoRepository {
                 )
                 _memorias.update { it + (mundoId to nova) }
                 gravar()
+                registrarMarcos(mundoId, o.optJSONArray("marcos"), total)
                 o.optString("capitulo").trim().takeIf { it.length > 20 }?.let { c ->
                     Lembrancas.guardar(mundoId, listOf(Lembrancas.nova(c, emptyList(), _estados.value[mundoId]?.hora.orEmpty(), 4, total, tipo = "capitulo")))
                 }

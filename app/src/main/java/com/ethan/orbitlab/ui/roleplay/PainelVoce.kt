@@ -764,6 +764,7 @@ private fun AbaPessoas(mundoId: String, e: MundoRepository.Estado, onMensagem: (
     val todas by MundoRepository.pessoas.collectAsState()
     val celulares by MundoRepository.celulares.collectAsState()
     val sessoes by MundoRepository.sessoes.collectAsState()
+    val noticias by MundoRepository.noticias.collectAsState()
     val relacoes = e.relacoes.map(::lerRelacao)
     val fichas = todas[mundoId].orEmpty()
     fun relacaoDe(nome: String) = relacoes.firstOrNull { it.nome.substringBefore(' ').equals(nome.substringBefore(' '), ignoreCase = true) }
@@ -786,7 +787,8 @@ private fun AbaPessoas(mundoId: String, e: MundoRepository.Estado, onMensagem: (
             val ficha = fichas.firstOrNull { it.nome == nome }
             val msgs = celulares[mundoId]?.conversas?.entries
                 ?.firstOrNull { it.key.substringBefore(' ').equals(nome.substringBefore(' '), ignoreCase = true) }
-            CartaoGente(nome, ficha, relacaoDe(nome), nome in perto, msgs?.value.orEmpty(), onMensagem?.let { f -> { f(msgs?.key ?: nome) } })
+            val sabe = remember(noticias, nome) { MundoRepository.noticiasDe(mundoId, nome).map { (n, como) -> n.fato to como } }
+            CartaoGente(nome, ficha, relacaoDe(nome), nome in perto, msgs?.value.orEmpty(), sabe, onMensagem?.let { f -> { f(msgs?.key ?: nome) } })
         }
     }
 }
@@ -852,6 +854,7 @@ private fun CartaoGente(
     r: Relacao?,
     aqui: Boolean,
     msgs: List<MundoRepository.MsgCel>,
+    sabe: List<Pair<String, String>>,
     onMensagem: (() -> Unit)?,
 ) {
     var aberto by remember { mutableStateOf(false) }
@@ -920,7 +923,16 @@ private fun CartaoGente(
                     Text("Mensagem", color = Color(0xFF111112), fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 }
             }
-            if (p != null) Chip(if (aberto) "Fechar ficha" else "Ficha completa") { aberto = !aberto }
+            if (p != null || sabe.isNotEmpty()) Chip(if (aberto) "Fechar ficha" else "Ficha completa") { aberto = !aberto }
+        }
+        if (aberto && sabe.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("SABE QUE", color = OrbitTokens.textLowN, fontSize = 10.sp, letterSpacing = 0.8.sp)
+                sabe.takeLast(6).asReversed().forEach { (fato, como) ->
+                    Text("• $fato", color = OrbitTokens.textHiN, fontSize = 13.sp, lineHeight = 18.sp)
+                    Text(como, color = OrbitTokens.textLowN, fontSize = 11.sp, modifier = Modifier.padding(start = 10.dp))
+                }
+            }
         }
         if (aberto && p != null) {
             @Composable
