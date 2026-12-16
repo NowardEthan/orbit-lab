@@ -344,20 +344,27 @@ internal fun Modifier.bordaTracejada(raio: androidx.compose.ui.unit.Dp): Modifie
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun EditorMundo(id: String?, onBack: () -> Unit, onSalvo: (String) -> Unit, onCriarPersonagem: (String) -> Unit) {
+internal fun EditorMundo(
+    id: String?,
+    onBack: () -> Unit,
+    onSalvo: (String) -> Unit,
+    onCriarPersonagem: (String) -> Unit,
+    rascunho: RoleplayRepository.RascunhoMundo? = null,
+    onConversar: (RoleplayRepository.RascunhoMundo) -> Unit = {},
+) {
     val existente = remember(id) { MundoRepository.mundos.value.firstOrNull { it.id == id } }
     val biblioteca by RoleplayRepository.personagens.collectAsState()
     var ideia by remember { mutableStateOf("") }
-    var titulo by remember { mutableStateOf(existente?.titulo.orEmpty()) }
-    var premissa by remember { mutableStateOf(existente?.premissa.orEmpty()) }
-    var voce by remember { mutableStateOf(existente?.voce.orEmpty()) }
-    var abertura by remember { mutableStateOf(existente?.abertura.orEmpty()) }
+    var titulo by remember { mutableStateOf(rascunho?.titulo ?: existente?.titulo.orEmpty()) }
+    var premissa by remember { mutableStateOf(rascunho?.premissa ?: existente?.premissa.orEmpty()) }
+    var voce by remember { mutableStateOf(rascunho?.voce ?: existente?.voce.orEmpty()) }
+    var abertura by remember { mutableStateOf(rascunho?.abertura ?: existente?.abertura.orEmpty()) }
     var elenco by remember { mutableStateOf(existente?.elenco.orEmpty().toSet()) }
     var jogo by remember { mutableStateOf(existente?.jogo ?: true) }
     var justo by remember { mutableStateOf(existente?.justo ?: false) }
     var adulto by remember { mutableStateOf(existente?.adulto ?: false) }
-    var epoca by remember { mutableStateOf(existente?.epoca.orEmpty()) }
-    var poderes by remember { mutableStateOf(existente?.poderes ?: false) }
+    var epoca by remember { mutableStateOf(rascunho?.epoca?.ifBlank { null } ?: existente?.epoca.orEmpty()) }
+    var poderes by remember { mutableStateOf(rascunho?.poderes ?: existente?.poderes ?: false) }
     var desenvolvendo by remember { mutableStateOf(false) }
     var aviso by remember { mutableStateOf<String?>(null) }
     var confirmarApagar by remember { mutableStateOf(false) }
@@ -385,18 +392,41 @@ internal fun EditorMundo(id: String?, onBack: () -> Unit, onSalvo: (String) -> U
             Modifier.padding(start = OrbitMetrics.pagePadding, end = OrbitMetrics.pagePadding, top = 8.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
-            // Atalho: escreve a ideia solta e a IA monta o resto (só enquanto o mundo está vazio).
-            if (existente == null || premissa.isBlank()) {
+            // Conversar com a IA: perguntas, ideias e, no fim, a ficha do mundo (como no criador de personagem).
+            val novo = premissa.isBlank()
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .fundoIA()
+                    .orbitPressable(onClick = { onConversar(RoleplayRepository.RascunhoMundo(titulo, premissa, voce, abertura, epoca, poderes)) })
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                TituloIA(if (novo) "Criar conversando com a IA" else "Desenvolver conversando com a IA")
+                Text(
+                    if (novo) "Conta a ideia e a IA pergunta o resto: lugares, gente, regras, poderes. No fim, escreve o mundo pra você."
+                    else "A IA já conhece este mundo. Aprofunde lugares, gente, regras ou conflitos conversando.",
+                    color = OrbitTokens.textMidN,
+                    fontSize = 13.sp,
+                )
+            }
+            if (rascunho != null && rascunho.premissa.isNotBlank() && rascunho.premissa != existente?.premissa) {
+                Text("Mundo preenchido pela conversa. Confira e salve.", color = OrbitTokens.textLowN, fontSize = 12.sp)
+            }
+            // Atalho: escreve a ideia solta e a IA monta o resto de uma vez (só enquanto o mundo está vazio).
+            if (novo) {
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .fundoIA()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(OrbitTokens.graphiteSurf)
+                        .border(1.dp, OrbitTokens.graphiteHair, RoundedCornerShape(18.dp))
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    TituloIA("Comece pela ideia")
+                    Text("Ou de uma vez", color = OrbitTokens.textHiN, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                     Text(
-                        "Escreve do jeito que vier (lugar, época, clima, quem você é) e a IA preenche o resto.",
+                        "Escreve a ideia do jeito que vier e a IA preenche tudo direto, sem perguntas.",
                         color = OrbitTokens.textMidN,
                         fontSize = 13.sp,
                     )

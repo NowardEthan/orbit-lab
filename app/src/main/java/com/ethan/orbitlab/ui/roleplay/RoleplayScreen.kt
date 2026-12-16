@@ -98,7 +98,10 @@ private sealed interface TelaRp {
     data class Criador(val idEditando: String?, val mundoId: String? = null, val depois: TelaRp? = null) : TelaRp
     data class Memoria(val cenaId: String) : TelaRp
     data class Conversa(val id: String) : TelaRp
-    data class EditorMundo(val id: String?) : TelaRp
+    /** [rascunho]: campos vindos da conversa com a IA (ou o que estava na tela antes de abrir a conversa). */
+    data class EditorMundo(val id: String?, val rascunho: RoleplayRepository.RascunhoMundo? = null) : TelaRp
+    /** Conversa pra criar/desenvolver um mundo; [base] é o que já estava escrito. */
+    data class CriadorMundo(val id: String?, val base: RoleplayRepository.RascunhoMundo?) : TelaRp
     data class Sessao(val id: String) : TelaRp
     data class MemoriaMundo(val id: String) : TelaRp
 }
@@ -157,8 +160,17 @@ fun RoleplayScreen(onBack: () -> Unit) {
             onEditar = { tela = TelaRp.Editor(t.id) },
             onMemoria = { tela = TelaRp.Memoria(t.id) },
         )
+        is TelaRp.CriadorMundo -> CriadorConversando(
+            mundoInicial = null,
+            onBack = { tela = TelaRp.EditorMundo(t.id, t.base) },
+            onUsar = { _, _ -> },
+            baseMundo = t.base,
+            onUsarMundo = { r -> tela = TelaRp.EditorMundo(t.id, r) },
+        )
         is TelaRp.EditorMundo -> EditorMundo(
             id = t.id,
+            rascunho = t.rascunho,
+            onConversar = { base -> tela = TelaRp.CriadorMundo(t.id, base) },
             onBack = { tela = if (t.id != null) TelaRp.Sessao(t.id) else TelaRp.Lista },
             onSalvo = { tela = TelaRp.Sessao(it) },
             onCriarPersonagem = { mundo -> tela = TelaRp.Criador(null, mundo, TelaRp.EditorMundo(mundo)) },
@@ -1246,10 +1258,18 @@ private fun CriadorConversando(
     mundoInicial: String?,
     onBack: () -> Unit,
     onUsar: (RoleplayRepository.Rascunho, String?) -> Unit,
+    /** Modo mundo: a conversa monta a ficha de um mundo (partindo de [baseMundo], se tiver). */
+    baseMundo: RoleplayRepository.RascunhoMundo? = null,
+    onUsarMundo: ((RoleplayRepository.RascunhoMundo) -> Unit)? = null,
 ) {
+    val criarMundo = onUsarMundo != null
     LaunchedEffect(Unit) {
         RoleplayRepository.limparCriacao()
-        RoleplayRepository.ligarCriacaoAoMundo(mundoInicial)
+        RoleplayRepository.modoCriacaoMundo(
+            criarMundo,
+            baseMundo?.let { com.ethan.orbitlab.data.roleplay.MundoRepository.Rascunho(it.titulo, it.premissa, it.voce, it.abertura) },
+        )
+        RoleplayRepository.ligarCriacaoAoMundo(if (criarMundo) null else mundoInicial)
     }
     val mundos by com.ethan.orbitlab.data.roleplay.MundoRepository.mundos.collectAsState()
     val mundoSel by RoleplayRepository.mundoCriacao.collectAsState()
@@ -1264,6 +1284,7 @@ private fun CriadorConversando(
     }
     val sair = {
         RoleplayRepository.limparCriacao()
+        RoleplayRepository.modoCriacaoMundo(false)
         onBack()
     }
     BackHandler(onBack = sair)
@@ -1274,12 +1295,19 @@ private fun CriadorConversando(
             .imePadding(),
     ) {
         Cabecalho(
-            "Criar personagem",
-            mundos.firstOrNull { it.id == mundoSel }?.let { "Para o mundo ${it.titulo.ifBlank { "sem nome" }}" } ?: "Conversando com o modelo",
+            when {
+                !criarMundo -> "Criar personagem"
+                baseMundo?.premissa?.isNotBlank() == true -> "Desenvolver o mundo"
+                else -> "Criar mundo"
+            },
+            when {
+                criarMundo -> baseMundo?.titulo?.ifBlank { null } ?: "Conversando com a IA"
+                else -> mundos.firstOrNull { it.id == mundoSel }?.let { "Para o mundo ${it.titulo.ifBlank { "sem nome" }}" } ?: "Conversando com o modelo"
+            },
             sair,
         )
         // Ligar a um mundo dá contexto à conversa e põe o personagem nele ao salvar.
-        if (mundos.isNotEmpty()) {
+        if (mundos.isNotEmpty() && !criarMundo) {
             Row(
                 Modifier
                     .horizontalScroll(rememberScrollState())
@@ -1303,9 +1331,17 @@ private fun CriadorConversando(
             if (falas.isEmpty() && gerando == null) {
                 item(key = "dica") {
                     Text(
-                        "Conta a ideia do personagem do jeito que vier: quem é, o cenário, o clima da história. " +
-                            "O modelo pergunta o que faltar e, no fim, escreve a ficha. " +
-                            "Se quiser fechar antes, é só dizer «pode finalizar».",
+                        when {
+                            !criarMundo -> "Conta a ideia do personagem do jeito que vier: quem é, o cenário, o clima da história. " +
+                                "O modelo pergunta o que faltar e, no fim, escreve a ficha. " +
+                                "Se quiser fechar antes, é só dizer «pode finalizar»."
+                            baseMundo?.premissa?.isNotBlank() == true -> "A IA já conhece este mundo. Diz o que quer aprofundar ou mudar " +
+                                "(um lugar novo, mais gente, regras de magia, um conflito) e ela desenvolve junto com você. " +
+                                "No fim, «pode finalizar» monta a ficha nova."
+                            else -> "Conta a ideia do mundo do jeito que vier: lugar, época, clima, quem você é ali. " +
+                                "A IA pergunta o resto (gente, regras, poderes, o que está acontecendo) e, no fim, escreve a ficha. " +
+                                "Se quiser fechar antes, é só dizer «pode finalizar»."
+                        },
                         color = OrbitTokens.textMidN,
                         fontSize = 14.sp,
                         lineHeight = 20.sp,
@@ -1313,9 +1349,10 @@ private fun CriadorConversando(
                 }
             }
             items(falas, key = { it.id }) { f ->
-                val ficha = if (f.doUsuario) null else RoleplayRepository.extrairRascunho(f.texto)
+                val ficha = if (f.doUsuario || criarMundo) null else RoleplayRepository.extrairRascunho(f.texto)
+                val fichaMundo = if (f.doUsuario || !criarMundo) null else RoleplayRepository.extrairRascunhoMundo(f.texto)
                 // Só esconde o bloco da ficha quando ela foi lida; senão mostra tudo (nada some).
-                val visivel = if (f.doUsuario || ficha == null) f.texto else RoleplayRepository.semFicha(f.texto)
+                val visivel = if (f.doUsuario || (ficha == null && fichaMundo == null)) f.texto else RoleplayRepository.semFicha(f.texto)
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (visivel.isNotBlank()) FalaRp(texto = visivel, doUsuario = f.doUsuario, onLongClick = {})
                     if (ficha != null) {
@@ -1325,12 +1362,19 @@ private fun CriadorConversando(
                             onUsar(ficha, mundo)
                         }
                     }
+                    if (fichaMundo != null) {
+                        CartaoFichaMundo(fichaMundo) {
+                            RoleplayRepository.limparCriacao()
+                            RoleplayRepository.modoCriacaoMundo(false)
+                            onUsarMundo?.invoke(fichaMundo)
+                        }
+                    }
                 }
             }
             gerando?.let { g ->
                 item(key = "gerando") {
                     val visivel = RoleplayRepository.semFicha(g)
-                    val escrevendoFicha = g.contains("<personagem", ignoreCase = true)
+                    val escrevendoFicha = g.contains("<personagem", ignoreCase = true) || g.contains("<mundo", ignoreCase = true)
                     FalaRp(
                         texto = when {
                             visivel.isNotBlank() -> visivel
@@ -1342,7 +1386,8 @@ private fun CriadorConversando(
                     )
                 }
             }
-            if (gerando == null && falas.isNotEmpty() && RoleplayRepository.rascunhoDaCriacao() == null) {
+            val temFicha = if (criarMundo) RoleplayRepository.rascunhoMundoDaCriacao() != null else RoleplayRepository.rascunhoDaCriacao() != null
+            if (gerando == null && falas.isNotEmpty() && !temFicha) {
                 item(key = "finalizar") {
                     Chip("Pode finalizar") { RoleplayRepository.finalizarCriacao() }
                 }
@@ -1385,6 +1430,28 @@ private fun CartaoFicha(r: RoleplayRepository.Rascunho, onUsar: () -> Unit) {
             Text("Primeira fala: ${r.saudacao}", color = OrbitTokens.textLowN, fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
         BotaoPilula("Usar esta ficha", cheio = true, onClick = onUsar)
+        Text("Ou peça mudanças aqui embaixo.", color = OrbitTokens.textLowN, fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun CartaoFichaMundo(r: RoleplayRepository.RascunhoMundo, onUsar: () -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .fundoIA()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(r.titulo.ifBlank { "Mundo" }, color = OrbitTokens.textHiN, fontSize = 20.sp, fontFamily = FontFamily.Serif)
+        val epoca = com.ethan.orbitlab.data.roleplay.MundoRepository.Epoca.de(r.epoca)?.rotulo
+        val marcas = listOfNotNull(epoca, if (r.poderes) "com poderes" else null).joinToString(" · ")
+        if (marcas.isNotBlank()) Text(marcas, color = Perola, fontSize = 12.sp)
+        Text(r.premissa, color = OrbitTokens.textMidN, fontSize = 13.sp, lineHeight = 19.sp, maxLines = 10, overflow = TextOverflow.Ellipsis)
+        if (r.voce.isNotBlank()) {
+            Text("Você: ${r.voce}", color = OrbitTokens.textLowN, fontSize = 12.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        }
+        BotaoPilula("Usar este mundo", cheio = true, onClick = onUsar)
         Text("Ou peça mudanças aqui embaixo.", color = OrbitTokens.textLowN, fontSize = 12.sp)
     }
 }

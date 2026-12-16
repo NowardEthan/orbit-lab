@@ -697,8 +697,127 @@ object RoleplayRepository {
         _mundoCriacao.value = mundoId
     }
 
-    private fun contextoCriacao(): ChatMessage? =
-        _mundoCriacao.value?.let { MundoRepository.contextoParaCriacao(it) }?.let { ChatMessage("system", it) }
+    private fun contextoCriacao(): ChatMessage? {
+        if (_criandoMundo.value) {
+            return baseMundo?.let {
+                ChatMessage(
+                    "system",
+                    "O usuário quer desenvolver um mundo que JÁ EXISTE. Parta dele e mude só o que ele pedir:\n" +
+                        "NOME: ${it.titulo}\nPREMISSA:\n${it.premissa}\nVOCÊ:\n${it.voce}\nABERTURA:\n${it.abertura}",
+                )
+            }
+        }
+        return _mundoCriacao.value?.let { MundoRepository.contextoParaCriacao(it) }?.let { ChatMessage("system", it) }
+    }
+
+    // ───────────── Criar MUNDO conversando (mesma conversa, outra ficha) ─────────────
+
+    /** Ficha de mundo que sai da conversa. [epoca] = chave de MundoRepository.Epoca (ou vazio). */
+    data class RascunhoMundo(
+        val titulo: String,
+        val premissa: String,
+        val voce: String,
+        val abertura: String,
+        val epoca: String = "",
+        val poderes: Boolean = false,
+    )
+
+    private val _criandoMundo = MutableStateFlow(false)
+    val criandoMundo: StateFlow<Boolean> = _criandoMundo.asStateFlow()
+
+    /** Mundo de partida (ao desenvolver um que já existe). */
+    private var baseMundo: MundoRepository.Rascunho? = null
+
+    /** Liga a conversa de criação no modo mundo (ou volta pro modo personagem). */
+    fun modoCriacaoMundo(ligado: Boolean, base: MundoRepository.Rascunho? = null) {
+        _criandoMundo.value = ligado
+        baseMundo = base?.takeIf { ligado && (it.premissa.isNotBlank() || it.titulo.isNotBlank()) }
+    }
+
+    private val SISTEMA_CRIACAO_MUNDO = """
+        Você ajuda o usuário a criar um MUNDO para um roleplay narrado (com narrador, vários personagens
+        e o mundo reagindo a ele). Converse em português do Brasil, curto e natural, como um parceiro
+        criativo. Faça no máximo duas perguntas por vez sobre o que faltar: lugar e época (atual,
+        histórica, medieval/fantasia, futuro), gênero e tom, regras do mundo (tem magia ou poderes?
+        como funcionam?), lugares importantes, quem vive ali (3 a 6 pessoas marcantes, com nome e
+        sobrenome), o que está acontecendo, quem o usuário é ali e como a história começa. Sugira
+        ideias concretas e ofereça opções quando o usuário não souber. Respeite a época: nada de
+        anacronismo.
+        Quando tiver o suficiente, ou quando o usuário pedir para finalizar, escreva a ficha completa
+        NESTE formato exato, e nada depois dela:
+        <mundo>
+        NOME: (nome curto do mundo)
+        ÉPOCA: atual | historico | fantasia | futuro
+        PODERES: sim | não
+        PREMISSA:
+        (cenário, época, gênero e tom, regras do mundo, lugares importantes, as pessoas marcantes
+        com nome, sobrenome e um traço cada, o que está acontecendo; se tiver poderes ou magia,
+        como funcionam e quanto custam)
+        VOCÊ:
+        (quem o usuário é ali: nome, idade, o que faz, situação; em segunda pessoa)
+        ABERTURA:
+        (a primeira cena, narrada em segunda pessoa, 1 a 3 parágrafos, terminando num gancho)
+        </mundo>
+        Depois de mostrar a ficha, se o usuário pedir mudanças, mande a ficha inteira de novo.
+    """.trimIndent()
+
+    private val SISTEMA_FICHA_MUNDO = """
+        Você recebe a conversa em que o usuário criou um mundo de roleplay. Escreva a ficha final com
+        tudo que foi combinado, completando com bom senso o que faltar. Responda SOMENTE com a ficha,
+        neste formato exato, sem nada antes nem depois:
+        <mundo>
+        NOME: (nome curto)
+        ÉPOCA: atual | historico | fantasia | futuro
+        PODERES: sim | não
+        PREMISSA:
+        (cenário, época, gênero e tom, regras, lugares, pessoas marcantes com nome e sobrenome, o que
+        está acontecendo; poderes e como funcionam, se houver)
+        VOCÊ:
+        (quem o usuário é ali, em segunda pessoa)
+        ABERTURA:
+        (a primeira cena, narrada em segunda pessoa, terminando num gancho)
+        </mundo>
+        Escreva em português do Brasil.
+    """.trimIndent()
+
+    internal fun extrairRascunhoMundo(texto: String): RascunhoMundo? {
+        val semCerca = texto.replace(Regex("```[a-zA-Z]*"), "")
+        val tag = Regex("<mundo>([\\s\\S]*?)(</mundo>|$)", RegexOption.IGNORE_CASE).find(semCerca) ?: return null
+        val p = rotulos(
+            tag.groupValues[1],
+            mapOf(
+                "nome" to "nome", "[ée]poca" to "epoca", "poderes" to "poderes", "premissa" to "premissa",
+                "voc[eê]" to "voce", "abertura" to "abertura",
+            ),
+        )
+        val premissa = p["premissa"].orEmpty().trim()
+        if (premissa.isBlank()) return null
+        fun linha(k: String) = p[k].orEmpty().lineSequence().firstOrNull().orEmpty().trim('*', '_', ' ', '"')
+        val epoca = linha("epoca").lowercase().let { e ->
+            when {
+                e.startsWith("hist") -> "historico"
+                e.startsWith("fant") || e.startsWith("mediev") -> "fantasia"
+                e.startsWith("fut") -> "futuro"
+                e.startsWith("atu") -> "atual"
+                else -> ""
+            }
+        }
+        return RascunhoMundo(
+            titulo = linha("nome"),
+            premissa = premissa,
+            voce = p["voce"].orEmpty().trim(),
+            abertura = p["abertura"].orEmpty().trim(),
+            epoca = epoca,
+            poderes = linha("poderes").lowercase().startsWith("s"),
+        )
+    }
+
+    private fun temFicha(t: String): Boolean =
+        if (_criandoMundo.value) extrairRascunhoMundo(t) != null else extrairRascunho(t) != null
+
+    /** A última ficha de mundo que saiu na conversa, se houver. */
+    fun rascunhoMundoDaCriacao(): RascunhoMundo? =
+        _criacao.value.asReversed().firstNotNullOfOrNull { f -> if (f.doUsuario) null else extrairRascunhoMundo(f.texto) }
 
     private val SISTEMA_CRIACAO = """
         Você ajuda o usuário a criar um personagem para um roleplay de ficção. Converse em português
@@ -737,7 +856,7 @@ object RoleplayRepository {
         }
         _erro.value = null
         val mensagens = buildList {
-            add(ChatMessage("system", SISTEMA_CRIACAO))
+            add(ChatMessage("system", if (_criandoMundo.value) SISTEMA_CRIACAO_MUNDO else SISTEMA_CRIACAO))
             contextoCriacao()?.let { add(it) }
             _criacao.value.forEach { add(ChatMessage(if (it.doUsuario) "user" else "assistant", it.texto)) }
         }
@@ -776,14 +895,14 @@ object RoleplayRepository {
         if (_criacaoGerando.value == null) return
         _criacaoGerando.value = null
         val t = texto.trim()
-        if (t.isNotEmpty() && !t.equals("<personagem>", ignoreCase = true)) {
+        if (t.isNotEmpty() && !t.equals("<personagem>", ignoreCase = true) && !t.equals("<mundo>", ignoreCase = true)) {
             _criacao.update { it + Fala(novaId(), false, t) }
         }
         // O modelo tentou escrever a ficha (ou o usuário pediu pra fechar) mas não saiu legível:
         // monta a ficha numa chamada separada, só pra isso.
-        if (conferir && extrairRascunho(t) == null) {
+        if (conferir && !temFicha(t)) {
             val pediu = _criacao.value.lastOrNull { it.doUsuario }?.texto?.contains("finaliz", ignoreCase = true) == true
-            if (pediu || t.contains("<personagem", ignoreCase = true)) finalizarCriacao()
+            if (pediu || t.contains("<personagem", ignoreCase = true) || t.contains("<mundo", ignoreCase = true)) finalizarCriacao()
         }
     }
 
@@ -821,6 +940,10 @@ object RoleplayRepository {
             (if (f.doUsuario) "Usuário: " else "Assistente: ") + semFicha(f.texto).ifBlank { f.texto }
         }
         _erro.value = null
+        if (_criandoMundo.value) {
+            finalizarMundo(chave, modelos, conversa)
+            return
+        }
         _criacaoGerando.value = "<personagem>"
         jobCriacao = scope.launch {
             var ficha: Rascunho? = null
@@ -846,6 +969,37 @@ object RoleplayRepository {
             } else {
                 _erro.value = "Não consegui montar a ficha" + (falha?.let { ": $it" } ?: ".") +
                     " Tenta de novo ou põe outro modelo em «Modelo da memória»."
+            }
+        }
+    }
+
+    private fun finalizarMundo(chave: String, modelos: List<String>, conversa: String) {
+        _criacaoGerando.value = "<mundo>"
+        jobCriacao = scope.launch {
+            var texto: String? = null
+            var falha: String? = null
+            for (m in modelos) {
+                val r = runCatching {
+                    OpenRouterClient.chatComChave(
+                        chave,
+                        m,
+                        listOfNotNull(ChatMessage("system", SISTEMA_FICHA_MUNDO), contextoCriacao(), ChatMessage("user", conversa)),
+                        temperatura = 0.4,
+                        extras = mapOf("max_tokens" to 3500, "reasoning" to semRaciocinio()),
+                    )
+                }
+                r.exceptionOrNull()?.let { falha = it.message }
+                texto = r.getOrNull()?.takeIf { extrairRascunhoMundo(it) != null }
+                if (texto != null) break
+            }
+            _criacaoGerando.value = null
+            val t = texto
+            if (t != null) {
+                val bloco = Regex("<mundo>[\\s\\S]*?(</mundo>|$)", RegexOption.IGNORE_CASE).find(t)?.value ?: t
+                _criacao.update { it + Fala(novaId(), false, "Pronto, aqui está o mundo.\n\n" + bloco) }
+            } else {
+                _erro.value = "Não consegui montar a ficha do mundo" + (falha?.let { ": $it" } ?: ".") +
+                    " Tenta de novo ou põe outro modelo em «Memória» nos ajustes."
             }
         }
     }
@@ -925,7 +1079,8 @@ object RoleplayRepository {
 
     /** Texto da fala sem o bloco técnico da ficha (pra mostrar na tela). */
     fun semFicha(texto: String): String =
-        texto.replace(Regex("<personagem>[\\s\\S]*?(</personagem>|$)", RegexOption.IGNORE_CASE), "").trim()
+        texto.replace(Regex("<personagem>[\\s\\S]*?(</personagem>|$)", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("<mundo>[\\s\\S]*?(</mundo>|$)", RegexOption.IGNORE_CASE), "").trim()
 
     private fun novaId(): String = UUID.randomUUID().toString()
 
