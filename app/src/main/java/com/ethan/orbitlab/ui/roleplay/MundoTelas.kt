@@ -1514,6 +1514,33 @@ private fun ArquivoMemoria(id: String, mem: MundoRepository.Memoria) {
         }
         if (aviso.isNotBlank()) Text(aviso, color = OrbitTokens.textMidN, fontSize = 13.sp)
     }
+    ConferenciaNarrador(id)
+}
+
+/** O que o app anotou de deslize do narrador (gente fora da cena falando, hora voltando…). */
+@Composable
+private fun ConferenciaNarrador(id: String) {
+    val dados by com.ethan.orbitlab.data.roleplay.FichaDoTurno.dados.collectAsState()
+    val d = dados[id] ?: return
+    Cartao(onClick = {}) {
+        Text("Conferência do narrador", color = OrbitTokens.textHiN, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        val recentes = d.conferencia.filter { d.turno - it.turno < 30 }
+        Text(
+            if (recentes.isEmpty()) "Nos últimos 30 turnos o app não pegou nenhum deslize."
+            else "${recentes.size} deslize${if (recentes.size == 1) "" else "s"} nos últimos 30 turnos. Por enquanto o app só anota.",
+            color = OrbitTokens.textMidN,
+            fontSize = 13.sp,
+            lineHeight = 18.sp,
+        )
+        recentes.takeLast(6).asReversed().forEach { r ->
+            Text("Turno ${r.turno} · ${r.texto}", color = OrbitTokens.textLowN, fontSize = 12.sp, lineHeight = 16.sp)
+        }
+        if (d.perguntas.isNotEmpty()) {
+            Spacer(Modifier.height(6.dp))
+            Text("Perguntas suas ainda sem resposta", color = OrbitTokens.textMidN, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            d.perguntas.forEach { p -> Text("«${p.texto}»" + if (p.para.isNotBlank()) " · ${p.para}" else "", color = OrbitTokens.textLowN, fontSize = 12.sp) }
+        }
+    }
 }
 
 // ───────────── Jogo: barra, painel, cena ─────────────

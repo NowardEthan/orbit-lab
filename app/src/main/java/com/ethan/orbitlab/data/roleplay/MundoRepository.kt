@@ -150,6 +150,8 @@ object MundoRepository {
         val custos: List<String>? = null,
         /** «8 horas» quando ele trabalhou neste turno. Não fica de um turno pro outro. */
         val expediente: String = "",
+        /** Quem está na cena com o usuário agora. null = não se sabe; vazia = ninguém. */
+        val presentes: List<String>? = null,
     ) {
         val vazio: Boolean get() = local.isBlank() && hora.isBlank() && clima.isBlank() && inventario.isEmpty() && relacoes.isEmpty()
 
@@ -177,6 +179,7 @@ object MundoRepository {
             movimentos = movimentos,
             fotos = fotos,
             contatos = contatos,
+            presentes = presentes ?: antes.presentes,
         )
 
         val bens: List<String> get() = posses.orEmpty()
@@ -434,6 +437,7 @@ object MundoRepository {
         arquivo = f
         Lembrancas.iniciar(context.applicationContext.filesDir)
         Vida.iniciar(context.applicationContext.filesDir)
+        FichaDoTurno.iniciar(context.applicationContext.filesDir)
         carregarFichas()
         carregarPessoas()
         carregarNoticias()
@@ -486,6 +490,7 @@ object MundoRepository {
                     posses = lista(o.optJSONArray("posses")),
                     mana = if (o.has("mana")) o.optInt("mana") else null,
                     habilidades = if (o.has("habilidades")) lista(o.optJSONArray("habilidades")) else null,
+                    presentes = if (o.has("presentes")) lista(o.optJSONArray("presentes")) else null,
                 )
             }
             val js = raiz.optJSONObject("jogadores") ?: JSONObject()
@@ -704,6 +709,7 @@ object MundoRepository {
                         e.energia?.let { o.put("energia", it) }
                         e.mana?.let { o.put("mana", it) }
                         e.habilidades?.let { o.put("habilidades", JSONArray(it)) }
+                        e.presentes?.let { o.put("presentes", JSONArray(it)) }
                         put(id, o)
                     }
                 },
@@ -870,6 +876,7 @@ object MundoRepository {
         _fichas.update { it - id }
         gravarFichas()
         Vida.apagar(id)
+        FichaDoTurno.apagar(id)
         esquecerControles(id)
         gravar()
     }
@@ -895,6 +902,7 @@ object MundoRepository {
         _murais.update { it - id }
         gravarMurais()
         Vida.apagar(id)
+        FichaDoTurno.apagar(id)
         esquecerControles(id)
         instantaneos.remove(id)
         gravar()
@@ -3231,6 +3239,7 @@ object MundoRepository {
         val jogador: Jogador?,
         val progresso: Progresso?,
         val vida: Vida.EstadoVida?,
+        val ficha: FichaDoTurno.Dados?,
     )
 
     /** Por mundo: id da narração → como estava antes dela. Só as últimas, em memória. */
@@ -3241,6 +3250,7 @@ object MundoRepository {
         return Instantaneo(
             _estados.value[mundoId], c.contas, c.extrato, _baterias.value[mundoId], _jogadores.value[mundoId], _progressos.value[mundoId],
             Vida.vidas.value[mundoId],
+            FichaDoTurno.dados.value[mundoId],
         )
     }
 
@@ -3262,6 +3272,7 @@ object MundoRepository {
         _jogadores.update { m -> if (i.jogador != null) m + (mundoId to i.jogador) else m - mundoId }
         _progressos.update { m -> if (i.progresso != null) m + (mundoId to i.progresso) else m - mundoId }
         Vida.restaurar(mundoId, i.vida)
+        FichaDoTurno.restaurar(mundoId, i.ficha)
     }
 
     fun refazer(mundoId: String) {
@@ -3309,8 +3320,10 @@ object MundoRepository {
             val inicio = inicioDoHistorico(falas, orcamento)
             val recordacoes = if (usarBusca) {
                 val consulta = falas.takeLast(2).joinToString("\n") { semEstado(it.texto).takeLast(800) } + "\n" + (pedido ?: "")
+                val presentes = _estados.value[mundoId]?.presentes.orEmpty()
                 val emCena = _pessoas.value[mundoId].orEmpty().map { it.nome }.filter { n ->
-                    Regex("\\b" + Regex.escape(n.substringBefore(' ')) + "\\b", RegexOption.IGNORE_CASE).containsMatchIn(consulta)
+                    Regex("\\b" + Regex.escape(n.substringBefore(' ')) + "\\b", RegexOption.IGNORE_CASE).containsMatchIn(consulta) ||
+                        presentes.any { it.substringBefore(' ').equals(n.substringBefore(' '), ignoreCase = true) }
                 }
                 val achadas = runCatching { Lembrancas.buscar(mundoId, consulta, 10, antesDe = inicio, emCena = emCena) }.getOrDefault(emptyList())
                 // Lembranças longas: capítulos antigos que voltaram à tona (os 6 últimos já vão inteiros).
@@ -3395,6 +3408,7 @@ object MundoRepository {
         else if (_mundos.value.firstOrNull { it.id == mundoId }?.jogo == true) completarEstado(mundoId, t)
         sincronizarMensagensDaNarracao(mundoId, t)
         val falaUsuario = _sessoes.value[mundoId].orEmpty().lastOrNull { it.doUsuario || ehNarracao(it) }?.takeIf { it.doUsuario }?.texto.orEmpty()
+        conferirNarracao(mundoId, t, falaUsuario, antes.estado)
         _sessoes.update { s -> s + (mundoId to s[mundoId].orEmpty() + Fala(falaId, false, t)) }
         atualizarPessoas(mundoId, t, falaUsuario)
         espalharNoticias(mundoId)
@@ -3403,6 +3417,28 @@ object MundoRepository {
         val total = _sessoes.value[mundoId].orEmpty().size
         val lembradas = _memorias.value[mundoId]?.lembradas ?: 0
         if (total - lembradas >= INTERVALO_MEMORIA) atualizarMemoria(mundoId)
+    }
+
+    /** Narrador assistido: registra perguntas e confere a narração (por enquanto só anota os deslizes). */
+    private fun conferirNarracao(mundoId: String, narracao: String, falaUsuario: String, antes: Estado?) {
+        runCatching {
+            val depois = _estados.value[mundoId]
+            val ultimaAntes = _sessoes.value[mundoId].orEmpty().lastOrNull { ehNarracao(it) }?.texto?.let { semEstado(it) }.orEmpty()
+            val extras = mutableListOf<Pair<String, String>>()
+            if (antes != null && depois != null) {
+                val ma = minutos(antes.hora)
+                val md = minutos(depois.hora)
+                val mesmoDia = dia(antes.hora) == dia(depois.hora) || dia(antes.hora) == null || dia(depois.hora) == null
+                if (ma != null && md != null && mesmoDia && md < ma && ma - md in 1..360) {
+                    extras += "hora" to "A hora voltou: ${antes.hora} → ${depois.hora}"
+                }
+            }
+            lerEstado(narracao)?.movimentos?.filter { it.trim().startsWith("+") }?.forEach { m ->
+                val v = centavosDe(m) ?: return@forEach
+                if (v >= 100_000_00L) extras += "dinheiro" to "Entrada grande: ${m.take(80)}"
+            }
+            FichaDoTurno.aposNarracao(mundoId, semEstado(narracao), falaUsuario, ultimaAntes, antes?.presentes, depois?.presentes, extras)
+        }
     }
 
     /**
@@ -3606,6 +3642,7 @@ object MundoRepository {
                 "e-?mails?" to "emails", "movimentos?" to "movimentos", "fotos?" to "fotos", "contatos?" to "contatos",
                 "mana" to "mana", "habilidades|poderes" to "habilidades",
                 "custos|contas fixas" to "custos", "expediente" to "expediente",
+                "presentes|na cena" to "presentes",
             ),
         )
         if (p.isEmpty()) return null
@@ -3639,6 +3676,8 @@ object MundoRepository {
             habilidades = if ("habilidades" in p) l("habilidades").take(8) else null,
             custos = if ("custos" in p) l("custos").take(10) else null,
             expediente = v("expediente"),
+            presentes = if ("presentes" in p) l("presentes").map { it.substringBefore(" (").trim() }
+                .filterNot { Regex("(?i)^(ningu[eé]m|sozinh|s[oó] voc[eê]|nenhum)").containsMatchIn(it) }.take(8) else null,
         )
     }
 
@@ -3972,6 +4011,7 @@ object MundoRepository {
                     val m = moedaDaEpoca(mundo)
                     append("\nclima: tempo e temperatura\ndinheiro: valores exatos com números, na moeda da época, ex.: $m 120 (Bolsa); $m 900 (Guardado em casa); se já existe, copie o do estado\nmovimentos: -3 o que foi; +40 o que foi (ou -)\nfotos: - (não existe foto nesta época)\ncontatos: SÓ o nome de quem passou a se corresponder com o usuário neste turno (sabe onde mandar carta), separados por ; (ou -)\nenergia: 0-100")
                 }
+                append("\npresentes: quem está fisicamente com o usuário no fim desta narração, só nomes, ex.: Ana; Derek (ou ninguém)")
                 append("\nhumor: uma palavra ou duas\ninventario: item; item; item")
                 if (mundo.temPoderesNoJogo) {
                     append("\nmana: 0-100 (a reserva pra usar poderes)\nhabilidades: Nome — o que faz; Nome — o que faz (só os que o usuário já sabe usar)")
@@ -3995,6 +4035,7 @@ object MundoRepository {
                     append("\ndinheiro: ").append(estado.dinheiro)
                     append("\nenergia: ").append(estado.energia?.toString().orEmpty())
                     append("\nhumor: ").append(estado.humor)
+                    estado.presentes?.let { append("\npresentes: ").append(it.joinToString("; ").ifBlank { "ninguém" }) }
                     if (mundo.temPoderesNoJogo) {
                         append("\nmana: ").append(estado.mana?.toString().orEmpty())
                         append("\nhabilidades: ").append(estado.habilidades.orEmpty().joinToString("; ").ifBlank { "-" })
@@ -4164,6 +4205,12 @@ object MundoRepository {
     private fun direcao(mundoId: String, falas: List<Fala>, mem: Memoria, dado: Int?, jogo: Boolean, justo: Boolean = false): String? {
         val partes = mutableListOf<String>()
         val minhas = falas.filter { ehNarracao(it) }.takeLast(8).map { semEstado(it.texto) }
+        run {
+            val falaUsuario = falas.lastOrNull { it.doUsuario || ehNarracao(it) }?.takeIf { it.doUsuario }?.texto.orEmpty()
+            val presentes = if (jogo) _estados.value[mundoId]?.presentes else null
+            FichaDoTurno.ficha(mundoId, falaUsuario, minhas.lastOrNull().orEmpty(), presentes, minhas)
+                .takeIf { it.isNotBlank() }?.let { partes += it }
+        }
         val ingles = minhas.lastOrNull()?.let { RoleplayRepository.palavrasEmIngles(it) }.orEmpty()
         if (ingles.isNotEmpty()) {
             partes += "Na última narração escaparam palavras em inglês (" + ingles.joinToString(", ") +
@@ -4231,8 +4278,10 @@ object MundoRepository {
         }
         run {
             val recente = (falas.takeLast(3).joinToString(" ") { it.texto }).takeLast(6000)
+            val presentesAgora = _estados.value[mundoId]?.presentes.orEmpty()
             val emCena = _pessoas.value[mundoId].orEmpty().filter {
-                Regex("\\b" + Regex.escape(it.primeiro) + "\\b", RegexOption.IGNORE_CASE).containsMatchIn(recente)
+                Regex("\\b" + Regex.escape(it.primeiro) + "\\b", RegexOption.IGNORE_CASE).containsMatchIn(recente) ||
+                    presentesAgora.any { n -> n.substringBefore(' ').equals(it.primeiro, ignoreCase = true) }
             }.take(6)
             if (emCena.isNotEmpty()) {
                 partes += "DOSSIÊ DE QUEM ESTÁ EM JOGO (é a mesma pessoa no celular e na cena; mantenha jeito, fatos e relação):\n" +
