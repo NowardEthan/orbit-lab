@@ -209,6 +209,8 @@ object MundoRepository {
         val deQuem: String = "",
         /** Caminho da imagem gerada no aparelho (vazio = só a descrição). */
         val arquivo: String = "",
+        /** Quem aparece na foto (nomes; «Você» é o usuário). Os rostos saem das fotos de perfil. */
+        val pessoas: List<String> = emptyList(),
     )
 
     /** Como o celular está personalizado. */
@@ -463,6 +465,7 @@ object MundoRepository {
                                 Foto(
                                     it.optString("id").ifBlank { novaId() }, it.optString("descricao"), it.optString("hora"),
                                     it.optString("local"), it.optString("deQuem"), it.optString("arquivo"),
+                                    lista(it.optJSONArray("pessoas")),
                                 )
                             }
                         }
@@ -671,7 +674,8 @@ object MundoRepository {
                                         c.fotos.takeLast(150).forEach {
                                             put(
                                                 JSONObject().put("id", it.id).put("descricao", it.descricao).put("hora", it.hora)
-                                                    .put("local", it.local).put("deQuem", it.deQuem).put("arquivo", it.arquivo),
+                                                    .put("local", it.local).put("deQuem", it.deQuem).put("arquivo", it.arquivo)
+                                                    .put("pessoas", JSONArray(it.pessoas)),
                                             )
                                         }
                                     },
@@ -1612,10 +1616,34 @@ object MundoRepository {
 
     // ───────────── Galeria, perfil e aparência ─────────────
 
-    fun tirarFoto(mundoId: String, descricao: String) {
+    /** Quem dá pra pôr numa foto: você e as pessoas que o jogo conhece (com foto de perfil primeiro). */
+    fun pessoasParaFoto(mundoId: String): List<String> {
+        val c = celular(mundoId)
+        val nomes = (c.retratos.keys + c.contatos + c.conversas.keys + _pessoas.value[mundoId].orEmpty().map { it.nome })
+            .filter { it.isNotBlank() && !it.contains('@') }
+            .distinctBy { it.substringBefore(' ').lowercase() }
+        return listOf(VOCE_NA_FOTO) + nomes.sortedByDescending { n -> c.retratos.keys.any { mesmaPessoa(it, n) } }
+    }
+
+    const val VOCE_NA_FOTO = "Você"
+
+    /** Quem a descrição cita pelo nome (e «eu», «selfie», «comigo» = você). */
+    fun pessoasNaDescricao(mundoId: String, descricao: String): List<String> {
+        val voce = celular(mundoId).aparencia.nomeDono.substringBefore(' ')
+        val achadas = pessoasParaFoto(mundoId).drop(1).filter { n ->
+            Regex("\\b" + Regex.escape(n.substringBefore(' ')) + "\\b", RegexOption.IGNORE_CASE).containsMatchIn(descricao) &&
+                !(voce.isNotBlank() && mesmaPessoa(n, voce))
+        }
+        val euTambem = Regex("\\b(eu|selfie|comigo|n[oó]s|a gente)\\b", RegexOption.IGNORE_CASE).containsMatchIn(descricao) ||
+            (voce.isNotBlank() && Regex("\\b" + Regex.escape(voce) + "\\b", RegexOption.IGNORE_CASE).containsMatchIn(descricao))
+        return (if (euTambem) listOf(VOCE_NA_FOTO) else emptyList()) + achadas
+    }
+
+    fun tirarFoto(mundoId: String, descricao: String, pessoas: List<String>? = null) {
         val d = descricao.trim().ifBlank { return }
         val e = _estados.value[mundoId] ?: Estado()
-        adicionarFoto(mundoId, Foto(novaId(), d, e.hora, lugarCurto(e.local)))
+        val quem = (pessoas ?: pessoasNaDescricao(mundoId, d)).distinct().take(5)
+        adicionarFoto(mundoId, Foto(novaId(), d, e.hora, lugarCurto(e.local), pessoas = quem))
     }
 
     /** Põe a foto na galeria e, se tiver modelo de imagem ligado, gera a imagem dela. */
@@ -1650,6 +1678,30 @@ object MundoRepository {
         }
         val mem = _memorias.value[mundo.id]?.personagens.orEmpty().firstOrNull { it.contains(primeiro, ignoreCase = true) }
         return listOfNotNull(p?.persona?.take(500), mem).joinToString(" ")
+    }
+
+    /** Aparência do usuário (pelo «quem é você» do mundo). */
+    private fun aparenciaDoUsuario(mundo: Mundo): String = mundo.voce.take(500)
+
+    private const val TERMO_NAO_HUMANO =
+        "(?:\\bIA\\b|\\bI\\.A\\.|(?i:intelig[eê]ncia artificial|assistente virtual|\\brob[ôo]\\b|\\bandroide\\b|\\bchatbot\\b|\\bholograma\\b))"
+
+    /**
+     * Se alguém não é gente (uma IA, um robô…), diz como aparece no mundo. Só conta quando o termo
+     * está colado no nome («Luna, a IA do campus», «a IA Luna»), pra não confundir quem estuda IA.
+     * Null = é uma pessoa.
+     */
+    private fun naoHumano(mundo: Mundo, nome: String): String? {
+        val primeiro = Regex.escape(nome.substringBefore(' '))
+        val texto = listOf(aparenciaDe(mundo, nome), mundo.premissa, _fichas.value[mundo.id]?.texto.orEmpty()).joinToString("\n")
+        val depois = Regex("(?i:\\b$primeiro\\b)[\\s,(:—–-]*(?i:que\\s+)?(?i:é|era|sendo|como)?\\s*(?i:uma|a|um|o)?\\s*$TERMO_NAO_HUMANO")
+        val antes = Regex("$TERMO_NAO_HUMANO\\s*(?i:chamad[ao]|de nome)?\\s*(?i:\\b$primeiro\\b)")
+        val m = depois.find(texto) ?: antes.find(texto) ?: return null
+        val tipo = Regex(TERMO_NAO_HUMANO).find(m.value)?.value ?: "uma IA"
+        val p = nome.substringBefore(' ')
+        return "$p não é uma pessoa: é $tipo. Nunca mostre $p como um ser humano; mostre como existe no mundo " +
+            "(por exemplo, a interface, o avatar ou o rosto digital numa tela de celular, computador ou painel, " +
+            "ou o corpo de máquina, se for um robô)."
     }
 
     private fun retratoDe(mundoId: String, nome: String): String? {
@@ -1694,9 +1746,33 @@ object MundoRepository {
                 if (ap.isNotBlank()) append("Se ").append(foto.deQuem.substringBefore(' ')).append(" aparecer, é assim: ").append(ap.take(500)).append(" ")
             }
         }
-        val referencias = foto.deQuem.takeIf { it.isNotBlank() }?.let { retratoDe(mundoId, it) }?.let { dataUrl(it) }
-        val refs = listOfNotNull(referencias)
-        val prompt2 = if (refs.isNotEmpty()) prompt + "A pessoa da imagem de referência é ${foto.deQuem}: se ela aparecer, mantenha o mesmo rosto." else prompt
+        // Quem aparece: cada um com o rosto da foto de perfil (referência) e a aparência por escrito.
+        val refs = mutableListOf<String>()
+        val prompt2 = buildString {
+            append(prompt)
+            val quem = foto.pessoas.ifEmpty { listOfNotNull(foto.deQuem.takeIf { it.isNotBlank() }) }
+            if (quem.isNotEmpty()) {
+                append("\nQuem aparece na foto, e só essas pessoas em destaque:")
+                quem.forEach { n ->
+                    val voce = n == VOCE_NA_FOTO
+                    val nome = if (voce) celular(mundoId).aparencia.nomeDono.ifBlank { "o dono do celular" } else n
+                    append("\n- ").append(nome).append(if (voce) " (o dono do celular)" else "").append(": ")
+                    val estranho = if (voce) null else naoHumano(mundo, n)
+                    if (estranho != null) {
+                        append(estranho)
+                    } else {
+                        val ap = if (voce) aparenciaDoUsuario(mundo) else aparenciaDe(mundo, n)
+                        if (ap.isNotBlank()) append(ap.take(350)).append(" ")
+                        val ref = retratoDe(mundoId, if (voce) celular(mundoId).aparencia.nomeDono.ifBlank { n } else n)
+                            ?.takeIf { refs.size < 4 }?.let { dataUrl(it) }
+                        if (ref != null) {
+                            refs += ref
+                            append("O rosto é o da imagem de referência ${refs.size}: mantenha exatamente o mesmo rosto, cabelo e tom de pele.")
+                        }
+                    }
+                }
+            }
+        }
         _gerandoFotos.update { it + foto.id }
         scope.launch {
             val caminho = gerarESalvar(prompt2, "3:4", refs, foto.id)
@@ -1722,10 +1798,17 @@ object MundoRepository {
         val mundo = _mundos.value.firstOrNull { it.id == mundoId } ?: return
         val k = "retrato|$nome"
         if (k in _gerandoFotos.value) return
-        val ap = aparenciaDe(mundo, nome).ifBlank { perfil(mundoId, nome).sobre }
-        val prompt = "Foto de perfil realista, estilo selfie de rede social, rosto bem visível, luz natural, fundo simples e " +
-            "desfocado, sem texto. A pessoa: $nome. " + ap.take(700) +
-            " Contexto do mundo: " + mundo.premissa.take(300)
+        val dono = celular(mundoId).aparencia.nomeDono
+        val ehVoce = dono.isNotBlank() && mesmaPessoa(dono, nome)
+        val ap = (if (ehVoce) aparenciaDoUsuario(mundo) else aparenciaDe(mundo, nome)).ifBlank { perfil(mundoId, nome).sobre }
+        val estranho = if (ehVoce) null else naoHumano(mundo, nome)
+        val prompt = if (estranho != null) {
+            "Imagem de perfil de $nome, sem texto. $estranho " + ap.take(500) + " Contexto do mundo: " + mundo.premissa.take(300)
+        } else {
+            "Foto de perfil realista, estilo selfie de rede social, rosto bem visível, luz natural, fundo simples e " +
+                "desfocado, sem texto. A pessoa: $nome. " + ap.take(700) +
+                " Contexto do mundo: " + mundo.premissa.take(300)
+        }
         _gerandoFotos.update { it + k }
         scope.launch {
             val caminho = gerarESalvar(prompt, "1:1", emptyList(), "retrato_" + novaId())

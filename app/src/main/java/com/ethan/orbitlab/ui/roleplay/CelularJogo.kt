@@ -1816,13 +1816,15 @@ private fun GradeFotos(fotos: List<MundoRepository.Foto>, onAbrir: (String) -> U
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun AppGaleria(mundoId: String, celular: MundoRepository.Celular, onVoltar: () -> Unit, onAbrir: (String) -> Unit) {
     var tirar by remember { mutableStateOf(false) }
     var desc by remember { mutableStateOf("") }
+    var escolhidas by remember { mutableStateOf<Set<String>?>(null) }
     Column(Modifier.fillMaxSize()) {
         TopoApp("Galeria", onVoltar, sub = "${celular.fotos.size} fotos") {
-            IconButton(onClick = { tirar = true; desc = "" }) { Icon(Icons.Rounded.PhotoCamera, contentDescription = "Tirar foto", tint = Perola) }
+            IconButton(onClick = { tirar = true; desc = ""; escolhidas = null }) { Icon(Icons.Rounded.PhotoCamera, contentDescription = "Tirar foto", tint = Perola) }
         }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
             if (celular.fotos.isEmpty()) {
@@ -1841,9 +1843,37 @@ private fun AppGaleria(mundoId: String, celular: MundoRepository.Celular, onVolt
             onDismissRequest = { tirar = false },
             containerColor = OrbitTokens.graphiteRaised,
             title = { Text("Tirar foto", color = OrbitTokens.textHiN) },
-            text = { Campo("Do quê?", desc, { desc = it }, "Ex.: o pôr do sol do campus pela janela") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Campo("Do quê?", desc, { desc = it }, "Ex.: eu, Lívia e Isabella no Rock Burguer")
+                    val opcoes = remember(celular.retratos, celular.contatos) { MundoRepository.pessoasParaFoto(mundoId) }
+                    val auto = remember(desc) { MundoRepository.pessoasNaDescricao(mundoId, desc).toSet() }
+                    val marcadas = escolhidas ?: auto
+                    Text("Quem aparece", color = OrbitTokens.textMidN, fontSize = 12.sp)
+                    androidx.compose.foundation.layout.FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        opcoes.take(14).forEach { n ->
+                            ChipEscolha(n.substringBefore(' '), marcado = n in marcadas) {
+                                escolhidas = if (n in marcadas) marcadas - n else marcadas + n
+                            }
+                        }
+                    }
+                    Text(
+                        "Quem tem foto de perfil sai com o mesmo rosto. Crie a foto de perfil no contato pra manter a aparência.",
+                        color = OrbitTokens.textLowN, fontSize = 11.sp, lineHeight = 15.sp,
+                    )
+                }
+            },
             confirmButton = {
-                TextButton(onClick = { MundoRepository.tirarFoto(mundoId, desc); tirar = false }, enabled = desc.isNotBlank()) {
+                TextButton(
+                    onClick = {
+                        MundoRepository.tirarFoto(mundoId, desc, (escolhidas ?: MundoRepository.pessoasNaDescricao(mundoId, desc).toSet()).toList())
+                        tirar = false
+                    },
+                    enabled = desc.isNotBlank(),
+                ) {
                     Text("Tirar", color = Perola)
                 }
             },
