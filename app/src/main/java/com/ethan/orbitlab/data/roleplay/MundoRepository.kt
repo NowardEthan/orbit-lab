@@ -3012,6 +3012,11 @@ object MundoRepository {
             append("enrolação. Termine num ponto em que o usuário possa agir — sem listar opções e sem perguntar ")
             append("«o que você faz?» toda vez.")
             append("\n- Mantenha a continuidade: lugares, horários, distâncias, objetos, quem sabe o quê.")
+            append("\n- Ninguém é onisciente. Cada personagem só sabe o que viu e OUVIU de onde estava, o que alguém ")
+            append("contou pra ele ou o que recebeu no celular. Se o usuário foi conversar com alguém longe dos outros (no ")
+            append("balcão, no corredor, baixinho), quem ficou na mesa no máximo VÊ de longe (que ele foi lá, um gesto, uma ")
+            append("reação) e pode imaginar ou perguntar; não sabe o que foi dito, valores, nem detalhes. Só fica sabendo se ")
+            append("o usuário ou a outra pessoa contar, ou se estava perto o bastante pra ouvir, e aí a narração mostra isso.")
             append("\n- O usuário está exatamente onde a última cena deixou. Só mude de lugar quando ele for pra ")
             append("outro lugar; não pule o tempo nem invente compromissos dele que contradigam quem ele é.")
             append("\n- Siga o gênero, a época e as regras da premissa. Se ela não disser, é o mundo real, atual e ")
@@ -3343,6 +3348,8 @@ object MundoRepository {
             partes += "Moeda do mundo: ${moeda(mundoId)} (use sempre ela nos preços e saldos)."
             partes += "Termine com o bloco <estado> completo."
         }
+        partes += "Quem sabe o quê: cada personagem reage só ao que viu e ouviu de onde estava. Quem estava longe não " +
+            "sabe o que foi dito nem os detalhes, a não ser que alguém tenha contado."
         // Mensagens de celular desde a última narração: já estão no histórico (linhas 📱), em ordem.
         val iNarr = falas.indexOfLast { ehNarracao(it) }
         val trocadas = falas.drop(iNarr + 1).filter { it.falanteId == CELULAR }.flatMap { it.texto.lines() }.filter { it.isNotBlank() }
