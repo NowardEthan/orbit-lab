@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -204,20 +205,54 @@ internal fun TextoCena(
     }
 }
 
-/** Monograma do personagem: inicial em serifa num disco grafite com anel pérola fino. */
+/** Tons suaves pra distinguir quem fala (um por nome, sempre o mesmo). */
+private val PaletaNomes = listOf(
+    Color(0xFFD08CA2), Color(0xFF8FAAD8), Color(0xFFD3B37C), Color(0xFFA996DA),
+    Color(0xFF8CC3A9), Color(0xFFD69C7C), Color(0xFF9DB7CB), Color(0xFFC9A2C2),
+)
+
+/** Cor do nome de alguém: mesma pessoa, mesma cor, em qualquer tela. */
+internal fun corDoNome(nome: String): Color {
+    val chave = nome.trim().substringBefore(' ').lowercase()
+    if (chave.isBlank()) return CoresCena.Perola
+    return PaletaNomes[Math.floorMod(chave.hashCode(), PaletaNomes.size)]
+}
+
+/** Monograma do personagem: inicial em serifa num disco grafite (com um toque da cor da pessoa). */
 @Composable
-internal fun MonogramaPersonagem(nome: String, tamanho: Int = 36) {
+internal fun MonogramaPersonagem(nome: String, tamanho: Int = 36, cor: Color? = null) {
     val inicial = nome.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "?"
+    val topo = cor?.let { androidx.compose.ui.graphics.lerp(Color(0xFF2E2E31), it, 0.45f) } ?: Color(0xFF3A3A3D)
     Box(
         Modifier
             .size(tamanho.dp)
             .clip(CircleShape)
             .background(
-                Brush.radialGradient(listOf(Color(0xFF3A3A3D), Color(0xFF232325))),
+                Brush.linearGradient(listOf(topo, Color(0xFF232325))),
             ),
         contentAlignment = Alignment.Center,
     ) {
         Text(inicial, color = CoresCena.Perola, fontSize = (tamanho * 0.46f).sp, fontFamily = FontFamily.Serif)
+    }
+}
+
+/** Rosto de alguém da história: o retrato gerado no celular do jogo, ou o monograma na cor da pessoa. */
+@Composable
+internal fun RostoPessoa(mundoId: String?, nome: String, tamanho: Int = 30) {
+    val celulares by com.ethan.orbitlab.data.roleplay.MundoRepository.celulares.collectAsState()
+    val caminho = remember(mundoId, nome, celulares[mundoId]?.retratos) {
+        mundoId?.let { com.ethan.orbitlab.data.roleplay.MundoRepository.retrato(it, nome) }
+    }
+    val img = imagemDoArquivo(caminho.orEmpty())
+    if (img != null) {
+        androidx.compose.foundation.Image(
+            img,
+            contentDescription = nome,
+            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+            modifier = Modifier.size(tamanho.dp).clip(CircleShape),
+        )
+    } else {
+        MonogramaPersonagem(nome, tamanho, corDoNome(nome))
     }
 }
 

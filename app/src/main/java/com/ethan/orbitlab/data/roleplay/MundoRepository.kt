@@ -371,6 +371,7 @@ object MundoRepository {
         carregarPessoas()
         carregarNoticias()
         carregarMurais()
+        carregarRecentes()
         if (!f.exists()) return
         runCatching {
             val raiz = JSONObject(f.readText())
@@ -1959,6 +1960,9 @@ object MundoRepository {
             "(por exemplo, a interface, o avatar ou o rosto digital numa tela de celular, computador ou painel, " +
             "ou o corpo de máquina, se for um robô)."
     }
+
+    /** Arquivo do retrato de alguém (pra mostrar o rosto na cena e na lista), se já existe. */
+    fun retrato(mundoId: String, nome: String): String? = retratoDe(mundoId, nome)
 
     private fun retratoDe(mundoId: String, nome: String): String? {
         val primeiro = nome.substringBefore(' ')
@@ -4987,6 +4991,27 @@ object MundoRepository {
                 if (cs.isNotEmpty()) append("; comentários: ").append(cs.joinToString(" / ") { nomeDe(it.autor) + ": «" + it.texto.take(100) + "»" })
             }
         }
+    }
+
+    // ───────────── Recentes (pra lista abrir no mundo de onde você parou) ─────────────
+
+    private val _recentes = MutableStateFlow<List<String>>(emptyList())
+    val recentes: StateFlow<List<String>> = _recentes.asStateFlow()
+
+    private fun arquivoRecentes(): File? = arquivo?.let { File(it.parentFile, "roleplay_recentes.txt") }
+
+    private fun carregarRecentes() {
+        _recentes.value = runCatching { arquivoRecentes()?.takeIf { it.exists() }?.readLines()?.filter { it.isNotBlank() } }
+            .getOrNull().orEmpty()
+    }
+
+    /** Marca o mundo como o último aberto. */
+    fun marcarAberto(mundoId: String) {
+        val nova = listOf(mundoId) + _recentes.value.filter { it != mundoId }
+        if (nova == _recentes.value) return
+        _recentes.value = nova
+        val f = arquivoRecentes() ?: return
+        scope.launch { runCatching { f.writeText(nova.take(30).joinToString("\n")) } }
     }
 
     private fun novaId(): String = UUID.randomUUID().toString()

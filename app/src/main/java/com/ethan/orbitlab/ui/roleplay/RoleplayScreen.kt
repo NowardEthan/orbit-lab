@@ -40,6 +40,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.PanTool
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -224,29 +226,56 @@ private fun ListaPersonagens(
     val personagens by RoleplayRepository.personagens.collectAsState()
     val mundos by com.ethan.orbitlab.data.roleplay.MundoRepository.mundos.collectAsState()
     val memoriasMundo by com.ethan.orbitlab.data.roleplay.MundoRepository.memorias.collectAsState()
+    @Suppress("UNUSED_VARIABLE")
+    val recentes by com.ethan.orbitlab.data.roleplay.MundoRepository.recentes.collectAsState()
     val temChave by PrefsRepository.roleplayTemChave.collectAsState()
     val modelo by PrefsRepository.roleplayModelo.collectAsState()
     Column(Modifier.fillMaxSize()) {
-        Cabecalho(
-            titulo = "Roleplay",
-            subtitulo = if (temChave && modelo.isNotBlank()) modelo else "Configure a chave e o modelo",
-            onBack = onBack,
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onConfig) {
-                Icon(Icons.Rounded.Settings, contentDescription = "Configurar", tint = OrbitTokens.textHiN)
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Voltar", tint = OrbitTokens.textHiN)
+            }
+            Spacer(Modifier.weight(1f))
+            Box(
+                Modifier
+                    .padding(end = 8.dp)
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(OrbitTokens.graphiteSurf)
+                    .orbitPressable(onClick = onConfig),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.Settings, contentDescription = "Ajustes do roleplay", tint = OrbitTokens.textHiN, modifier = Modifier.size(20.dp))
             }
         }
         LazyColumn(
             Modifier.weight(1f),
-            contentPadding = PaddingValues(horizontal = OrbitMetrics.pagePadding, vertical = 8.dp),
+            contentPadding = PaddingValues(start = OrbitMetrics.pagePadding, end = OrbitMetrics.pagePadding, top = 4.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            item(key = "titulo") {
+                Column(Modifier.padding(bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Seus mundos", color = OrbitTokens.textHiN, fontSize = 30.sp, fontFamily = FontFamily.Serif)
+                    Text(
+                        if (temChave && modelo.isNotBlank()) modelo.substringAfter('/') + " · chave neste celular" else "Configure a chave e o modelo",
+                        color = OrbitTokens.textLowN,
+                        fontSize = 12.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
             if (!temChave || modelo.isBlank()) {
-                item {
+                item(key = "configurar") {
                     Cartao(onClick = onConfig) {
                         Text("Falta configurar", color = OrbitTokens.textHiN, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                         Text(
-                            "Cole sua chave do OpenRouter e o modelo. Ficam só neste celular.",
+                            "Cole sua chave do OpenRouter e escolha o modelo. Ficam só neste celular.",
                             color = OrbitTokens.textMidN,
                             fontSize = 13.sp,
                         )
@@ -254,34 +283,60 @@ private fun ListaPersonagens(
                 }
             }
             secaoMundos(mundos, memoriasMundo, onAbrirMundo, onEditarMundo, onNovoMundo)
-            items(personagens, key = { it.id }) { p ->
-                Cartao(onClick = { onAbrir(p.id) }, onLongClick = { onEditar(p.id) }) {
-                    Text(p.nome.ifBlank { "Sem nome" }, color = OrbitTokens.textHiN, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                    if (p.persona.isNotBlank()) {
-                        Text(p.persona, color = OrbitTokens.textMidN, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            item(key = "titulo-personagens") {
+                Box(Modifier.padding(top = 14.dp)) { TituloSecao("Personagens · conversa direta") }
+            }
+            item(key = "personagens") {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    personagens.forEach { p ->
+                        RostoNaLista(
+                            nome = p.nome.ifBlank { "Sem nome" },
+                            onClick = { onAbrir(p.id) },
+                            onLongClick = { onEditar(p.id) },
+                        ) { MonogramaPersonagem(p.nome, tamanho = 58, cor = corDoNome(p.nome)) }
+                    }
+                    RostoNaLista(nome = "Novo", onClick = onNovo, onLongClick = null) {
+                        Box(
+                            Modifier.size(58.dp).bordaTracejada(29.dp),
+                            contentAlignment = Alignment.Center,
+                        ) { Icon(Icons.Rounded.Add, contentDescription = "Novo personagem", tint = OrbitTokens.textMidN, modifier = Modifier.size(22.dp)) }
                     }
                 }
             }
-            item {
-                Cartao(onClick = onNovo) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, tint = Perola, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(10.dp))
-                        Text("Novo personagem", color = OrbitTokens.textHiN, fontSize = 15.sp)
-                    }
-                }
-            }
-            if (personagens.isNotEmpty()) {
-                item {
+            if (mundos.isNotEmpty() || personagens.isNotEmpty()) {
+                item(key = "dica") {
                     Text(
                         "Segure um mundo ou personagem para editar.",
                         color = OrbitTokens.textLowN,
                         fontSize = 12.sp,
-                        modifier = Modifier.padding(top = 4.dp),
+                        modifier = Modifier.fillMaxWidth().padding(top = 18.dp),
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                     )
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun RostoNaLista(nome: String, onClick: () -> Unit, onLongClick: (() -> Unit)?, rosto: @Composable () -> Unit) {
+    Column(
+        Modifier
+            .width(64.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        rosto()
+        Text(nome, color = OrbitTokens.textMidN, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -762,10 +817,10 @@ internal fun FalaRp(texto: String, doUsuario: Boolean, onLongClick: () -> Unit, 
 
 /** Nome do personagem em versalete, como numa peça. */
 @Composable
-internal fun RotuloPersonagem(nome: String) {
+internal fun RotuloPersonagem(nome: String, cor: Color? = null) {
     Text(
         nome.uppercase(),
-        color = CoresCena.Perola.copy(alpha = 0.7f),
+        color = cor ?: CoresCena.Perola.copy(alpha = 0.7f),
         fontSize = 11.sp,
         fontWeight = FontWeight.SemiBold,
         letterSpacing = 1.4.sp,
@@ -854,7 +909,7 @@ internal fun ItemMenuCena(icone: androidx.compose.ui.graphics.vector.ImageVector
     )
 }
 
-private fun juntarNomes(nomes: List<String>): String {
+internal fun juntarNomes(nomes: List<String>): String {
     val n = nomes.map { it.ifBlank { "Personagem" } }
     return when (n.size) {
         0 -> "Personagem"
@@ -1021,6 +1076,9 @@ internal fun ComposerRp(
     habilitado: Boolean,
     onEnviar: () -> Unit,
     onParar: () -> Unit,
+    /** Fala ou ação (null = sem o seletor). Ação vai entre asteriscos. */
+    acao: Boolean? = null,
+    onAcao: (Boolean) -> Unit = {},
 ) {
     val forma = RoundedCornerShape(26.dp)
     Row(
@@ -1031,9 +1089,35 @@ internal fun ComposerRp(
             .clip(forma)
             .background(OrbitTokens.graphiteRaised)
             .border(1.dp, OrbitTokens.graphiteHair, forma)
-            .padding(start = 18.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            .padding(start = if (acao != null) 8.dp else 18.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (acao != null) {
+            val formaModo = RoundedCornerShape(99.dp)
+            Row(
+                Modifier
+                    .clip(formaModo)
+                    .background(if (acao) Perola else OrbitTokens.graphiteSurf)
+                    .orbitPressable(onClick = { onAcao(!acao) })
+                    .padding(horizontal = 10.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(
+                    if (acao) Icons.Rounded.PanTool else Icons.Rounded.ChatBubbleOutline,
+                    contentDescription = null,
+                    tint = if (acao) Color(0xFF111112) else OrbitTokens.textMidN,
+                    modifier = Modifier.size(14.dp),
+                )
+                Text(
+                    if (acao) "Ação" else "Fala",
+                    color = if (acao) Color(0xFF111112) else OrbitTokens.textHiN,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+        }
         BasicTextField(
             value = texto,
             onValueChange = onTexto,

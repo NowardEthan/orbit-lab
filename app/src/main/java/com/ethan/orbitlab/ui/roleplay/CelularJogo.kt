@@ -2275,7 +2275,7 @@ private val cacheImagens = android.util.LruCache<String, ImageBitmap>(48)
 
 /** Lê a imagem do aparelho (fora da thread de UI), com cache. */
 @Composable
-private fun imagemDoArquivo(caminho: String): ImageBitmap? {
+internal fun imagemDoArquivo(caminho: String): ImageBitmap? {
     if (caminho.isBlank()) return null
     val estado by produceState(cacheImagens.get(caminho), caminho) {
         if (value == null) {
