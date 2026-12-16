@@ -3174,7 +3174,7 @@ object MundoRepository {
                 chave,
                 modelo,
                 mensagens,
-                temperatura = 0.8,
+                temperatura = 0.72,
                 extras = mapOf(
                     "repetition_penalty" to 1.02,
                     "frequency_penalty" to 0.05,
@@ -3676,6 +3676,13 @@ object MundoRepository {
             append("sem dizer o texto, narre só que ele começou; o texto é dele. Faça TODAS as ações que ele declarou, na ")
             append("ordem, antes de avançar a cena (se ele disse «converso com a Lívia e depois vou pra aula», a conversa ")
             append("acontece). Não atribua a ele o que ele não fez nem diga que alguém fez por ele o que ele fez.")
+            append("\n- CONHECIMENTO: cada personagem sabe só o que viu e ouviu estando presente, o que contaram pra ela na cena ")
+            append("ou por mensagem com ela, e o que está no dossiê dela. O histórico inteiro é a visão do narrador, não dos ")
+            append("personagens. Na dúvida, ela NÃO sabe: pergunta, estranha ou fica de fora. Notificação ou tela do celular do ")
+            append("usuário: quem está perto vê no máximo que vibrou ou um nome; não lê o conteúdo nem sabe do que se trata.")
+            append("\n- CLAREZA: escreva frases que se entendem na primeira leitura. Nada de metáfora confusa, palavra inventada, ")
+            append("frase pela metade ou fala que não faz sentido pra quem diz. Confira quem fala de quem (filha, mãe, namorado) ")
+            append("e a concordância. Gírias só as que existem de verdade.")
             append("\n- Português do Brasil: use «você»; se um personagem usar «tu», conjugue como no Brasil (tu tem, tu vai), ")
             append("nunca «tu tens». Sem palavras em inglês no meio das frases.")
             append("\n- Não repita a mesma imagem ou detalhe (um anel girando, uma luz piscando, um barulho) em turnos ")
@@ -4028,6 +4035,21 @@ object MundoRepository {
                         }
                     }
                     if (linhas.isNotEmpty()) partes += "QUEM SABE O QUÊ (boca a boca):\n" + linhas.joinToString("\n") { "- $it" }
+                }
+                // O que só o narrador (e o usuário) sabe: lembranças importantes de que a pessoa não participou
+                // nem ficou sabendo. Pega também o que o usuário conversou com outros pelo celular.
+                run {
+                    val lembs = Lembrancas.de(mundoId).filter { it.tipo != "capitulo" && it.importancia >= 3 }.takeLast(60)
+                    val linhas = emCena.take(4).mapNotNull { p ->
+                        val naoSabe = lembs.filter { l -> l.quem.none { mesmaPessoa(it, p.nome) } && !Regex("(?i)(?<![\\p{L}])" + Regex.escape(p.primeiro) + "(?![\\p{L}])").containsMatchIn(l.texto.substringBefore(" respondeu")) }
+                            .sortedWith(compareByDescending<Lembrancas.Lembranca> { it.importancia }.thenByDescending { it.ordem }).take(5)
+                        if (naoSabe.isEmpty()) null
+                        else "${p.primeiro} NÃO sabe (não estava, ninguém contou pra ela/ele): " + naoSabe.joinToString(" | ") { "«" + it.texto.take(150) + "»" }
+                    }
+                    if (linhas.isNotEmpty()) {
+                        partes += "SÓ O NARRADOR SABE (o usuário sabe; essas pessoas não). Elas não comentam, não aludem e não «adivinham» " +
+                            "nada disso; se o assunto surgir, reagem como quem ouve pela primeira vez ou perguntam:\n" + linhas.joinToString("\n") { "- $it" }
+                    }
                 }
                 // Onde cada um NÃO estava: o que rolou ali, ela/ele não sabe (a não ser que esteja acima).
                 val narracoes = falas.withIndex().filter { ehNarracao(it.value) }.takeLast(14).dropLast(1)
