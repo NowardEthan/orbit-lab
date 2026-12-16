@@ -853,6 +853,13 @@ object MundoRepository {
         gravar()
     }
 
+    /** Tira um fio solto da memória (já fechou na história). */
+    fun resolverFio(mundoId: String, fio: String) {
+        val mem = _memorias.value[mundoId] ?: return
+        _memorias.update { it + (mundoId to mem.copy(ganchos = mem.ganchos.filterNot { g -> g == fio })) }
+        gravar()
+    }
+
     fun salvarMemoria(mundoId: String, mem: Memoria) {
         fun limpa(l: List<String>) = l.map { it.trim() }.filter { it.isNotBlank() }
         val atual = _memorias.value[mundoId] ?: Memoria()

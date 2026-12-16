@@ -132,7 +132,7 @@ internal fun PainelEstado(
                     verticalArrangement = Arrangement.spacedBy(22.dp),
                 ) {
                     when (a) {
-                        0 -> AbaVoce(e, jogador, onAtributo, onEsperar)
+                        0 -> AbaVoce(mundoId, e, jogador, onAtributo, onEsperar)
                         1 -> AbaVida(e, progresso, baterias, onAcao)
                         2 -> AbaMapa(e, progresso, onAcao)
                         else -> AbaPessoas(mundoId, e, onMensagem)
@@ -178,6 +178,7 @@ private fun AbasPainel(aba: Int, onAba: (Int) -> Unit) {
 
 @Composable
 private fun AbaVoce(
+    mundoId: String,
     e: MundoRepository.Estado,
     jogador: MundoRepository.Jogador,
     onAtributo: (String, Int) -> Unit,
@@ -210,6 +211,41 @@ private fun AbaVoce(
             TituloSecao("Objetivos")
             e.objetivos.forEachIndexed { i, o -> CartaoObjetivo(o, principal = i == 0) }
         }
+    }
+    FiosSoltos(mundoId)
+}
+
+/** Mistérios, planos e pendências que a história deixou abertos; o narrador puxa um de vez em quando. */
+@Composable
+private fun FiosSoltos(mundoId: String) {
+    val memorias by MundoRepository.memorias.collectAsState()
+    val fios = memorias[mundoId]?.ganchos.orEmpty().filter { it.isNotBlank() }
+    if (fios.isEmpty()) return
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        TituloSecao("Fios soltos · ${fios.size}")
+        fios.forEach { fio ->
+            val forma = RoundedCornerShape(14.dp)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(forma)
+                    .background(OrbitTokens.graphiteSurf)
+                    .border(1.dp, OrbitTokens.graphiteHair, forma)
+                    .padding(start = 14.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("〰", color = Perola.copy(alpha = 0.7f), fontSize = 13.sp)
+                Spacer(Modifier.width(10.dp))
+                Text(fio, color = OrbitTokens.textHiN, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.weight(1f))
+                androidx.compose.material3.TextButton(onClick = { MundoRepository.resolverFio(mundoId, fio) }) {
+                    Text("Resolvido", color = OrbitTokens.textLowN, fontSize = 12.sp)
+                }
+            }
+        }
+        Text(
+            "O narrador retoma um destes de vez em quando. Marque como resolvido o que já fechou na história.",
+            color = OrbitTokens.textLowN, fontSize = 12.sp, lineHeight = 17.sp,
+        )
     }
 }
 
