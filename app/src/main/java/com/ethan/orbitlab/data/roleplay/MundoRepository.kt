@@ -163,6 +163,44 @@ object MundoRepository {
     )
 
     /** Um e-mail no celular/notebook do personagem. */
+    /**
+     * O narrador às vezes manda dois e-mails na mesma linha («Ashford — Assunto — "texto"; Meridian
+     * Realty — Assunto — "texto"»). Separa no «;» que vem antes de um novo «Remetente — Assunto —».
+     */
+    internal fun separarLinhasDeEmail(linha: String): List<String> =
+        linha.split(Regex(";\\s*(?=[^;—\"“”]{2,60}?\\s—\\s[^—]{1,160}?\\s—\\s)")).map { it.trim() }.filter { it.isNotBlank() }
+
+    private fun limparCorpo(t: String) = t.trim().trim(';').trim().trim('"', '“', '”').trim()
+
+    /** «Remetente — Assunto (pode ter —) — "texto"» → (remetente, assunto, texto). */
+    internal fun lerLinhaEmail(linha: String): Triple<String, String, String>? {
+        val x = linha.split(" — ", limit = 3).map { it.trim() }
+        if (x.size < 2) return null
+        if (x.size == 2) return Triple(x[0], x[1], limparCorpo(x[1]))
+        var assunto = x[1]
+        var corpo = x[2]
+        // Assunto com travessão: o texto é o que vem entre aspas no fim.
+        val i = Regex("\\s—\\s[\"“]").find(corpo)?.range?.first
+        if (i != null && !corpo.startsWith("\"") && !corpo.startsWith("“")) {
+            assunto = assunto + " — " + corpo.substring(0, i).trim()
+            corpo = corpo.substring(i).trim().removePrefix("—").trim()
+        }
+        return Triple(x[0], assunto, limparCorpo(corpo))
+    }
+
+    /** Conserta e-mail salvo grudado com outro (versões antigas): vira dois. */
+    private fun separarEmailsGrudados(e: Email): List<Email> {
+        if (e.deMim) return listOf(e)
+        val partes = separarLinhasDeEmail(e.corpo)
+        if (partes.size < 2) return listOf(e.copy(corpo = limparCorpo(e.corpo)))
+        val primeiro = e.copy(corpo = limparCorpo(partes.first()))
+        val outros = partes.drop(1).mapNotNull { linha ->
+            val (de, assunto, corpo) = lerLinhaEmail(linha) ?: return@mapNotNull null
+            Email(e.id + "_" + de.hashCode().toUInt(), false, de, assunto, corpo, e.hora, e.lido)
+        }
+        return listOf(primeiro) + outros
+    }
+
     data class Email(
         val id: String,
         val deMim: Boolean,
@@ -434,16 +472,18 @@ object MundoRepository {
                     },
                     naoLidas = nl.keys().asSequence().associateWith { nl.optInt(it) },
                     emails = (o.optJSONArray("emails") ?: JSONArray()).let { arr ->
-                        (0 until arr.length()).map { i ->
+                        (0 until arr.length()).flatMap { i ->
                             val m = arr.getJSONObject(i)
-                            Email(
-                                m.optString("id").ifBlank { novaId() },
-                                m.optBoolean("eu"),
-                                m.optString("contato"),
-                                m.optString("assunto"),
-                                m.optString("corpo"),
-                                m.optString("hora"),
-                                m.optBoolean("lido", true),
+                            separarEmailsGrudados(
+                                Email(
+                                    m.optString("id").ifBlank { novaId() },
+                                    m.optBoolean("eu"),
+                                    m.optString("contato"),
+                                    m.optString("assunto"),
+                                    m.optString("corpo"),
+                                    m.optString("hora"),
+                                    m.optBoolean("lido", true),
+                                ),
                             )
                         }
                     },
@@ -3059,11 +3099,9 @@ object MundoRepository {
             }
             if (novo.teste.isNotBlank()) ganharXp(mundoId, novo.teste)
             novo.emails.forEach { linha ->
-                val partes = linha.split(" — ", limit = 3).map { it.trim() }
-                if (partes.size >= 2) {
+                lerLinhaEmail(linha)?.let { (de, assunto, corpo) ->
                     val email = Email(
-                        novaId(), false, partes[0], partes.getOrElse(1) { "" },
-                        partes.getOrElse(2) { partes[1] }, novo.hora.ifBlank { _estados.value[mundoId]?.hora.orEmpty() }, lido = false,
+                        novaId(), false, de, assunto, corpo, novo.hora.ifBlank { _estados.value[mundoId]?.hora.orEmpty() }, lido = false,
                     )
                     _celulares.update { m -> m + (mundoId to celular(mundoId).let { it.copy(emails = it.emails + email) }) }
                 }
@@ -3124,8 +3162,8 @@ object MundoRepository {
                 .filter { it.isNotBlank() && it != "-" && Regex("\\d").containsMatchIn(it) }.take(8),
             fotos = l("fotos").take(3),
             contatos = l("contatos").map { it.substringBefore('(').trim() }.filter { it.length <= 40 }.take(3),
-            emails = p["emails"].orEmpty().lines().map { it.trim().trimStart('-', '•', ' ') }
-                .filter { it.isNotBlank() && it != "-" && it.contains("—") }.take(3),
+            emails = p["emails"].orEmpty().lines().flatMap { separarLinhasDeEmail(it) }.map { it.trim().trimStart('-', '•', ' ') }
+                .filter { it.isNotBlank() && it != "-" && it.contains("—") }.take(4),
             mensagens = p["mensagens"].orEmpty().lines().map { it.trim() }
                 .filter { it.isNotBlank() && it != "-" && it.contains(':') }.take(5),
         )
