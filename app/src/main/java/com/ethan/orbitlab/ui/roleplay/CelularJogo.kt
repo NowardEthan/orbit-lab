@@ -1428,7 +1428,10 @@ private fun AppBanco(
                             .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(c.nome, color = OrbitTokens.textMidN, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                        Column(Modifier.weight(1f)) {
+                            Text(c.nome, color = OrbitTokens.textMidN, fontSize = 14.sp)
+                            if (MundoRepository.ehLimite(c.nome)) Text("limite, não entra no saldo", color = OrbitTokens.textLowN, fontSize = 11.sp)
+                        }
                         Text(valor(c.centavos), color = OrbitTokens.textHiN, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                     }
                 }

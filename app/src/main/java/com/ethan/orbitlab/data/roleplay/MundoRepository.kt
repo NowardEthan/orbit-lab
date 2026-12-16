@@ -175,6 +175,28 @@ object MundoRepository {
     /** Conta do banco (ou a carteira), com saldo exato em centavos. */
     data class Conta(val nome: String, val centavos: Long)
 
+    /** Cartão, limite, crédito ou fatura: aparece no banco, mas não é dinheiro seu. */
+    fun ehLimite(nome: String): Boolean = Regex("cart[aã]o|limite|cr[eé]dito|fatura", RegexOption.IGNORE_CASE).containsMatchIn(nome)
+
+    private val MULTIPLICADOR = Regex("\\s*\\b(bilh[õo]es|bilh[ãa]o|milh[õo]es|milh[ãa]o|mil)\\b\\s*", RegexOption.IGNORE_CASE)
+
+    /**
+     * Conserta conta de versões antigas que leram «US$ 2 bilhões» como US$ 2,00 e deixaram
+     * «bilhões» no nome: tira a palavra do nome e multiplica o valor.
+     */
+    private fun consertarConta(c: Conta): Conta {
+        val m = MULTIPLICADOR.find(c.nome) ?: return c
+        val palavra = m.groupValues[1].lowercase()
+        val vezes = when {
+            palavra.startsWith("bilh") -> 1_000_000_000L
+            palavra.startsWith("milh") -> 1_000_000L
+            else -> 1_000L
+        }
+        val nome = c.nome.replace(MULTIPLICADOR, " ").replace(Regex("\\s+"), " ").trim().ifBlank { "Conta" }
+        val valor = if (kotlin.math.abs(c.centavos) < 1_000_00L) c.centavos * vezes else c.centavos
+        return Conta(nome, valor)
+    }
+
     /** Uma linha do extrato. Valor negativo = saída. */
     data class Movimento(val id: String, val conta: String, val centavos: Long, val descricao: String, val hora: String)
 
@@ -213,7 +235,8 @@ object MundoRepository {
         /** Foto de perfil gerada de cada pessoa (nome → arquivo). Serve de rosto de referência. */
         val retratos: Map<String, String> = emptyMap(),
     ) {
-        val saldoTotal: Long get() = contas.sumOf { it.centavos }
+        /** Soma só o que é dinheiro: limite de cartão não é saldo. */
+        val saldoTotal: Long get() = contas.filterNot { ehLimite(it.nome) }.sumOf { it.centavos }
         val totalNaoLidas: Int get() = naoLidas.values.sum() + emails.count { !it.lido }
         val emailsNaoLidos: Int get() = emails.count { !it.lido }
         val mensagensNaoLidas: Int get() = naoLidas.values.sum()
@@ -421,7 +444,7 @@ object MundoRepository {
                     },
                     notas = o.optString("notas"),
                     contas = (o.optJSONArray("contas") ?: JSONArray()).let { arr ->
-                        (0 until arr.length()).map { i -> arr.getJSONObject(i).let { Conta(it.optString("nome"), it.optLong("centavos")) } }
+                        (0 until arr.length()).map { i -> arr.getJSONObject(i).let { consertarConta(Conta(it.optString("nome"), it.optLong("centavos"))) } }
                             .fold(emptyList<Conta>()) { acc, conta ->
                                 // Limpa contas duplicadas por nome parecido (bug de versões anteriores).
                                 if (acc.any { mesmaConta(it.nome, conta.nome) || (conta.centavos != 0L && it.centavos == conta.centavos) }) acc else acc + conta
@@ -999,8 +1022,8 @@ object MundoRepository {
         // «2 bilhões», «3,5 mil»: multiplica.
         val depois = t.substring(m.range.last + 1).lowercase().take(12)
         when {
-            depois.startsWith("bilh") -> c *= 1_000_000_000L
-            depois.startsWith("milh") -> c *= 1_000_000L
+            depois.startsWith("bilh") || Regex("^bi(?![\\p{L}])").containsMatchIn(depois) -> c *= 1_000_000_000L
+            depois.startsWith("milh") || Regex("^mi(?![\\p{L}])").containsMatchIn(depois) -> c *= 1_000_000L
             depois.startsWith("mil") -> c *= 1_000L
         }
         return c
@@ -1427,6 +1450,7 @@ object MundoRepository {
     /** «R$ 134 (banco principal)» → «Banco principal». */
     private fun nomeDaConta(segmento: String): String {
         val limpo = segmento.replace(Regex("~?\\s*R\\$\\s*[\\d.,]+|[\\d.,]+\\s*reais|\\b\\d[\\d.,]*\\b"), " ")
+            .replace(MULTIPLICADOR, " ").replace(Regex("\\b(US|R|U)\\$|[$€£]"), " ")
             .replace(Regex("[()~:—–-]"), " ")
             .replace(Regex("^\\s*(na|no|em|de|da|do)\\s+", RegexOption.IGNORE_CASE), "")
             .replace(Regex("\\s+"), " ").trim()
