@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ethan.orbitlab.data.roleplay.MundoRepository
+import com.ethan.orbitlab.data.roleplay.Vida
 import com.ethan.orbitlab.ui.theme.OrbitMetrics
 import com.ethan.orbitlab.ui.theme.OrbitTokens
 import com.ethan.orbitlab.ui.theme.orbitPressable
@@ -133,7 +134,7 @@ internal fun PainelEstado(
                 ) {
                     when (a) {
                         0 -> AbaVoce(mundoId, e, jogador, onAtributo, onEsperar)
-                        1 -> AbaVida(e, progresso, baterias, onAcao)
+                        1 -> AbaVida(mundoId, e, progresso, baterias, onAcao)
                         2 -> AbaMapa(e, progresso, onAcao)
                         else -> AbaPessoas(mundoId, e, onMensagem)
                     }
@@ -503,6 +504,7 @@ private val CORES_CARTAO = listOf(
 
 @Composable
 private fun AbaVida(
+    mundoId: String,
     e: MundoRepository.Estado,
     progresso: MundoRepository.Progresso,
     baterias: Map<String, MundoRepository.Bateria>,
@@ -518,8 +520,11 @@ private fun AbaVida(
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        TituloSecao("Trabalho")
-        CartaoTrabalho(e.trabalho, onAcao)
+        val vidas by Vida.vidas.collectAsState()
+        val vida = vidas[mundoId] ?: Vida.EstadoVida()
+        TituloSecao("Trabalho · dia ${vida.dia}")
+        CartaoTrabalho(e.trabalho, vida, MundoRepository.moeda(mundoId), onAcao)
+        if (vida.custos.isNotEmpty()) CartaoCustos(vida.custos, MundoRepository.moeda(mundoId), vida)
     }
     if (e.bens.isNotEmpty()) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -612,9 +617,17 @@ private fun PilhaDeCartoes(contas: List<Pair<String, String>>) {
 }
 
 @Composable
-private fun CartaoTrabalho(trabalho: String, onAcao: ((String) -> Unit)?) {
+private fun CartaoTrabalho(trabalho: String, vida: Vida.EstadoVida, moeda: String, onAcao: ((String) -> Unit)?) {
     val forma = RoundedCornerShape(18.dp)
-    val partes = trabalho.split(" — ").map { it.trim() }.filter { it.isNotBlank() }
+    val emp = vida.emprego
+    val partes = if (emp != null) {
+        listOfNotNull(
+            emp.cargo,
+            emp.empresa.ifBlank { null },
+            emp.centavos.takeIf { it > 0 }?.let { MundoRepository.emReais(it, moeda) + " por " + if (emp.periodo == "mes") "mês" else emp.periodo },
+            horarioDoEmprego(emp),
+        )
+    } else trabalho.split(" — ").map { it.trim() }.filter { it.isNotBlank() }
     Column(
         Modifier
             .fillMaxWidth()
@@ -634,15 +647,74 @@ private fun CartaoTrabalho(trabalho: String, onAcao: ((String) -> Unit)?) {
                 partes.drop(1).forEach { Text(it, color = OrbitTokens.textMidN, fontSize = 12.sp, lineHeight = 17.sp) }
             }
         }
+        if (emp != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Desempenho", color = OrbitTokens.textLowN, fontSize = 12.sp, modifier = Modifier.width(92.dp))
+                BarrinhaEnergia(emp.desempenho, Modifier.weight(1f), cor = if (emp.desempenho < 30) VermelhoSuave else Perola)
+                Spacer(Modifier.width(8.dp))
+                Text("${emp.desempenho}", color = OrbitTokens.textMidN, fontSize = 12.sp)
+            }
+            val linhas = buildList {
+                vida.diasAtePagamento()?.let { add(if (emp.centavos > 0) "Próximo pagamento em $it dia${if (it == 1) "" else "s"}" else "Salário ainda não combinado") }
+                if (vida.faltasNoPeriodo > 0) add("${vida.faltasNoPeriodo} falta${if (vida.faltasNoPeriodo == 1) "" else "s"} neste período (desconta)")
+                if (emp.faltasSeguidas >= 3) add("Risco de demissão")
+            }
+            linhas.forEach { Text(it, color = if (it.startsWith("Risco")) VermelhoSuave else OrbitTokens.textMidN, fontSize = 12.sp) }
+        }
         if (onAcao != null) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (trabalho.isNotBlank()) {
-                    Chip("Ir trabalhar") { onAcao("*Vou trabalhar no meu turno (${trabalho.substringBefore(" — ")}).*") }
+                if (emp != null || trabalho.isNotBlank()) {
+                    Chip("Ir trabalhar") { onAcao("*Vou trabalhar no meu turno (${emp?.cargo ?: trabalho.substringBefore(" — ")}).*") }
                     Chip("Pedir mais horas") { onAcao("*Peço pra pegar mais horas no trabalho.*") }
                 } else {
                     Chip("Procurar trabalho") { onAcao("*Procuro um trabalho de meio período: olho anúncios, pergunto por aí e mando currículo.*") }
                 }
             }
+        }
+    }
+}
+
+private fun horarioDoEmprego(e: Vida.Emprego): String? {
+    val nomes = listOf("dom", "seg", "ter", "qua", "qui", "sex", "sáb")
+    val dias = e.dias.sorted()
+    val textoDias = when {
+        dias.size == 7 -> "todo dia"
+        dias.size > 2 && dias.zipWithNext().all { (a, b) -> b == a + 1 } -> nomes[dias.first()] + " a " + nomes[dias.last()]
+        else -> dias.joinToString(", ") { nomes[it] }
+    }
+    fun h(m: Int) = "%02d:%02d".format(m / 60, m % 60)
+    val horas = if (e.inicio != null && e.fim != null) " · ${h(e.inicio)}–${h(e.fim)}" else ""
+    return (textoDias + horas).ifBlank { null }
+}
+
+/** Contas fixas: o app cobra no dia certo. */
+@Composable
+private fun CartaoCustos(custos: List<Vida.Custo>, moeda: String, vida: Vida.EstadoVida) {
+    val forma = RoundedCornerShape(18.dp)
+    val faltam = ((Vida.DIA_CONTAS - vida.diaDoMes + 30) % 30).let { if (it == 0) 30 else it }
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(forma)
+            .background(OrbitTokens.graphiteSurf)
+            .border(1.dp, OrbitTokens.graphiteHair, forma)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Contas fixas", color = OrbitTokens.textHiN, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+            Text("vencem em $faltam dia${if (faltam == 1) "" else "s"}", color = OrbitTokens.textLowN, fontSize = 12.sp)
+        }
+        custos.forEach { c ->
+            Row {
+                Text(c.nome, color = OrbitTokens.textMidN, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                Text(MundoRepository.emReais(c.centavos, moeda) + if (c.periodo == "mes") "/mês" else "/sem", color = OrbitTokens.textMidN, fontSize = 13.sp)
+            }
+        }
+        val total = custos.sumOf { if (it.periodo == "mes") it.centavos else it.centavos * 4 }
+        Row {
+            Text("Por mês", color = OrbitTokens.textLowN, fontSize = 12.sp, modifier = Modifier.weight(1f))
+            Text(MundoRepository.emReais(total, moeda), color = OrbitTokens.textHiN, fontSize = 13.sp)
         }
     }
 }

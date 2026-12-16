@@ -146,6 +146,10 @@ object MundoRepository {
         val mana: Int? = null,
         /** Poderes/magias que o usuário sabe usar: «Nome — o que faz». null = não veio no bloco. */
         val habilidades: List<String>? = null,
+        /** Custos fixos que o narrador citou («Aluguel — 1.200/mês»). null = não veio. O app cobra (Vida). */
+        val custos: List<String>? = null,
+        /** «8 horas» quando ele trabalhou neste turno. Não fica de um turno pro outro. */
+        val expediente: String = "",
     ) {
         val vazio: Boolean get() = local.isBlank() && hora.isBlank() && clima.isBlank() && inventario.isEmpty() && relacoes.isEmpty()
 
@@ -429,6 +433,7 @@ object MundoRepository {
         val f = File(context.applicationContext.filesDir, ARQUIVO)
         arquivo = f
         Lembrancas.iniciar(context.applicationContext.filesDir)
+        Vida.iniciar(context.applicationContext.filesDir)
         carregarFichas()
         carregarPessoas()
         carregarNoticias()
@@ -864,6 +869,7 @@ object MundoRepository {
         gravarMurais()
         _fichas.update { it - id }
         gravarFichas()
+        Vida.apagar(id)
         esquecerControles(id)
         gravar()
     }
@@ -888,6 +894,7 @@ object MundoRepository {
         gravarNoticias()
         _murais.update { it - id }
         gravarMurais()
+        Vida.apagar(id)
         esquecerControles(id)
         instantaneos.remove(id)
         gravar()
@@ -1835,11 +1842,15 @@ object MundoRepository {
             contas = nascidas
             // «dinheiro» já é o saldo final: movimentos do mesmo turno não entram de novo.
         } else {
+            val vida = Vida.de(mundoId)
             novo.movimentos.forEach { linha ->
                 val valor = centavosDe(linha) ?: return@forEach
                 val t = linha.trim()
                 val entrada = t.startsWith("+") || (!t.startsWith("-") && !t.startsWith("−") &&
                     Regex("receb|sal[aá]rio|ganh|entrada|dep[oó]sito|pagaram|reembolso|achei", RegexOption.IGNORE_CASE).containsMatchIn(t))
+                // Salário e contas fixas são do app (Vida): o narrador não paga nem cobra de novo.
+                if (entrada && (vida.emprego?.centavos ?: 0L) > 0 && SALARIO.containsMatchIn(t)) return@forEach
+                if (!entrada && vida.custos.any { c -> c.nome.length >= 4 && t.contains(c.nome, ignoreCase = true) }) return@forEach
                 val descricao = t.trimStart('+', '-', '−', ' ').replace(Regex("^R\\$\\s*"), "")
                     .replace(Regex("^[\\d.,]+\\s*"), "").trim().trimStart('—', '-', ':', ' ')
                     .ifBlank { if (entrada) "Entrada" else "Gasto" }
@@ -3026,6 +3037,8 @@ object MundoRepository {
         val energia = e.energia?.let { en -> (en - gastoEnergia / 20).coerceAtLeast(0).also { gastoEnergia %= 20 } }
         val e2 = atualizarBaterias(mundoId, e.copy(hora = nova, energia = energia ?: e.energia))
         _estados.update { it + (mundoId to e2) }
+        passarDiasDaVida(mundoId, e.hora, nova, n)
+        if (Vida.estaNoTrabalho(Vida.de(mundoId), e2.local, dia(nova), minutos(nova))) Vida.marcarTrabalho(mundoId, null)
         // Agenda: avisa uma vez quando falta pouco.
         val agora = minutos(nova)
         if (agora != null) {
@@ -3076,6 +3089,63 @@ object MundoRepository {
             if (candidatos.isNotEmpty() && celularVivo) responderPeloCelular(mundoId, candidatos[random.nextInt(candidatos.size)], iniciativa = true)
         }
         gravar()
+    }
+
+    // ───────────── Vida: salário, faltas e contas pelo relógio ─────────────
+
+    private val SALARIO = Regex("sal[aá]rio|holerite|pagamento do (trabalho|m[eê]s)|quinzena|ordenado|soldo", RegexOption.IGNORE_CASE)
+
+    /**
+     * Quantas meias-noites passaram de [antes] pra [depois]. Usa o dia da semana quando os dois têm;
+     * senão, hora que «voltou» = virou o dia. [minutosPassados] ajuda quando o relógio andou muito.
+     */
+    private fun viradasDeDia(antes: String, depois: String, minutosPassados: Int? = null): Int {
+        if (antes.isBlank() || depois.isBlank()) return 0
+        val ma = minutos(antes)
+        val md = minutos(depois)
+        val da = dia(antes)
+        val dd = dia(depois)
+        if (da != null && dd != null) {
+            val d = (dd - da + 7) % 7
+            if (d > 0) return d
+            // Mesmo dia da semana: só virou se a hora voltou (passou uma semana inteira).
+            return if (ma != null && md != null && md < ma) 7 else 0
+        }
+        if (ma == null || md == null) return 0
+        val porRelogio = minutosPassados?.let { (ma + it) / 1440 }
+        return porRelogio ?: if (md < ma) 1 else 0
+    }
+
+    private fun passarDiasDaVida(mundoId: String, horaAntes: String, horaDepois: String, minutosPassados: Int? = null) {
+        val n = viradasDeDia(horaAntes, horaDepois, minutosPassados)
+        if (n <= 0) return
+        val (lancamentos, avisos) = Vida.virarDias(mundoId, n, dia(horaAntes))
+        if (lancamentos.isNotEmpty()) lancarDaVida(mundoId, lancamentos, horaDepois)
+        if (avisos.isNotEmpty()) _aviso.value = avisos.take(3).joinToString(" · ")
+    }
+
+    /** Salário e contas entram no banco como movimentos de verdade. */
+    private fun lancarDaVida(mundoId: String, lancamentos: List<Pair<Long, String>>, hora: String) {
+        val c = celular(mundoId)
+        var contas = c.contas.ifEmpty { listOf(Conta(if (_mundos.value.firstOrNull { it.id == mundoId }?.temCelular != false) "Conta principal" else "Bolsa", 0)) }
+        val alvo = contas.firstOrNull { it.nome != "Carteira" } ?: contas.first()
+        val extrato = c.extrato.toMutableList()
+        lancamentos.forEach { (v, desc) ->
+            contas = contas.map { if (it.nome == alvo.nome) it.copy(centavos = it.centavos + v) else it }
+            extrato += Movimento(novaId(), alvo.nome, v, desc, hora)
+        }
+        aplicarBanco(mundoId, contas, extrato)
+    }
+
+    /** Depois de cada <estado>: emprego, custos, expediente, presença no trabalho e viradas de dia. */
+    private fun atualizarVida(mundoId: String, novo: Estado, junto: Estado, anterior: Estado?) {
+        val v = Vida.de(mundoId)
+        val trabalho = novo.trabalho.ifBlank { if (v.emprego == null) junto.trabalho else "" }.takeIf { it.isNotBlank() }
+        Vida.aoNovoEstado(mundoId, trabalho, novo.custos)
+        if (anterior != null) passarDiasDaVida(mundoId, anterior.hora, junto.hora)
+        val horas = Regex("(\\d+(?:[.,]\\d+)?)\\s*h").find(novo.expediente.lowercase())?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull()
+        if (novo.expediente.isNotBlank()) Vida.marcarTrabalho(mundoId, horas)
+        else if (Vida.estaNoTrabalho(Vida.de(mundoId), junto.local, dia(junto.hora), minutos(junto.hora))) Vida.marcarTrabalho(mundoId, null)
     }
 
     /** Minutos desde 00:00 de «14:52», «14h», «14h30» (null se não tiver hora). */
@@ -3160,6 +3230,7 @@ object MundoRepository {
         val baterias: Baterias?,
         val jogador: Jogador?,
         val progresso: Progresso?,
+        val vida: Vida.EstadoVida?,
     )
 
     /** Por mundo: id da narração → como estava antes dela. Só as últimas, em memória. */
@@ -3169,6 +3240,7 @@ object MundoRepository {
         val c = celular(mundoId)
         return Instantaneo(
             _estados.value[mundoId], c.contas, c.extrato, _baterias.value[mundoId], _jogadores.value[mundoId], _progressos.value[mundoId],
+            Vida.vidas.value[mundoId],
         )
     }
 
@@ -3189,6 +3261,7 @@ object MundoRepository {
         _baterias.update { m -> if (i.baterias != null) m + (mundoId to i.baterias) else m - mundoId }
         _jogadores.update { m -> if (i.jogador != null) m + (mundoId to i.jogador) else m - mundoId }
         _progressos.update { m -> if (i.progresso != null) m + (mundoId to i.progresso) else m - mundoId }
+        Vida.restaurar(mundoId, i.vida)
     }
 
     fun refazer(mundoId: String) {
@@ -3477,8 +3550,10 @@ object MundoRepository {
 
     private fun aplicarEstado(mundoId: String, novo: Estado) {
         run {
-            val junto = novo.sobre(_estados.value[mundoId] ?: Estado())
+            val anterior = _estados.value[mundoId]
+            val junto = novo.sobre(anterior ?: Estado())
             _estados.update { it + (mundoId to sincronizarDinheiro(mundoId, novo, atualizarBaterias(mundoId, junto))) }
+            atualizarVida(mundoId, novo, junto, anterior)
             novo.contatos.forEach { salvarContato(mundoId, it) }
             novo.fotos.forEach { d -> adicionarFoto(mundoId, Foto(novaId(), d, novo.hora.ifBlank { junto.hora }, lugarCurto(junto.local))) }
             // Mensagens que o narrador mandou chegar: com filtro, pra não virar enxurrada nem repetição.
@@ -3530,6 +3605,7 @@ object MundoRepository {
                 "trabalho" to "trabalho", "posses" to "posses", "conquistas?" to "conquistas",
                 "e-?mails?" to "emails", "movimentos?" to "movimentos", "fotos?" to "fotos", "contatos?" to "contatos",
                 "mana" to "mana", "habilidades|poderes" to "habilidades",
+                "custos|contas fixas" to "custos", "expediente" to "expediente",
             ),
         )
         if (p.isEmpty()) return null
@@ -3561,6 +3637,8 @@ object MundoRepository {
                 .filter { it.isNotBlank() && it != "-" && it.contains(':') }.take(5),
             mana = Regex("\\d{1,3}").find(v("mana"))?.value?.toIntOrNull()?.coerceIn(0, 100),
             habilidades = if ("habilidades" in p) l("habilidades").take(8) else null,
+            custos = if ("custos" in p) l("custos").take(10) else null,
+            expediente = v("expediente"),
         )
     }
 
@@ -3901,7 +3979,9 @@ object MundoRepository {
                 append("\nrelacoes: Nome 0-100 como está; Nome 0-100 como está (pode passar de 100 só quando o vínculo foi além do máximo: confiança total, inseparáveis; nunca é erro)")
                 append("\nobjetivos: no máximo 5 ativos, o mais urgente primeiro; tire os concluídos ou esquecidos\nteste: Habilidade — N/20 — resultado (ou -)")
                 append("\nagenda: terça 14:00 aula de Cálculo; sexta 20:00 festa (ou -)")
-                append("\ntrabalho: emprego — quanto paga — quando (ou -)")
+                append("\ntrabalho: Cargo — Empresa — quanto paga (ex.: ${if (mundo.temCelular) "R$ 2.400/mês" else moedaDaEpoca(mundo) + " 30/semana"}) — dias e horário (ex.: seg a sex 09:00-18:00) (ou -)")
+                append("\ncustos: contas fixas da vida dele, ex.: Aluguel — 1.200/mês; Internet — 99/mês (copie do estado; mude só quando a história mudar, ou -)")
+                append("\nexpediente: quantas horas ele trabalhou NESTE turno, ex.: 8 horas (quase sempre -)")
                 append("\nposses: Coisa — detalhe; Coisa — detalhe (ou -)")
                 append("\nconquistas: título curto (quase sempre -)")
                 append("\nemails: Remetente — Assunto — texto (quase sempre -)")
@@ -3924,6 +4004,7 @@ object MundoRepository {
                     append("\nobjetivos: ").append(estado.objetivos.joinToString("; "))
                     append("\nagenda: ").append(estado.compromissos.joinToString("; ").ifBlank { "-" })
                     append("\ntrabalho: ").append(estado.trabalho.ifBlank { "-" })
+                    append("\ncustos: ").append(Vida.de(mundo.id).custos.joinToString("; ") { "${it.nome} — ${emReais(it.centavos, moeda(mundo.id))}/${if (it.periodo == "mes") "mês" else "semana"}" }.ifBlank { "-" })
                     append("\nposses: ").append(estado.bens.joinToString("; ").ifBlank { "-" })
                 }
                 val cel = celular(mundo.id)
@@ -3939,6 +4020,7 @@ object MundoRepository {
                         else "sobre dinheiro, na moeda da época (ex.: ${moedaDaEpoca(mundo)} 40 (Bolsa)).",
                     )
                 }
+                append(Vida.paraNarrador(mundo.id, moeda(mundo.id)))
                 _progressos.value[mundo.id]?.let { p ->
                     if (p.conquistas.isNotEmpty()) {
                         append("\nConquistas que ele já tem (não repita): ").append(p.conquistas.takeLast(15).joinToString("; ") { it.titulo })
