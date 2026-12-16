@@ -120,6 +120,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.AddBox
 import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.Umbrella
 import androidx.compose.material.icons.rounded.AcUnit
@@ -163,6 +168,10 @@ private sealed interface TelaCel {
     data class VerFoto(val id: String) : TelaCel
     data object Camera : TelaCel
     data object Ajustes : TelaCel
+    data object Mural : TelaCel
+    data class MuralPerfil(val usuario: String) : TelaCel
+    data class MuralPost(val id: String) : TelaCel
+    data class MuralNovo(val fotoId: String? = null) : TelaCel
 }
 
 private val Coral = Color(0xFFE8968A)
@@ -212,6 +221,7 @@ private val APPS = listOf(
     App("E-mail", Icons.Rounded.Mail, listOf(Color(0xFF5B8FD9), Color(0xFF2F5C9E)), TelaCel.Emails),
     App("Banco", Icons.Rounded.AccountBalance, listOf(Color(0xFF8A6AE0), Color(0xFF4E3699)), TelaCel.Banco),
     App("Contatos", Icons.Rounded.Contacts, listOf(Color(0xFF8C98A8), Color(0xFF55606E)), TelaCel.Contatos),
+    App("Mural", Icons.Rounded.Favorite, listOf(Color(0xFFF0567E), Color(0xFFE0803C)), TelaCel.Mural),
     App("Galeria", Icons.Rounded.PhotoLibrary, listOf(Color(0xFFE0896A), Color(0xFFB0476E)), TelaCel.Galeria),
     App("Agenda", Icons.Rounded.CalendarMonth, listOf(Color(0xFFE07A6A), Color(0xFFA9423A)), TelaCel.Agenda),
     App("Notas", Icons.Rounded.EditNote, listOf(Color(0xFFE8C25A), Color(0xFFB58A26)), TelaCel.Notas),
@@ -223,7 +233,7 @@ private val APPS = listOf(
 private val DOCK = listOf(
     APPS[0],
     APPS[1],
-    APPS[4],
+    APPS[5],
     App("Câmera", Icons.Rounded.PhotoCamera, listOf(Color(0xFF3A3D44), Color(0xFF1D1F24)), TelaCel.Camera),
 )
 
@@ -257,6 +267,7 @@ internal fun CelularJogo(
             is TelaCel.LerEmail, is TelaCel.Escrever -> TelaCel.Emails
             is TelaCel.Pix, TelaCel.Transferir, TelaCel.AjustarSaldo -> TelaCel.Banco
             is TelaCel.VerFoto -> TelaCel.Galeria
+            is TelaCel.MuralPerfil, is TelaCel.MuralPost, is TelaCel.MuralNovo -> TelaCel.Mural
             else -> TelaCel.Inicio
         }
     }
@@ -327,6 +338,20 @@ internal fun CelularJogo(
                                 tela = TelaCel.Galeria
                             }
                             TelaCel.Ajustes -> AppAjustes(mundoId, ap, onVoltar = voltar)
+                            TelaCel.Mural -> AppMural(
+                                mundoId, onVoltar = voltar,
+                                onPerfil = { tela = TelaCel.MuralPerfil(it) },
+                                onPost = { tela = TelaCel.MuralPost(it) },
+                                onNovo = { tela = TelaCel.MuralNovo() },
+                            )
+                            is TelaCel.MuralPerfil -> AppPerfilMural(
+                                mundoId, t.usuario, contatos, onVoltar = voltar,
+                                onPost = { tela = TelaCel.MuralPost(it) },
+                                onMensagem = { tela = TelaCel.Conversa(it) },
+                                onNovo = { tela = TelaCel.MuralNovo() },
+                            )
+                            is TelaCel.MuralPost -> AppPostMural(mundoId, t.id, onVoltar = voltar) { tela = TelaCel.MuralPerfil(it) }
+                            is TelaCel.MuralNovo -> AppNovoPost(mundoId, celular, contatos, t.fotoId, onVoltar = voltar) { tela = TelaCel.Mural }
                         }
                     }
                 }
@@ -409,7 +434,9 @@ private fun TelaSemBateria() {
 private fun InicioCelular(mundoId: String, estado: MundoRepository.Estado, celular: MundoRepository.Celular, abrir: (TelaCel) -> Unit) {
     val ap = celular.aparencia
     val papel = PAPEIS.getOrElse(ap.papel) { PAPEIS[0] }
+    val murais by MundoRepository.murais.collectAsState()
     fun badge(t: TelaCel) = when (t) {
+        TelaCel.Mural -> murais[mundoId]?.novidades ?: 0
         TelaCel.Mensagens -> celular.mensagensNaoLidas
         TelaCel.Emails -> celular.emailsNaoLidos
         else -> 0
@@ -2592,6 +2619,509 @@ private fun AppAjustes(mundoId: String, ap: MundoRepository.Aparencia, onVoltar:
             TituloSecao("Seu nome no celular")
             Campo("Nome", nome, { nome = it }, "Aparece no banco e nos e-mails")
             Spacer(Modifier.height(12.dp))
+        }
+    }
+}
+
+// ───────────── Mural (rede social do jogo) ─────────────
+
+private val RosaMural = Color(0xFFF0567E)
+private val LaranjaMural = Color(0xFFF4A04C)
+private val AnelMural = Brush.linearGradient(listOf(RosaMural, LaranjaMural))
+
+private fun nomeNoMural(mundoId: String, usuario: String): String =
+    if (usuario == MundoRepository.VOCE_MURAL) MundoRepository.usuarioDono(mundoId) else usuario
+
+private fun numeroCurto(n: Int): String = when {
+    n >= 1_000_000 -> String.format(java.util.Locale("pt", "BR"), "%.1f mi", n / 1_000_000.0).replace(",0", "")
+    n >= 10_000 -> "${n / 1000} mil"
+    else -> String.format(java.util.Locale("pt", "BR"), "%,d", n).replace(',', '.')
+}
+
+/** Foto do perfil: quem é da história usa o retrato gerado; gente de fora, a inicial. */
+@Composable
+private fun AvatarMural(mundoId: String, perfil: MundoRepository.PerfilMural?, tamanho: Int, anel: Boolean = false) {
+    val conteudo: @Composable () -> Unit = {
+        when {
+            perfil == null -> AvatarInicial("?", tamanho)
+            perfil.usuario == MundoRepository.VOCE_MURAL -> AvatarContato(perfil.nome, tamanho)
+            perfil.pessoa.isNotBlank() -> AvatarContato(perfil.pessoa, tamanho)
+            else -> AvatarInicial(perfil.nome, tamanho)
+        }
+    }
+    if (!anel) { conteudo(); return }
+    Box(Modifier.clip(CircleShape).background(AnelMural).padding(2.5.dp)) {
+        Box(Modifier.clip(CircleShape).background(Color(0xFF0E0F11)).padding(2.dp)) { conteudo() }
+    }
+}
+
+@Composable
+private fun AppMural(
+    mundoId: String,
+    onVoltar: () -> Unit,
+    onPerfil: (String) -> Unit,
+    onPost: (String) -> Unit,
+    onNovo: () -> Unit,
+) {
+    val murais by MundoRepository.murais.collectAsState()
+    val andando by MundoRepository.muralAndando.collectAsState()
+    val mural = murais[mundoId] ?: MundoRepository.Mural()
+    LaunchedEffect(mundoId) { MundoRepository.abrirMural(mundoId) }
+    DisposableEffect(mundoId) { onDispose { MundoRepository.marcarMuralVisto(mundoId) } }
+    val posts = mural.posts.asReversed()
+    val autoresRecentes = posts.map { it.autor }.filter { it != MundoRepository.VOCE_MURAL }.distinct().take(12)
+    Column(Modifier.fillMaxSize().background(Color(0xFF0E0F11))) {
+        Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 12.dp, top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onVoltar) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Voltar", tint = OrbitTokens.textHiN) }
+            Text("Mural", color = OrbitTokens.textHiN, fontSize = 26.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp, modifier = Modifier.weight(1f))
+            if (mundoId in andando) {
+                CircularProgressIndicator(color = RosaMural, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(14.dp))
+            } else {
+                IconButton(onClick = { MundoRepository.atualizarMural(mundoId, forcar = true) }) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "Atualizar o feed", tint = OrbitTokens.textHiN)
+                }
+            }
+            IconButton(onClick = onNovo) { Icon(Icons.Rounded.AddBox, contentDescription = "Novo post", tint = OrbitTokens.textHiN) }
+        }
+        LazyColumn(Modifier.weight(1f)) {
+            item {
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    val voce = MundoRepository.perfilMural(mundoId, MundoRepository.VOCE_MURAL)
+                    Column(Modifier.width(70.dp).orbitPressable(onClick = { onPerfil(MundoRepository.VOCE_MURAL) }), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box {
+                            Box(Modifier.clip(CircleShape).background(Color(0xFF33363C)).padding(2.5.dp)) {
+                                Box(Modifier.clip(CircleShape).background(Color(0xFF0E0F11)).padding(2.dp)) { AvatarMural(mundoId, voce, 58) }
+                            }
+                            Box(
+                                Modifier.align(Alignment.BottomEnd).size(22.dp).clip(CircleShape).background(RosaMural)
+                                    .border(2.dp, Color(0xFF0E0F11), CircleShape).orbitPressable(onClick = onNovo),
+                                contentAlignment = Alignment.Center,
+                            ) { Icon(Icons.Rounded.Add, contentDescription = "Novo post", tint = Color.White, modifier = Modifier.size(14.dp)) }
+                        }
+                        Spacer(Modifier.height(5.dp))
+                        Text("Você", color = OrbitTokens.textMidN, fontSize = 12.sp, maxLines = 1)
+                    }
+                    autoresRecentes.forEach { u ->
+                        val p = mural.perfis.firstOrNull { it.usuario == u }
+                        val temNovo = posts.any { it.autor == u && it.novo }
+                        Column(Modifier.width(70.dp).orbitPressable(onClick = { onPerfil(u) }), horizontalAlignment = Alignment.CenterHorizontally) {
+                            if (temNovo) {
+                                AvatarMural(mundoId, p, 58, anel = true)
+                            } else {
+                                Box(Modifier.clip(CircleShape).background(Color(0xFF33363C)).padding(2.5.dp)) {
+                                    Box(Modifier.clip(CircleShape).background(Color(0xFF0E0F11)).padding(2.dp)) { AvatarMural(mundoId, p, 58) }
+                                }
+                            }
+                            Spacer(Modifier.height(5.dp))
+                            Text(u, color = OrbitTokens.textMidN, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF1A1B1E)))
+            }
+            if (posts.isEmpty()) {
+                item {
+                    Column(Modifier.fillMaxWidth().padding(36.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            if (mundoId in andando) "Carregando o que o pessoal anda postando…" else "Ninguém postou ainda. Toque em atualizar ou poste algo.",
+                            color = OrbitTokens.textLowN, fontSize = 14.sp, textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+            }
+            items(posts, key = { it.id }) { p ->
+                CartaoPost(mundoId, p, mural.perfis, onPerfil = onPerfil, onComentarios = { onPost(p.id) })
+            }
+            item { Spacer(Modifier.height(24.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun CartaoPost(
+    mundoId: String,
+    p: MundoRepository.PostMural,
+    perfis: List<MundoRepository.PerfilMural>,
+    onPerfil: (String) -> Unit,
+    onComentarios: (() -> Unit)?,
+    todosComentarios: Boolean = false,
+) {
+    val perfil = if (p.autor == MundoRepository.VOCE_MURAL) MundoRepository.perfilMural(mundoId, p.autor) else perfis.firstOrNull { it.usuario == p.autor }
+    val autor = nomeNoMural(mundoId, p.autor)
+    Column(Modifier.fillMaxWidth().padding(bottom = 18.dp)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.orbitPressable(onClick = { onPerfil(p.autor) })) { AvatarMural(mundoId, perfil, 34, anel = p.novo) }
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f).orbitPressable(onClick = { onPerfil(p.autor) })) {
+                Text(autor, color = OrbitTokens.textHiN, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                val sub = listOf(p.local, horaCurtaOuVazia(p.hora)).filter { it.isNotBlank() }.joinToString(" · ")
+                if (sub.isNotBlank()) Text(sub, color = OrbitTokens.textLowN, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (p.foto.isNotBlank() || p.arquivo.isNotBlank()) {
+            FotoDoPost(mundoId, p)
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { MundoRepository.curtirPost(mundoId, p.id) }) {
+                Icon(
+                    if (p.euCurti) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    contentDescription = if (p.euCurti) "Descurtir" else "Curtir",
+                    tint = if (p.euCurti) RosaMural else OrbitTokens.textHiN,
+                )
+            }
+            if (onComentarios != null) {
+                IconButton(onClick = onComentarios) { Icon(Icons.Rounded.ChatBubbleOutline, contentDescription = "Comentários", tint = OrbitTokens.textHiN) }
+            }
+        }
+        Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            val conhecidos = (p.curtiram.map { nomeNoMural(mundoId, it) } + (if (p.euCurti) listOf("você") else emptyList())).distinct()
+            if (p.curtidas > 0) {
+                Text(
+                    if (conhecidos.isNotEmpty() && p.curtidas > conhecidos.size) "Curtido por ${conhecidos.take(2).joinToString(", ")} e outras ${numeroCurto(p.curtidas - conhecidos.take(2).size)} pessoas"
+                    else if (p.curtidas == 1) "1 curtida" else "${numeroCurto(p.curtidas)} curtidas",
+                    color = OrbitTokens.textHiN, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold,
+                )
+            }
+            if (p.legenda.isNotBlank()) {
+                Text(
+                    androidx.compose.ui.text.buildAnnotatedString {
+                        pushStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.SemiBold)); append(autor); pop()
+                        append("  "); append(p.legenda)
+                    },
+                    color = Color(0xFFE4E5E8), fontSize = 14.sp, lineHeight = 20.sp,
+                )
+            }
+            val cs = if (todosComentarios) emptyList() else p.comentarios.takeLast(2)
+            if (!todosComentarios && p.comentarios.size > 2 && onComentarios != null) {
+                Text("Ver os ${p.comentarios.size} comentários", color = OrbitTokens.textLowN, fontSize = 13.sp, modifier = Modifier.orbitPressable(onClick = onComentarios))
+            }
+            cs.forEach { c -> LinhaComentarioCurta(mundoId, c) }
+        }
+    }
+}
+
+private fun horaCurtaOuVazia(hora: String): String =
+    Regex("(\\d{1,2})\\s*[:h]\\s*(\\d{2})?").find(hora)?.let { m -> m.groupValues[1].padStart(2, '0') + ":" + m.groupValues[2].ifBlank { "00" } }.orEmpty()
+
+@Composable
+private fun LinhaComentarioCurta(mundoId: String, c: MundoRepository.ComentarioMural) {
+    Text(
+        androidx.compose.ui.text.buildAnnotatedString {
+            pushStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.SemiBold)); append(nomeNoMural(mundoId, c.autor)); pop()
+            append("  "); append(c.texto)
+        },
+        color = Color(0xFFC9CBD0), fontSize = 13.5.sp, lineHeight = 19.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+    )
+}
+
+/** A foto só vira imagem quando a pessoa toca (pra não gastar à toa). */
+@Composable
+private fun FotoDoPost(mundoId: String, p: MundoRepository.PostMural) {
+    val gerando by MundoRepository.gerandoFotos.collectAsState()
+    val modeloImagem by PrefsRepository.roleplayModeloImagem.collectAsState()
+    val imagem = imagemDoArquivo(p.arquivo)
+    val h = ((p.foto.hashCode() % 360) + 360) % 360
+    val c1 = Color.hsv(h.toFloat(), 0.30f, 0.36f)
+    val c2 = Color.hsv(((h + 40) % 360).toFloat(), 0.35f, 0.14f)
+    val podeRevelar = imagem == null && modeloImagem.isNotBlank() && "mural|${p.id}" !in gerando
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .aspectRatio(if (imagem != null) 4f / 5f else 1f)
+            .background(Brush.linearGradient(listOf(c1, c2)))
+            .then(if (podeRevelar) Modifier.clickable { MundoRepository.gerarFotoDoPost(mundoId, p.id) } else Modifier),
+        contentAlignment = Alignment.Center,
+    ) {
+        when {
+            imagem != null -> Image(imagem, contentDescription = p.foto, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            "mural|${p.id}" in gerando -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                CircularProgressIndicator(color = Color.White.copy(alpha = 0.85f), strokeWidth = 2.dp, modifier = Modifier.size(26.dp))
+                Spacer(Modifier.height(10.dp))
+                Text("revelando…", color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp)
+            }
+            else -> Column(Modifier.padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(Icons.Rounded.PhotoCamera, contentDescription = null, tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(26.dp))
+                Spacer(Modifier.height(10.dp))
+                Text(p.foto, color = Color.White, fontSize = 15.sp, lineHeight = 21.sp, textAlign = TextAlign.Center, maxLines = 6, overflow = TextOverflow.Ellipsis)
+                if (modeloImagem.isNotBlank()) {
+                    Spacer(Modifier.height(16.dp))
+                    Row(
+                        Modifier.clip(RoundedCornerShape(99.dp)).background(Color.Black.copy(alpha = 0.45f)).padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.Visibility, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Toque pra ver a foto", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppPerfilMural(
+    mundoId: String,
+    usuario: String,
+    contatos: List<String>,
+    onVoltar: () -> Unit,
+    onPost: (String) -> Unit,
+    onMensagem: (String) -> Unit,
+    onNovo: () -> Unit,
+) {
+    val murais by MundoRepository.murais.collectAsState()
+    val mural = murais[mundoId] ?: MundoRepository.Mural()
+    val ehVoce = usuario == MundoRepository.VOCE_MURAL
+    val perfil = if (ehVoce) MundoRepository.perfilMural(mundoId, usuario) else mural.perfis.firstOrNull { it.usuario == usuario }
+    val posts = mural.posts.filter { it.autor == usuario }.asReversed()
+    val nomeExibido = nomeNoMural(mundoId, usuario)
+    val semente = (usuario.hashCode() and 0x7fffffff)
+    Column(Modifier.fillMaxSize().background(Color(0xFF0E0F11))) {
+        TopoApp(nomeExibido, onVoltar)
+        LazyColumn(Modifier.weight(1f)) {
+            item {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    AvatarMural(mundoId, perfil, 82, anel = posts.any { it.novo })
+                    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.SpaceAround) {
+                        NumeroPerfil("${posts.size}", "posts")
+                        NumeroPerfil(numeroCurto(if (ehVoce) 120 + semente % 400 else perfil?.seguidores ?: 0), "seguidores")
+                        NumeroPerfil(numeroCurto(90 + semente % 700), "seguindo")
+                    }
+                }
+                Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(if (ehVoce) "Você" else perfil?.nome.orEmpty(), color = OrbitTokens.textHiN, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    perfil?.bio?.takeIf { it.isNotBlank() }?.let { Text(it, color = Color(0xFFE4E5E8), fontSize = 13.5.sp, lineHeight = 19.sp) }
+                }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (ehVoce) {
+                        BotaoPerfilMural("Novo post", Modifier.weight(1f), destaque = true, onClick = onNovo)
+                    } else {
+                        val segue = perfil?.voceSegue == true
+                        BotaoPerfilMural(if (segue) "Seguindo" else "Seguir", Modifier.weight(1f), destaque = !segue) {
+                            MundoRepository.seguirNoMural(mundoId, usuario)
+                        }
+                        val contato = perfil?.pessoa?.takeIf { it.isNotBlank() }?.let { p -> contatos.firstOrNull { it.substringBefore(' ').equals(p.substringBefore(' '), ignoreCase = true) } }
+                        if (contato != null) BotaoPerfilMural("Mensagem", Modifier.weight(1f)) { onMensagem(contato) }
+                    }
+                }
+                val pessoa = perfil?.pessoa?.takeIf { it.isNotBlank() && !ehVoce }
+                if (pessoa != null) {
+                    val rel = remember(pessoa) { MundoRepository.perfil(mundoId, pessoa).relacao }
+                    Row(
+                        Modifier.padding(start = 20.dp, end = 20.dp, bottom = 14.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF17181B)).border(1.dp, Color(0xFF24262B), RoundedCornerShape(12.dp)).padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.Bolt, contentDescription = null, tint = LaranjaMural, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            "$pessoa está na sua história" + (rel?.let { " · relação $it" } ?: ""),
+                            color = Color(0xFFC9CBD0), fontSize = 12.5.sp,
+                        )
+                    }
+                }
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF1A1B1E)))
+            }
+            if (posts.isEmpty()) {
+                item { Text("Nenhum post ainda.", color = OrbitTokens.textLowN, fontSize = 14.sp, modifier = Modifier.fillMaxWidth().padding(36.dp), textAlign = TextAlign.Center) }
+            }
+            items(posts.chunked(3)) { linha ->
+                Row(Modifier.fillMaxWidth().padding(bottom = 2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    linha.forEach { p ->
+                        Box(Modifier.weight(1f).aspectRatio(1f).orbitPressable(onClick = { onPost(p.id) })) { MiniaturaPost(p) }
+                    }
+                    repeat(3 - linha.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NumeroPerfil(valor: String, rotulo: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(valor, color = OrbitTokens.textHiN, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+        Text(rotulo, color = OrbitTokens.textLowN, fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun BotaoPerfilMural(texto: String, modifier: Modifier, destaque: Boolean = false, onClick: () -> Unit) {
+    Box(
+        modifier.height(36.dp).clip(RoundedCornerShape(10.dp)).background(if (destaque) RosaMural else CampoCel).orbitPressable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Text(texto, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
+}
+
+@Composable
+private fun MiniaturaPost(p: MundoRepository.PostMural) {
+    val imagem = imagemDoArquivo(p.arquivo)
+    val h = ((p.foto.hashCode() % 360) + 360) % 360
+    Box(
+        Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color.hsv(h.toFloat(), 0.30f, 0.36f), Color.hsv(((h + 40) % 360).toFloat(), 0.35f, 0.14f)))),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (imagem != null) {
+            Image(imagem, contentDescription = p.foto, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        } else {
+            Text(
+                p.foto.ifBlank { p.legenda }, color = Color.White.copy(alpha = 0.85f), fontSize = 10.5.sp, lineHeight = 14.sp,
+                textAlign = TextAlign.Center, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(8.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun AppPostMural(mundoId: String, postId: String, onVoltar: () -> Unit, onPerfil: (String) -> Unit) {
+    val murais by MundoRepository.murais.collectAsState()
+    val mural = murais[mundoId] ?: MundoRepository.Mural()
+    val p = mural.posts.firstOrNull { it.id == postId }
+    var texto by remember { mutableStateOf("") }
+    Column(Modifier.fillMaxSize().background(Color(0xFF0E0F11))) {
+        TopoApp("Post", onVoltar)
+        if (p == null) {
+            Text("Esse post não existe mais.", color = OrbitTokens.textLowN, modifier = Modifier.padding(24.dp))
+            return@Column
+        }
+        LazyColumn(Modifier.weight(1f)) {
+            item { CartaoPost(mundoId, p, mural.perfis, onPerfil = onPerfil, onComentarios = null, todosComentarios = true) }
+            item { Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF1A1B1E))) }
+            if (p.comentarios.isEmpty()) {
+                item { Text("Nenhum comentário ainda.", color = OrbitTokens.textLowN, fontSize = 13.5.sp, modifier = Modifier.padding(20.dp)) }
+            }
+            items(p.comentarios, key = { it.id }) { c ->
+                val perfil = if (c.autor == MundoRepository.VOCE_MURAL) MundoRepository.perfilMural(mundoId, c.autor) else mural.perfis.firstOrNull { it.usuario == c.autor }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp)) {
+                    Box(Modifier.orbitPressable(onClick = { onPerfil(c.autor) })) { AvatarMural(mundoId, perfil, 32) }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            androidx.compose.ui.text.buildAnnotatedString {
+                                pushStyle(androidx.compose.ui.text.SpanStyle(fontWeight = FontWeight.SemiBold)); append(nomeNoMural(mundoId, c.autor)); pop()
+                                append("  "); append(c.texto)
+                            },
+                            color = Color(0xFFE4E5E8), fontSize = 14.sp, lineHeight = 20.sp,
+                        )
+                        horaCurtaOuVazia(c.hora).takeIf { it.isNotBlank() }?.let { Text(it, color = OrbitTokens.textLowN, fontSize = 12.sp) }
+                    }
+                }
+            }
+        }
+        Column(Modifier.fillMaxWidth().background(Color(0xFF0E0F11)).padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.SpaceAround) {
+                listOf("❤️", "🙌", "🔥", "👏", "😢", "😍", "😮", "😂").forEach { e ->
+                    Text(e, fontSize = 22.sp, modifier = Modifier.orbitPressable(onClick = { texto += e }))
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AvatarMural(mundoId, MundoRepository.perfilMural(mundoId, MundoRepository.VOCE_MURAL), 32)
+                Spacer(Modifier.width(10.dp))
+                Row(
+                    Modifier.weight(1f).heightIn(min = 42.dp).clip(RoundedCornerShape(21.dp)).border(1.dp, Color(0xFF2A2C31), RoundedCornerShape(21.dp))
+                        .padding(start = 16.dp, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.weight(1f).padding(vertical = 10.dp)) {
+                        if (texto.isEmpty()) Text("Comente como você…", color = OrbitTokens.textLowN, fontSize = 14.sp)
+                        BasicTextField(
+                            value = texto, onValueChange = { texto = it },
+                            textStyle = TextStyle(color = OrbitTokens.textHiN, fontSize = 14.sp),
+                            cursorBrush = SolidColor(RosaMural), modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    if (texto.isNotBlank()) {
+                        TextButton(onClick = { MundoRepository.comentarNoMural(mundoId, p.id, texto); texto = "" }) {
+                            Text("Publicar", color = RosaMural, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AppNovoPost(
+    mundoId: String,
+    celular: MundoRepository.Celular,
+    contatos: List<String>,
+    fotoInicial: String?,
+    onVoltar: () -> Unit,
+    onPostado: () -> Unit,
+) {
+    var fotoId by remember { mutableStateOf(fotoInicial ?: celular.fotos.lastOrNull()?.id) }
+    var legenda by remember { mutableStateOf("") }
+    var marcados by remember { mutableStateOf(emptySet<String>()) }
+    val foto = celular.fotos.firstOrNull { it.id == fotoId }
+    val pode = foto != null || legenda.isNotBlank()
+    Column(Modifier.fillMaxSize().background(Color(0xFF0E0F11))) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onVoltar) { Icon(Icons.Rounded.Close, contentDescription = "Fechar", tint = OrbitTokens.textHiN) }
+            Text("Novo post", color = OrbitTokens.textHiN, fontSize = 17.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+            TextButton(enabled = pode, onClick = {
+                MundoRepository.postarNoMural(mundoId, foto?.id, legenda, marcados.toList())
+                onPostado()
+            }) { Text("Postar", color = if (pode) RosaMural else OrbitTokens.textLowN, fontWeight = FontWeight.Bold, fontSize = 15.sp) }
+        }
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            Row(Modifier.fillMaxWidth().padding(16.dp)) {
+                if (foto != null) {
+                    Box(Modifier.width(96.dp).height(120.dp)) { MiniFoto(foto, canto = 10) }
+                    Spacer(Modifier.width(12.dp))
+                }
+                Box(Modifier.weight(1f).heightIn(min = 100.dp)) {
+                    if (legenda.isEmpty()) Text("Escreva uma legenda…", color = OrbitTokens.textLowN, fontSize = 15.sp)
+                    BasicTextField(
+                        value = legenda, onValueChange = { legenda = it.take(500) },
+                        textStyle = TextStyle(color = OrbitTokens.textHiN, fontSize = 15.sp, lineHeight = 21.sp),
+                        cursorBrush = SolidColor(RosaMural), modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+            if (contatos.isNotEmpty()) {
+                Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0xFF1A1B1E)))
+                Text("MARCAR PESSOAS", color = OrbitTokens.textLowN, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.2.sp, modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 8.dp))
+                Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    contatos.forEach { c ->
+                        val on = c in marcados
+                        Box(
+                            Modifier.clip(RoundedCornerShape(99.dp)).background(if (on) RosaMural.copy(alpha = 0.22f) else CampoCel)
+                                .border(1.dp, if (on) RosaMural else Color.Transparent, RoundedCornerShape(99.dp))
+                                .orbitPressable(onClick = { marcados = if (on) marcados - c else marcados + c })
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                        ) { Text(c, color = if (on) Color.White else Color(0xFFC9CBD0), fontSize = 13.sp) }
+                    }
+                }
+            }
+            Text("DA SUA GALERIA", color = OrbitTokens.textLowN, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.2.sp, modifier = Modifier.padding(start = 16.dp, top = 22.dp, bottom = 8.dp))
+            if (celular.fotos.isEmpty()) {
+                Text("Sem fotos ainda. Tire uma pela Câmera, ou poste só texto.", color = OrbitTokens.textLowN, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp))
+            }
+            Column(Modifier.padding(horizontal = 2.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                celular.fotos.asReversed().take(24).chunked(4).forEach { linha ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        linha.forEach { f ->
+                            val sel = f.id == fotoId
+                            Box(
+                                Modifier.weight(1f).aspectRatio(1f)
+                                    .then(if (sel) Modifier.border(2.5.dp, RosaMural) else Modifier)
+                                    .orbitPressable(onClick = { fotoId = if (sel) null else f.id }),
+                            ) { MiniFoto(f, canto = 0) }
+                        }
+                        repeat(4 - linha.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+            Text(
+                "Quem te segue na história vai ver. Curtidas e comentários chegam aos poucos, e o narrador fica sabendo do post.",
+                color = Color(0xFFC9CBD0), fontSize = 12.5.sp, lineHeight = 18.sp,
+                modifier = Modifier.padding(16.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF17181B)).padding(14.dp),
+            )
         }
     }
 }
