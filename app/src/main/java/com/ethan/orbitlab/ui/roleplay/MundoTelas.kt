@@ -416,6 +416,7 @@ internal fun SessaoMundo(
     val jogadores by MundoRepository.jogadores.collectAsState()
     val celulares by MundoRepository.celulares.collectAsState()
     val aviso by MundoRepository.aviso.collectAsState()
+    val custos by MundoRepository.custos.collectAsState()
     val progressos by MundoRepository.progressos.collectAsState()
     val bateriasTodas by MundoRepository.baterias.collectAsState()
     val baterias = bateriasTodas[id]?.itens.orEmpty()
@@ -480,20 +481,22 @@ internal fun SessaoMundo(
     // Notificação de mensagem/e-mail novo com o celular fechado.
     var notificacao by remember { mutableStateOf<Pair<String, String>?>(null) }
     var naoLidasAntes by remember { mutableStateOf(celular.totalNaoLidas) }
+    var porContatoAntes by remember { mutableStateOf(celular.naoLidas) }
     LaunchedEffect(celular.totalNaoLidas) {
         val agora = celular.totalNaoLidas
         if (agora > naoLidasAntes && celularAberto == null) {
             val email = celular.emails.lastOrNull { !it.lido }
-            val ultimaMsg = celular.conversas.entries
-                .filter { (k, _) -> (celular.naoLidas[k] ?: 0) > 0 }
-                .maxByOrNull { (_, v) -> v.size }
+            // Quem acabou de mandar: a conversa cujo número de não lidas subiu agora.
+            val quem = celular.naoLidas.entries.firstOrNull { (k, v) -> v > (porContatoAntes[k] ?: 0) }?.key
+            val msg = quem?.let { celular.conversas[it]?.lastOrNull() }
             notificacao = when {
-                ultimaMsg != null -> ultimaMsg.key to (ultimaMsg.value.lastOrNull()?.texto.orEmpty())
+                quem != null && msg != null -> quem to (if (msg.texto.startsWith("📷")) "📷 Mandou uma foto" else msg.texto)
                 email != null -> ("E-mail · " + email.contato) to email.assunto
                 else -> null
             }
         }
         naoLidasAntes = agora
+        porContatoAntes = celular.naoLidas
     }
     LaunchedEffect(notificacao) {
         if (notificacao != null) {
@@ -616,6 +619,7 @@ internal fun SessaoMundo(
                                 val tudo = mud + est.conquistas.map { "🏆 $it" }
                                 if (tudo.isNotEmpty()) LinhaMudancas(tudo)
                             }
+                            custos[f.id]?.let { (custo, tokens) -> CustoDaNarracao(custo, tokens) }
                         }
                     }
                 }
@@ -1546,6 +1550,22 @@ private fun LinhaMudancas(mudancas: List<String>) {
         }
     }
     }
+}
+
+/** Quanto a narração custou na sua chave do OpenRouter. */
+@Composable
+private fun CustoDaNarracao(custo: Double, tokens: Int) {
+    val valor = when {
+        custo <= 0.0 -> "grátis"
+        custo < 0.01 -> "US$ " + String.format(java.util.Locale("pt", "BR"), "%.4f", custo)
+        else -> "US$ " + String.format(java.util.Locale("pt", "BR"), "%.3f", custo)
+    }
+    Text(
+        valor + (if (tokens > 0) " · " + String.format(java.util.Locale("pt", "BR"), "%,d", tokens) + " tokens" else ""),
+        color = OrbitTokens.textLowN,
+        fontSize = 11.sp,
+        modifier = Modifier.padding(top = 2.dp),
+    )
 }
 
 /** Corte de tempo na história: «+2h 10min». */

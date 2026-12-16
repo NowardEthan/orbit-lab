@@ -3063,7 +3063,9 @@ object MundoRepository {
                     "min_p" to 0.05,
                     "max_tokens" to 2200,
                     "reasoning" to RoleplayRepository.semRaciocinio(),
+                    "usage" to JSONObject().put("include", true),
                 ),
+                onUso = { custo, tokens -> custoPendente[mundoId] = custo to tokens },
             ).collect { ev ->
                 when (ev) {
                     is OpenRouterClient.StreamEvent.Delta -> {
@@ -3095,11 +3097,19 @@ object MundoRepository {
         }
     }
 
+    /** Custo da narração que está chegando (vem no fim do stream, antes de ela entrar na história). */
+    private val custoPendente = java.util.concurrent.ConcurrentHashMap<String, Pair<Double, Int>>()
+
+    private val _custos = MutableStateFlow<Map<String, Pair<Double, Int>>>(emptyMap())
+    /** Por narração (id da fala): quanto custou na sua chave (US$) e quantos tokens. Só desta abertura do app. */
+    val custos: StateFlow<Map<String, Pair<Double, Int>>> = _custos.asStateFlow()
+
     private fun anexar(mundoId: String, texto: String) {
         val t = RoleplayRepository.semOutrosAlfabetos(texto).trim()
-        if (t.isEmpty()) return
+        if (t.isEmpty()) { custoPendente.remove(mundoId); return }
         val antes = tirarInstantaneo(mundoId)
         val falaId = novaId()
+        custoPendente.remove(mundoId)?.let { c -> _custos.update { it + (falaId to c) } }
         guardarInstantaneo(mundoId, falaId, antes)
         val novo = lerEstado(t)
         if (novo != null) aplicarEstado(mundoId, novo)

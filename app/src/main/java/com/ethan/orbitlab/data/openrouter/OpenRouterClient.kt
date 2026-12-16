@@ -92,6 +92,8 @@ object OpenRouterClient {
         temperatura: Double = 0.9,
         /** Parâmetros extras de amostragem (repetition_penalty, max_tokens…). */
         extras: Map<String, Any> = emptyMap(),
+        /** Custo em dólares (créditos do OpenRouter) e tokens, quando o provedor manda o uso no fim. */
+        onUso: ((custo: Double, tokens: Int) -> Unit)? = null,
     ): Flow<StreamEvent> = callbackFlow {
         if (apiKey.isBlank() || model.isBlank()) {
             trySend(StreamEvent.Error("Falta a chave ou o modelo."))
@@ -135,6 +137,10 @@ object OpenRouterClient {
                 }
                 runCatching {
                     val root = JSONObject(data)
+                    root.optJSONObject("usage")?.let { u ->
+                        val custo = u.optDouble("cost", Double.NaN)
+                        if (!custo.isNaN()) onUso?.invoke(custo, u.optInt("total_tokens"))
+                    }
                     val delta = root.optJSONArray("choices")
                         ?.optJSONObject(0)
                         ?.optJSONObject("delta")
