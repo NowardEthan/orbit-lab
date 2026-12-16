@@ -148,13 +148,11 @@ internal fun CartaoAjuste(
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(forma)
-            .background(OrbitTokens.graphiteSurf)
-            .border(1.dp, OrbitTokens.graphiteHair, forma)
+            .fundoIA(forma)
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(titulo, color = OrbitTokens.textHiN, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        TituloIA(titulo)
         Text(dica, color = OrbitTokens.textMidN, fontSize = 13.sp)
         Campo("O que mudar", pedido, { pedido = it }, exemplo, linhas = 2)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

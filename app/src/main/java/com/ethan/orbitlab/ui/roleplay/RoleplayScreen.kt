@@ -41,6 +41,7 @@ import androidx.compose.material.icons.rounded.GroupAdd
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.PanTool
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -373,58 +374,120 @@ private fun ConfigRoleplay(onBack: () -> Unit) {
             .imePadding()
             .verticalScroll(rememberScrollState()),
     ) {
-        Cabecalho("Configurar roleplay", null, onBack)
+        Cabecalho("Ajustes do roleplay", null, onBack)
+        var trocandoChave by remember { mutableStateOf(false) }
         Column(
-            Modifier.padding(horizontal = OrbitMetrics.pagePadding, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            Modifier.padding(start = OrbitMetrics.pagePadding, end = OrbitMetrics.pagePadding, top = 8.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
-            Campo(
-                rotulo = if (temChave) "Chave do OpenRouter (salva · cole outra para trocar)" else "Chave do OpenRouter",
-                valor = chave,
-                onMudar = { chave = it },
-                placeholder = "sk-or-…",
-                senha = true,
-            )
-            Campo(
-                rotulo = "Modelo",
-                valor = modelo,
-                onMudar = { modelo = it },
-                placeholder = "fornecedor/modelo, como aparece no OpenRouter",
-            )
-            Campo(
-                rotulo = "Modelo da memória (opcional)",
-                valor = modeloMem,
-                onMudar = { modeloMem = it },
-                placeholder = "vazio = o mesmo de cima",
-            )
-            Text(
-                "A memória é um resumo que o app pede de tempos em tempos. Um modelo bom em seguir " +
-                    "formato (ex.: deepseek/deepseek-v4.1-flash-1017) erra menos aqui que um de roleplay.",
-                color = OrbitTokens.textLowN,
-                fontSize = 12.sp,
-                lineHeight = 17.sp,
-            )
-            Text(
-                "A chave fica cifrada só neste celular: não vai pro APK, pro Firebase nem pro luna-core. " +
-                    "As conversas também ficam só aqui. O que o modelo aceita depende dele e do provedor no OpenRouter.",
-                color = OrbitTokens.textLowN,
-                fontSize = 12.sp,
-                lineHeight = 17.sp,
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                TituloSecao("Conexão")
+                CartaoGrupo {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(if (temChave) Color(0xFF6FCF97) else OrbitTokens.textLowN),
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                if (temChave) "OpenRouter conectado" else "Sem chave do OpenRouter",
+                                color = OrbitTokens.textHiN,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                if (temChave) "Chave cifrada neste celular" else "Cole a sua pra começar",
+                                color = OrbitTokens.textMidN,
+                                fontSize = 12.5.sp,
+                            )
+                        }
+                        if (temChave) {
+                            Text(
+                                if (trocandoChave) "Cancelar" else "Trocar",
+                                color = Perola,
+                                fontSize = 14.sp,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(99.dp))
+                                    .orbitPressable(onClick = { trocandoChave = !trocandoChave; chave = "" })
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                    if (!temChave || trocandoChave) {
+                        Box(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) {
+                            Campo(
+                                rotulo = "Chave do OpenRouter",
+                                valor = chave,
+                                onMudar = { chave = it },
+                                placeholder = "sk-or-…",
+                                senha = true,
+                            )
+                        }
+                    }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                TituloSecao("Modelos")
+                Campo(
+                    rotulo = "Narração e personagens",
+                    valor = modelo,
+                    onMudar = { modelo = it },
+                    placeholder = "fornecedor/modelo, como aparece no OpenRouter",
+                )
+                Campo(
+                    rotulo = "Memória (opcional)",
+                    valor = modeloMem,
+                    onMudar = { modeloMem = it },
+                    placeholder = "vazio = o mesmo de cima",
+                )
+                Text(
+                    "A memória é um resumo que o app pede de tempos em tempos. Um modelo bom em seguir " +
+                        "formato (ex.: deepseek/deepseek-v4.1-flash-1017) erra menos aqui que um de roleplay.",
+                    color = OrbitTokens.textLowN,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                )
+            }
             BotaoPilula("Salvar", cheio = true) {
                 if (chave.isNotBlank()) PrefsRepository.salvarRoleplayChave(chave)
                 PrefsRepository.salvarRoleplayModelo(modelo)
                 PrefsRepository.salvarRoleplayModeloMemoria(modeloMem)
                 chave = ""
+                trocandoChave = false
                 aviso = "Salvo."
             }
+            if (aviso.isNotBlank()) Text(aviso, color = OrbitTokens.textMidN, fontSize = 13.sp)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(OrbitTokens.graphiteSurf)
+                    .padding(16.dp),
+            ) {
+                Icon(Icons.Rounded.Lock, contentDescription = null, tint = OrbitTokens.textMidN, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    "A chave e as conversas ficam só neste celular: não vão pro APK, pro Firebase nem pro luna-core. " +
+                        "O que o modelo aceita depende dele e do provedor no OpenRouter.",
+                    color = OrbitTokens.textMidN,
+                    fontSize = 12.5.sp,
+                    lineHeight = 18.sp,
+                )
+            }
             if (temChave) {
-                BotaoPilula("Apagar chave", cheio = false) {
+                TextoApagar("Apagar chave") {
                     PrefsRepository.salvarRoleplayChave("")
                     aviso = "Chave apagada."
                 }
             }
-            if (aviso.isNotBlank()) Text(aviso, color = OrbitTokens.textMidN, fontSize = 13.sp)
         }
     }
 }
@@ -504,31 +567,44 @@ private fun EditorPersonagem(
             .imePadding()
             .verticalScroll(rememberScrollState()),
     ) {
-        Cabecalho(if (existente == null) "Novo personagem" else "Editar personagem", null, onBack)
+        val salvar = {
+            if (nome.isNotBlank()) onSalvo(RoleplayRepository.salvarPersonagem(id, nome, persona, saudacao))
+        }
+        Cabecalho(if (existente == null) "Novo personagem" else "Personagem", null, onBack) {
+            BotaoTopo("Salvar") { salvar() }
+        }
         Column(
-            Modifier.padding(horizontal = OrbitMetrics.pagePadding, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            Modifier.padding(start = OrbitMetrics.pagePadding, end = OrbitMetrics.pagePadding, top = 4.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
-            Cartao(onClick = onCriarConversando) {
-                Text(
-                    if (existente == null) "Criar conversando com a IA" else "Refazer do zero conversando com a IA",
-                    color = OrbitTokens.textHiN,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium,
-                )
+            if (nome.isNotBlank()) {
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MonogramaPersonagem(nome, tamanho = 84, cor = corDoNome(nome))
+                    Text(nome, color = OrbitTokens.textHiN, fontSize = 24.sp, fontFamily = FontFamily.Serif, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (rascunho != null) {
+                        Text("Ficha preenchida pela conversa. Ajuste o que quiser e salve.", color = OrbitTokens.textLowN, fontSize = 12.sp)
+                    }
+                }
+            }
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .fundoIA()
+                    .orbitPressable(onClick = onCriarConversando)
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                TituloIA(if (existente == null) "Criar conversando com a IA" else "Refazer do zero conversando")
                 Text(
                     "Conta a ideia e o modelo pergunta o resto e escreve a ficha pra você.",
                     color = OrbitTokens.textMidN,
                     fontSize = 13.sp,
                 )
             }
-            if (rascunho != null) {
-                Text("Ficha preenchida pela conversa. Ajuste o que quiser e salve.", color = OrbitTokens.textLowN, fontSize = 12.sp)
-            }
             if (nome.isNotBlank() || persona.isNotBlank()) {
                 CartaoAjuste(
                     titulo = "Ajustar com a IA",
-                    dica = "Diz só o que mudar — o resto da ficha fica como está.",
+                    dica = "Diz só o que mudar. O resto da ficha fica como está.",
                     exemplo = "Ex.: deixa ela mais tímida e tira a parte da irmã",
                     podeDesfazer = antesDoAjuste != null,
                     onDesfazer = {
@@ -549,22 +625,32 @@ private fun EditorPersonagem(
                     )
                 }
             }
-            Campo("Nome", nome, { nome = it }, "Como o personagem se chama")
-            Campo(
-                "Persona",
-                persona,
-                { persona = it },
-                "Quem é, como fala, o cenário, o que você quiser que ele saiba",
-                linhas = 6,
-            )
-            Campo("Primeira fala (opcional)", saudacao, { saudacao = it }, "Como ele abre a cena", linhas = 3)
-            BotaoPilula("Salvar", cheio = true) {
-                if (nome.isBlank()) return@BotaoPilula
-                onSalvo(RoleplayRepository.salvarPersonagem(id, nome, persona, saudacao))
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                TituloSecao("Quem é")
+                Campo("Nome", nome, { nome = it }, "Como o personagem se chama")
+                Campo(
+                    "Persona",
+                    persona,
+                    { persona = it },
+                    "Quem é, como fala, o cenário, o que você quiser que ele saiba",
+                    linhas = 6,
+                )
             }
-            if (existente != null) {
-                BotaoPilula("Apagar personagem", cheio = false) { confirmarApagar = true }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                TituloSecao("Como abre a cena")
+                Campo("Primeira fala (opcional)", saudacao, { saudacao = it }, "Como ele abre a cena", linhas = 3)
+                if (saudacao.isNotBlank() && nome.isNotBlank()) {
+                    Row(Modifier.padding(top = 4.dp)) {
+                        MonogramaPersonagem(nome, tamanho = 28, cor = corDoNome(nome))
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            RotuloPersonagem(nome, corDoNome(nome))
+                            TextoCena(saudacao.take(400), cor = CoresCena.Fala)
+                        }
+                    }
+                }
             }
+            if (existente != null) TextoApagar("Apagar personagem") { confirmarApagar = true }
         }
     }
     if (confirmarApagar && existente != null) {

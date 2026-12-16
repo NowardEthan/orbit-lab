@@ -369,51 +369,59 @@ internal fun EditorMundo(id: String?, onBack: () -> Unit, onSalvo: (String) -> U
             .imePadding()
             .verticalScroll(rememberScrollState()),
     ) {
-        Cabecalho(if (existente == null) "Novo mundo" else "Editar mundo", null, onBack)
-        Column(
-            Modifier.padding(horizontal = OrbitMetrics.pagePadding, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            // Atalho: escreve a ideia solta e a IA monta o resto.
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(OrbitTokens.graphiteSurf)
-                    .border(1.dp, OrbitTokens.graphiteHair, RoundedCornerShape(18.dp))
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text("Desenvolver com a IA", color = OrbitTokens.textHiN, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                Text(
-                    "Escreve a ideia do jeito que vier (lugar, época, clima, quem você é) e a IA preenche os campos abaixo.",
-                    color = OrbitTokens.textMidN,
-                    fontSize = 13.sp,
-                )
-                Campo("Ideia", ideia, { ideia = it }, "Ex.: república de estudantes em Curitiba, primeiro semestre", linhas = 3)
-                BotaoPilula(if (desenvolvendo) "Desenvolvendo…" else "Desenvolver", cheio = false) {
-                    if (desenvolvendo || ideia.isBlank()) return@BotaoPilula
-                    desenvolvendo = true
-                    aviso = null
-                    scope.launch {
-                        MundoRepository.desenvolver(ideia, voce)
-                            .onSuccess { r ->
-                                if (r.titulo.isNotBlank()) titulo = r.titulo
-                                premissa = r.premissa
-                                if (r.voce.isNotBlank()) voce = r.voce
-                                if (r.abertura.isNotBlank()) abertura = r.abertura
-                                aviso = "Pronto. Ajuste o que quiser e salve."
-                            }
-                            .onFailure { aviso = it.message ?: "Não deu certo. Tenta de novo." }
-                        desenvolvendo = false
-                    }
-                }
-                aviso?.let { Text(it, color = OrbitTokens.textMidN, fontSize = 13.sp) }
+        val salvar = {
+            if (titulo.isNotBlank() || premissa.isNotBlank()) {
+                onSalvo(MundoRepository.salvarMundo(id, titulo, premissa, voce, abertura, elenco.toList(), jogo, justo, adulto))
             }
-            if (premissa.isNotBlank()) {
+        }
+        Cabecalho(
+            if (existente == null) "Novo mundo" else "Editar mundo",
+            existente?.titulo?.ifBlank { null },
+            onBack,
+        ) { BotaoTopo("Salvar") { salvar() } }
+        Column(
+            Modifier.padding(start = OrbitMetrics.pagePadding, end = OrbitMetrics.pagePadding, top = 8.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            // Atalho: escreve a ideia solta e a IA monta o resto (só enquanto o mundo está vazio).
+            if (existente == null || premissa.isBlank()) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .fundoIA()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    TituloIA("Comece pela ideia")
+                    Text(
+                        "Escreve do jeito que vier (lugar, época, clima, quem você é) e a IA preenche o resto.",
+                        color = OrbitTokens.textMidN,
+                        fontSize = 13.sp,
+                    )
+                    Campo("Ideia", ideia, { ideia = it }, "Ex.: república de estudantes em Curitiba, primeiro semestre", linhas = 3)
+                    BotaoPilula(if (desenvolvendo) "Desenvolvendo…" else "Desenvolver", cheio = ideia.isNotBlank() && !desenvolvendo) {
+                        if (desenvolvendo || ideia.isBlank()) return@BotaoPilula
+                        desenvolvendo = true
+                        aviso = null
+                        scope.launch {
+                            MundoRepository.desenvolver(ideia, voce)
+                                .onSuccess { r ->
+                                    if (r.titulo.isNotBlank()) titulo = r.titulo
+                                    premissa = r.premissa
+                                    if (r.voce.isNotBlank()) voce = r.voce
+                                    if (r.abertura.isNotBlank()) abertura = r.abertura
+                                    aviso = "Pronto. Ajuste o que quiser e salve."
+                                }
+                                .onFailure { aviso = it.message ?: "Não deu certo. Tenta de novo." }
+                            desenvolvendo = false
+                        }
+                    }
+                    aviso?.let { Text(it, color = OrbitTokens.textMidN, fontSize = 13.sp) }
+                }
+            } else {
                 CartaoAjuste(
                     titulo = "Ajustar com a IA",
-                    dica = "Diz só o que mudar — o resto do mundo fica como está.",
+                    dica = "Diz só o que mudar. O resto do mundo fica como está.",
                     exemplo = "Ex.: muda a cidade pra Curitiba e adiciona uma colega de quarto",
                     podeDesfazer = antesDoAjuste != null,
                     onDesfazer = {
@@ -435,109 +443,97 @@ internal fun EditorMundo(id: String?, onBack: () -> Unit, onSalvo: (String) -> U
                     )
                 }
             }
-            Campo("Nome do mundo", titulo, { titulo = it }, "Ex.: Rua Augusta, 2026")
-            Campo(
-                "Premissa",
-                premissa,
-                { premissa = it },
-                "Cenário, época, tom, regras, lugares, quem vive ali, o que está acontecendo",
-                linhas = 7,
-            )
-            Campo("Quem é você aqui", voce, { voce = it }, "Seu personagem: nome, idade, o que faz, situação", linhas = 3)
-            Campo("Abertura (opcional)", abertura, { abertura = it }, "A primeira cena. Vazio = o narrador cria", linhas = 4)
-            if (existente != null) {
-                Cartao(onClick = { onCriarPersonagem(existente.id) }) {
-                    Text("Criar personagem para este mundo", color = OrbitTokens.textHiN, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                    Text(
-                        "Conversa com a IA já sabendo do mundo e da história; ele entra aqui ao salvar.",
-                        color = OrbitTokens.textMidN,
-                        fontSize = 13.sp,
-                    )
-                }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                TituloSecao("O mundo")
+                Campo("Nome", titulo, { titulo = it }, "Ex.: Rua Augusta, 2026")
+                Campo(
+                    "Premissa",
+                    premissa,
+                    { premissa = it },
+                    "Cenário, época, tom, regras, lugares, quem vive ali, o que está acontecendo",
+                    linhas = 6,
+                )
             }
-            if (biblioteca.isNotEmpty()) {
-                TituloSecao("Personagens seus que vivem aqui")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    biblioteca.forEach { p ->
-                        val marcado = p.id in elenco
-                        val forma = RoundedCornerShape(99.dp)
-                        Text(
-                            p.nome.ifBlank { "Personagem" },
-                            color = if (marcado) Color(0xFF111112) else OrbitTokens.textHiN,
-                            fontSize = 13.sp,
-                            modifier = Modifier
-                                .clip(forma)
-                                .then(if (marcado) Modifier.background(Perola) else Modifier.border(1.dp, OrbitTokens.graphiteHair, forma))
-                                .orbitPressable(onClick = { elenco = if (marcado) elenco - p.id else elenco + p.id })
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
-                        )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                TituloSecao("Você")
+                Campo("Quem é você aqui", voce, { voce = it }, "Seu personagem: nome, idade, o que faz, situação", linhas = 3)
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                TituloSecao("Começo")
+                Campo("Abertura (opcional)", abertura, { abertura = it }, "A primeira cena. Vazio = o narrador cria", linhas = 3)
+            }
+            if (biblioteca.isNotEmpty() || existente != null) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TituloSecao("Quem vive aqui")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        biblioteca.forEach { p ->
+                            val marcado = p.id in elenco
+                            val forma = RoundedCornerShape(99.dp)
+                            Row(
+                                Modifier
+                                    .clip(forma)
+                                    .then(if (marcado) Modifier.background(Perola) else Modifier.border(1.dp, OrbitTokens.graphiteHair, forma))
+                                    .orbitPressable(onClick = { elenco = if (marcado) elenco - p.id else elenco + p.id })
+                                    .padding(start = 4.dp, end = 14.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                MonogramaPersonagem(p.nome, tamanho = 26, cor = corDoNome(p.nome))
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    p.nome.ifBlank { "Personagem" },
+                                    color = if (marcado) Color(0xFF111112) else OrbitTokens.textHiN,
+                                    fontSize = 13.sp,
+                                )
+                            }
+                        }
+                        if (existente != null) {
+                            Row(
+                                Modifier
+                                    .bordaTracejada(99.dp)
+                                    .clip(RoundedCornerShape(99.dp))
+                                    .orbitPressable(onClick = { onCriarPersonagem(existente.id) })
+                                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, tint = Perola, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Criar personagem", color = Perola, fontSize = 13.sp)
+                            }
+                        }
                     }
-                }
-                Text(
-                    "O narrador traz eles pra história quando fizer sentido. O resto do povo ele inventa.",
-                    color = OrbitTokens.textLowN,
-                    fontSize = 12.sp,
-                )
-            }
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(OrbitTokens.graphiteSurf)
-                    .border(1.dp, OrbitTokens.graphiteHair, RoundedCornerShape(18.dp))
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("Modo jogo", color = OrbitTokens.textHiN, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                     Text(
-                        "Lugar, hora, dinheiro, energia, inventário, relações, objetivos, dado nas ações arriscadas e sugestões de jogada.",
-                        color = OrbitTokens.textMidN,
-                        fontSize = 13.sp,
+                        "Marcados entram na história quando fizer sentido. O resto do povo o narrador inventa.",
+                        color = OrbitTokens.textLowN,
+                        fontSize = 12.sp,
                     )
                 }
-                Spacer(Modifier.width(12.dp))
-                androidx.compose.material3.Switch(
-                    checked = jogo,
-                    onCheckedChange = { jogo = it },
-                    colors = androidx.compose.material3.SwitchDefaults.colors(
-                        checkedThumbColor = Color(0xFF111112),
-                        checkedTrackColor = Perola,
-                        uncheckedThumbColor = OrbitTokens.textMidN,
-                        uncheckedTrackColor = OrbitTokens.graphiteRaised,
-                        uncheckedBorderColor = OrbitTokens.graphiteHair,
-                    ),
-                )
             }
-            if (jogo) {
-                LinhaSwitch(
-                    titulo = "Modo justo",
-                    dica = if (justo) {
-                        "Você só tem o que está no jogo. Dinheiro, casa e coisas se conquistam jogando: trabalhando, comprando, convencendo."
-                    } else {
-                        "Desligado: o que você declarar sobre seu personagem (dinheiro, posses, habilidades) vale na hora."
-                    },
-                    marcado = justo,
-                    onMudar = { justo = it },
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                TituloSecao("Regras")
+                CartaoGrupo {
+                    LinhaRegra(
+                        "Modo jogo",
+                        "Hora, dinheiro, energia, inventário, relações, objetivos, dado e sugestões de jogada.",
+                        jogo,
+                    ) { jogo = it }
+                    if (jogo) {
+                        FioGrupo()
+                        LinhaRegra(
+                            "Modo justo",
+                            if (justo) "Dinheiro, casa e coisas só se conquistam jogando." else "O que você declarar sobre seu personagem vale na hora.",
+                            justo,
+                            recuo = true,
+                        ) { justo = it }
+                    }
+                    FioGrupo()
+                    LinhaRegra(
+                        "Conteúdo adulto (+18)",
+                        if (adulto) "Cenas íntimas entre adultos narradas por completo. Todos maiores de idade." else "Cenas íntimas ficam a critério do modelo (costumam cortar).",
+                        adulto,
+                    ) { adulto = it }
+                }
             }
-            LinhaSwitch(
-                titulo = "Conteúdo adulto (+18)",
-                dica = if (adulto) {
-                    "Cenas íntimas entre adultos são narradas por completo, sem cortar. Todos os personagens são maiores de idade."
-                } else {
-                    "Desligado: cenas íntimas ficam a critério do modelo (costumam cortar)."
-                },
-                marcado = adulto,
-                onMudar = { adulto = it },
-            )
-            BotaoPilula("Salvar", cheio = true) {
-                if (titulo.isBlank() && premissa.isBlank()) return@BotaoPilula
-                onSalvo(MundoRepository.salvarMundo(id, titulo, premissa, voce, abertura, elenco.toList(), jogo, justo, adulto))
-            }
-            if (existente != null) {
-                BotaoPilula("Apagar mundo", cheio = false) { confirmarApagar = true }
-            }
+            if (existente != null) TextoApagar("Apagar mundo") { confirmarApagar = true }
         }
     }
     if (confirmarApagar && existente != null) {
@@ -1142,20 +1138,35 @@ private fun Narracao(mundoId: String, texto: String, onLongClick: () -> Unit) {
 
 // ───────────── Memória do mundo ─────────────
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun MemoriaMundoTela(id: String, onBack: () -> Unit) {
     val memorias by MundoRepository.memorias.collectAsState()
     val lembrando by MundoRepository.lembrando.collectAsState()
     val erro by MundoRepository.erro.collectAsState()
+    val sessoes by MundoRepository.sessoes.collectAsState()
     val mem = memorias[id] ?: MundoRepository.Memoria()
     val ocupado = id in lembrando
-    var resumo by remember(mem) { mutableStateOf(mem.resumo) }
-    var local by remember(mem) { mutableStateOf(mem.local) }
-    var fatos by remember(mem) { mutableStateOf(mem.fatos.joinToString("\n")) }
-    var gente by remember(mem) { mutableStateOf(mem.personagens.joinToString("\n")) }
-    var ganchos by remember(mem) { mutableStateOf(mem.ganchos.joinToString("\n")) }
+    var aba by remember { mutableStateOf(0) }
     var aviso by remember { mutableStateOf("") }
+    // Edição: (título, texto inicial, dica, linhas, salvar, apagar?)
+    var editando by remember { mutableStateOf<EdicaoMemoria?>(null) }
     BackHandler(onBack = onBack)
+    val salvar: (MundoRepository.Memoria) -> Unit = { MundoRepository.salvarMemoria(id, it) }
+    fun editarItem(titulo: String, lista: List<String>, i: Int?, dica: String, mudar: (List<String>) -> MundoRepository.Memoria) {
+        editando = EdicaoMemoria(
+            titulo = titulo,
+            inicial = i?.let { lista.getOrNull(it) }.orEmpty(),
+            dica = dica,
+            linhas = 3,
+            onSalvar = { t ->
+                val nova = if (i == null) lista + t else lista.mapIndexed { n, v -> if (n == i) t else v }
+                salvar(mudar(nova))
+            },
+            onApagar = i?.let { { salvar(mudar(lista.filterIndexed { n, _ -> n != it })) } },
+        )
+    }
+    val desde = (sessoes[id].orEmpty().size - mem.lembradas).coerceAtLeast(0)
 
     Column(
         Modifier
@@ -1163,75 +1174,281 @@ internal fun MemoriaMundoTela(id: String, onBack: () -> Unit) {
             .imePadding()
             .verticalScroll(rememberScrollState()),
     ) {
-        Cabecalho("Memória do mundo", if (ocupado) "Atualizando…" else null, onBack)
-        Column(
-            Modifier.padding(horizontal = OrbitMetrics.pagePadding, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+        Cabecalho(
+            "Memória",
+            when {
+                ocupado -> "Atualizando…"
+                mem.lembradas == 0 -> "Ainda não atualizou"
+                desde == 0 -> "Em dia com a história"
+                else -> "Atualizada há $desde trecho" + if (desde > 1) "s" else ""
+            },
+            onBack,
         ) {
-            Text(
-                "Atualiza sozinha a cada 8 trechos e vai em toda narração. Corrija o que estiver errado. Uma linha por item.",
-                color = OrbitTokens.textLowN,
-                fontSize = 12.sp,
-                lineHeight = 17.sp,
-            )
-            Campo("Onde você está agora", local, { local = it }, "Lugar, hora, com quem", linhas = 2)
-            Campo("O que aconteceu até aqui", resumo, { resumo = it }, "Ainda vazio", linhas = 5)
-            Campo("Fatos que não podem se perder", fatos, { fatos = it }, "Um por linha", linhas = 5)
-            Campo("Gente que você conhece", gente, { gente = it }, "Nome — quem é e como está com você", linhas = 5)
-            Campo("Fios soltos do narrador", ganchos, { ganchos = it }, "Planos, mistérios, coisas pendentes", linhas = 3)
-            BotaoPilula("Salvar", cheio = true) {
-                MundoRepository.salvarMemoria(
-                    id,
-                    MundoRepository.Memoria(resumo, local, fatos.lines(), gente.lines(), ganchos.lines()),
-                )
-                aviso = "Salvo."
-            }
-            BotaoPilula(if (ocupado) "Atualizando…" else "Atualizar com a sessão agora", cheio = false) {
+            ChipIcone(Icons.Rounded.Refresh, if (ocupado) "Lendo…" else "Atualizar") {
                 if (!ocupado) {
                     MundoRepository.atualizarMemoria(id)
                     aviso = "Lendo a sessão…"
                 }
             }
-            // Memória de longo prazo (busca): o que o mundo guarda e o botão de reorganizar.
-            val versao by com.ethan.orbitlab.data.roleplay.Lembrancas.versao.collectAsState()
-            val reconstruindo by MundoRepository.reconstruindoMemoria.collectAsState()
-            val pessoas by MundoRepository.pessoas.collectAsState()
-            val guardadas = remember(versao, id) { com.ethan.orbitlab.data.roleplay.Lembrancas.de(id) }
-            val reorganizando = id in reconstruindo
-            var confirmar by remember { mutableStateOf(false) }
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                TituloSecao("Memória de longo prazo")
-                Text(
-                    "${guardadas.count { it.tipo == "cena" }} lembranças de cenas · ${guardadas.count { it.tipo == "celular" }} do celular · " +
-                        "${mem.capitulos.size} capítulos · ${pessoas[id].orEmpty().size} pessoas com ficha",
-                    color = OrbitTokens.textMidN, fontSize = 13.sp,
-                )
-                Text(
-                    "A cada turno, o narrador e os personagens buscam aqui só o que tem a ver com o momento. Se começarem a " +
-                        "esquecer coisas, reorganize: a história é relida do começo, sem perder nada do mundo.",
-                    color = OrbitTokens.textLowN, fontSize = 12.sp, lineHeight = 17.sp,
-                )
-            }
-            BotaoPilula(
-                when {
-                    reorganizando -> "Relendo a história…"
-                    confirmar -> "Toque de novo pra confirmar"
-                    else -> "Reorganizar memória da história"
-                },
-                cheio = false,
-            ) {
-                if (reorganizando) return@BotaoPilula
-                if (!confirmar) {
-                    confirmar = true
-                } else {
-                    confirmar = false
-                    MundoRepository.reconstruirMemoria(id)
-                    aviso = "Relendo a história do começo. Pode continuar jogando; leva uns minutos."
+            Spacer(Modifier.width(8.dp))
+        }
+        Column(
+            Modifier.padding(start = OrbitMetrics.pagePadding, end = OrbitMetrics.pagePadding, top = 8.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            AbasPilula(listOf("Agora", "História", "Gente", "Arquivo"), aba) { aba = it }
+            when (aba) {
+                0 -> {
+                    CartaoMemoria("Onde você está", mem.local, "Ainda não se sabe", onEditar = {
+                        editando = EdicaoMemoria("Onde você está", mem.local, "Lugar, hora, com quem", 2, { salvar(mem.copy(local = it)) }, null)
+                    })
+                    ListaMemoria(
+                        titulo = "Fatos que não podem se perder",
+                        itens = mem.fatos,
+                        vazio = "Nenhum fato guardado ainda.",
+                        onItem = { i -> editarItem("Fato", mem.fatos, i, "Um fato") { mem.copy(fatos = it) } },
+                        onAdicionar = { editarItem("Novo fato", mem.fatos, null, "Ex.: Você deve 2.000 a Derek") { mem.copy(fatos = it) } },
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.weight(1f)) { TituloSecao("Fios soltos do narrador") }
+                            TextoAdicionar { editarItem("Novo fio solto", mem.ganchos, null, "Plano, mistério, coisa pendente") { mem.copy(ganchos = it) } }
+                        }
+                        if (mem.ganchos.isEmpty()) {
+                            Text("Nada pendente por enquanto.", color = OrbitTokens.textLowN, fontSize = 13.sp)
+                        } else {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                mem.ganchos.forEachIndexed { i, g ->
+                                    val forma = RoundedCornerShape(99.dp)
+                                    Text(
+                                        g,
+                                        color = OrbitTokens.textHiN,
+                                        fontSize = 13.sp,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .clip(forma)
+                                            .border(1.dp, OrbitTokens.graphiteHair, forma)
+                                            .orbitPressable(onClick = { editarItem("Fio solto", mem.ganchos, i, "Plano, mistério, coisa pendente") { mem.copy(ganchos = it) } })
+                                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Text("Toque num item pra editar ou apagar. Isto vai em toda narração.", color = OrbitTokens.textLowN, fontSize = 12.sp)
                 }
+                1 -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        TituloSecao("O que aconteceu até aqui")
+                        CampoLeitura("", mem.resumo, "Ainda vazio. Atualiza sozinho a cada 8 trechos.", linhasMax = 14) {
+                            editando = EdicaoMemoria("O que aconteceu", mem.resumo, "Resumo da história", 8, { salvar(mem.copy(resumo = it)) }, null)
+                        }
+                    }
+                    if (mem.capitulos.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            TituloSecao("Capítulos")
+                            mem.capitulos.asReversed().forEachIndexed { n, c ->
+                                CampoLeitura("Capítulo ${mem.capitulos.size - n}", c, "", linhasMax = 3) {}
+                            }
+                        }
+                    }
+                }
+                2 -> {
+                    ListaMemoria(
+                        titulo = "Gente que você conhece",
+                        itens = mem.personagens,
+                        vazio = "Ninguém guardado ainda.",
+                        comRosto = id,
+                        onItem = { i -> editarItem("Pessoa", mem.personagens, i, "Nome — quem é e como está com você") { mem.copy(personagens = it) } },
+                        onAdicionar = { editarItem("Nova pessoa", mem.personagens, null, "Nome — quem é e como está com você") { mem.copy(personagens = it) } },
+                    )
+                }
+                else -> ArquivoMemoria(id, mem)
             }
-            if (erro != null) Text(erro.orEmpty(), color = Color(0xFFE8968A), fontSize = 13.sp)
+            if (erro != null) Text(erro.orEmpty(), color = VermelhoSuave, fontSize = 13.sp)
             if (aviso.isNotBlank() && erro == null) Text(aviso, color = OrbitTokens.textMidN, fontSize = 13.sp)
         }
+    }
+    editando?.let { e ->
+        DialogoEditarTexto(
+            titulo = e.titulo,
+            inicial = e.inicial,
+            dica = e.dica,
+            linhas = e.linhas,
+            onSalvar = { t -> if (t.isNotBlank() || e.onApagar == null) e.onSalvar(t.trim()) else e.onApagar.invoke() },
+            onApagar = e.onApagar,
+            onFechar = { editando = null },
+        )
+    }
+}
+
+private class EdicaoMemoria(
+    val titulo: String,
+    val inicial: String,
+    val dica: String,
+    val linhas: Int,
+    val onSalvar: (String) -> Unit,
+    val onApagar: (() -> Unit)?,
+)
+
+@Composable
+private fun TextoAdicionar(onClick: () -> Unit) {
+    Text(
+        "+ Adicionar",
+        color = Perola,
+        fontSize = 13.sp,
+        modifier = Modifier
+            .clip(RoundedCornerShape(99.dp))
+            .orbitPressable(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+    )
+}
+
+@Composable
+private fun CartaoMemoria(titulo: String, texto: String, vazio: String, onEditar: () -> Unit) {
+    val forma = RoundedCornerShape(18.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(forma)
+            .background(OrbitTokens.graphiteSurf)
+            .border(1.dp, OrbitTokens.graphiteHair, forma)
+            .orbitPressable(onClick = onEditar)
+            .padding(16.dp),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            TituloSecao(titulo)
+            Text(
+                texto.ifBlank { vazio },
+                color = if (texto.isBlank()) OrbitTokens.textLowN else OrbitTokens.textHiN,
+                fontSize = 15.sp,
+                lineHeight = 22.sp,
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        BotaoLapis(onEditar)
+    }
+}
+
+/** Lista de itens da memória: um por linha, toque edita. [comRosto] = id do mundo pra mostrar o rosto da pessoa. */
+@Composable
+private fun ListaMemoria(
+    titulo: String,
+    itens: List<String>,
+    vazio: String,
+    comRosto: String? = null,
+    onItem: (Int) -> Unit,
+    onAdicionar: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { TituloSecao(titulo) }
+            TextoAdicionar(onAdicionar)
+        }
+        if (itens.isEmpty()) {
+            Text(vazio, color = OrbitTokens.textLowN, fontSize = 13.sp)
+        } else {
+            CartaoGrupo {
+                itens.forEachIndexed { i, t ->
+                    if (i > 0) FioGrupo()
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .orbitPressable(onClick = { onItem(i) })
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = if (comRosto != null) Alignment.Top else Alignment.CenterVertically,
+                    ) {
+                        if (comRosto != null) {
+                            val nome = t.substringBefore(" — ").substringBefore(" - ").substringBefore(":").trim()
+                            RostoPessoa(comRosto, nome, tamanho = 32)
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(nome, color = OrbitTokens.textHiN, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                val resto = t.removePrefix(nome).trimStart(' ', '—', '-', ':').trim()
+                                if (resto.isNotBlank()) Text(resto, color = OrbitTokens.textMidN, fontSize = 13.sp, lineHeight = 18.sp)
+                            }
+                        } else {
+                            Box(Modifier.size(6.dp).clip(CircleShape).background(Perola))
+                            Spacer(Modifier.width(12.dp))
+                            Text(t, color = OrbitTokens.textHiN, fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Aba «Arquivo»: memória de longo prazo (busca) e o botão de reorganizar. */
+@Composable
+private fun ArquivoMemoria(id: String, mem: MundoRepository.Memoria) {
+    val versao by com.ethan.orbitlab.data.roleplay.Lembrancas.versao.collectAsState()
+    val reconstruindo by MundoRepository.reconstruindoMemoria.collectAsState()
+    val pessoas by MundoRepository.pessoas.collectAsState()
+    val guardadas = remember(versao, id) { com.ethan.orbitlab.data.roleplay.Lembrancas.de(id) }
+    val reorganizando = id in reconstruindo
+    var confirmar by remember { mutableStateOf(false) }
+    var aviso by remember { mutableStateOf("") }
+    val numeros = listOf(
+        guardadas.count { it.tipo == "cena" } to "lembranças de cenas",
+        guardadas.count { it.tipo == "celular" } to "do celular",
+        mem.capitulos.size to "capítulos",
+        pessoas[id].orEmpty().size to "pessoas com ficha",
+    )
+    numeros.chunked(2).forEach { par ->
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            par.forEach { (n, rotulo) ->
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(OrbitTokens.graphiteSurf)
+                        .border(1.dp, OrbitTokens.graphiteHair, RoundedCornerShape(18.dp))
+                        .padding(14.dp),
+                ) {
+                    Text("$n", color = OrbitTokens.textHiN, fontSize = 26.sp, fontWeight = FontWeight.Light)
+                    Text(rotulo, color = OrbitTokens.textMidN, fontSize = 12.5.sp)
+                }
+            }
+        }
+    }
+    Cartao(onClick = {}) {
+        Text("Como funciona", color = OrbitTokens.textHiN, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Text(
+            "A cada turno, o narrador e os personagens buscam aqui só o que tem a ver com o momento.",
+            color = OrbitTokens.textMidN,
+            fontSize = 13.sp,
+            lineHeight = 18.sp,
+        )
+    }
+    Cartao(onClick = {}) {
+        Text("Estão esquecendo coisas?", color = OrbitTokens.textHiN, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Text(
+            "Reorganizar relê a história do começo. Nada do mundo se perde e você pode continuar jogando.",
+            color = OrbitTokens.textMidN,
+            fontSize = 13.sp,
+            lineHeight = 18.sp,
+        )
+        Spacer(Modifier.height(8.dp))
+        BotaoPilula(
+            when {
+                reorganizando -> "Relendo a história…"
+                confirmar -> "Toque de novo pra confirmar"
+                else -> "Reorganizar memória"
+            },
+            cheio = confirmar,
+        ) {
+            if (reorganizando) return@BotaoPilula
+            if (!confirmar) {
+                confirmar = true
+            } else {
+                confirmar = false
+                MundoRepository.reconstruirMemoria(id)
+                aviso = "Relendo a história do começo. Leva uns minutos."
+            }
+        }
+        if (aviso.isNotBlank()) Text(aviso, color = OrbitTokens.textMidN, fontSize = 13.sp)
     }
 }
 
