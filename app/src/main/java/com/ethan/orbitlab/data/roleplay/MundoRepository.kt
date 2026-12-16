@@ -541,6 +541,7 @@ object MundoRepository {
                     capitulos = lista(o.optJSONArray("capitulos")),
                 )
             }
+            _celulares.value.keys.forEach { runCatching { repararContatosQuebrados(it) } }
         }
     }
 
@@ -989,20 +990,35 @@ object MundoRepository {
         }
     }
 
-    /** Nome de contato de verdade: tem letra (nada de «—» ou «-») e é curto. */
-    internal fun nomeDeContatoValido(nome: String): Boolean =
-        nome.length <= 40 && nome.any { it.isLetter() }
+    /**
+     * Nome de contato de verdade: começa com letra maiúscula, é curto e não é um pedaço de
+     * observação («sem redirecionamento)», «número direto», «—»).
+     */
+    internal fun nomeDeContatoValido(nome: String): Boolean {
+        val n = nome.trim()
+        if (n.length !in 2..40 || n.none { it.isLetter() }) return false
+        if (n.any { it in "()[]{}:" }) return false
+        if (!n.first().isUpperCase() && !n.first().isDigit()) return false
+        if (n.split(Regex("\\s+")).size > 5) return false
+        return true
+    }
 
-    /** «Derek, Isabella, —, Luna» numa linha só vira quatro nomes, sem o traço. */
+    /**
+     * «Derek, Isabella, —, Luna» numa linha só vira quatro nomes, sem o traço. O que está entre
+     * parênteses é observação («Marina (corretora, número direto)») e sai antes de separar.
+     */
     internal fun separarNomesDeContato(linha: String): List<String> =
-        linha.split(',', ';').map { it.substringBefore('(').trim().trim('*', '"', '-', '—', '–', ' ') }.filter { nomeDeContatoValido(it) }
+        linha.replace(Regex("\\([^)]*\\)?"), " ").replace(Regex("\\[[^]]*]?"), " ")
+            .split(',', ';').map { it.trim().trim('*', '"', '-', '—', '–', ' ', '.') }
+            .map { it.substringBefore(" — ").substringBefore(" - ").trim() }
+            .filter { nomeDeContatoValido(it) }
 
     /** Conserta agendas antigas: separa nomes grudados por vírgula e tira os que não têm letra. */
     private fun Celular.limparContatos(): Celular {
         val novos = contatos.flatMap { separarNomesDeContato(it) }
             .fold(emptyList<String>()) { acc, n -> if (acc.any { it.equals(n, ignoreCase = true) }) acc else acc + n }
         val novasFotos = mutableListOf<Foto>()
-        val conv = conversas.filter { (k, v) -> nomeDeContatoValido(k) && !(k.contains(',') && v.isEmpty()) }
+        val conv = conversas.filter { (k, v) -> v.isNotEmpty() || nomeDeContatoValido(k) }
             .mapValues { (contato, msgs) ->
                 msgs.map { m ->
                     val achado = if (!m.deMim && m.fotoId.isBlank()) FOTO_EM_TEXTO.matchEntire(m.texto.trim()) else null
@@ -1030,6 +1046,60 @@ object MundoRepository {
         val c = celular(mundoId)
         _celulares.update { it + (mundoId to c.copy(contatos = c.contatos.filterNot { it.equals(nome, ignoreCase = true) })) }
         gravar()
+    }
+
+    /** Muda o nome de um contato (junta com quem já tem esse nome): conversa, fotos de perfil e fatos vão junto. */
+    fun renomearContato(mundoId: String, de: String, para: String, esquecerRetrato: Boolean = false) {
+        val novo = para.trim().trim('*', '"')
+        if (novo.isBlank() || novo.equals(de, ignoreCase = true)) return
+        val c = celular(mundoId)
+        val alvo = (c.contatos + c.conversas.keys).firstOrNull { it.equals(novo, ignoreCase = true) } ?: novo
+        fun <T> moverChave(m: Map<String, T>, juntar: (T, T) -> T): Map<String, T> {
+            val k = m.keys.firstOrNull { it.equals(de, ignoreCase = true) } ?: return m
+            val v = m.getValue(k)
+            val r = m - k
+            return r + (alvo to (r[alvo]?.let { juntar(it, v) } ?: v))
+        }
+        val novoC = c.copy(
+            contatos = (c.contatos.map { if (it.equals(de, ignoreCase = true)) alvo else it } + alvo)
+                .fold(emptyList<String>()) { acc, n -> if (acc.any { it.equals(n, ignoreCase = true) } || !nomeDeContatoValido(n)) acc else acc + n },
+            conversas = moverChave(c.conversas) { a, b -> (a + b).sortedBy { c.conversas.values.flatten().indexOf(it) } },
+            naoLidas = moverChave(c.naoLidas) { a, b -> a + b },
+            fatosContato = moverChave(c.fatosContato) { a, b -> (a + b).distinct() },
+            retratos = if (esquecerRetrato) c.retratos.filterKeys { !it.equals(de, ignoreCase = true) } else moverChave(c.retratos) { a, _ -> a },
+            fotos = c.fotos.map { if (it.deQuem.equals(de, ignoreCase = true)) it.copy(deQuem = alvo) else it },
+        )
+        _celulares.update { it + (mundoId to novoC) }
+        gravar()
+    }
+
+    /**
+     * Agendas estragadas por versões antigas (contato salvo como «sem redirecionamento)» ou «número direto»):
+     * acha na narração a linha de contatos de onde veio o pedaço e recupera o nome de verdade.
+     */
+    private fun repararContatosQuebrados(mundoId: String) {
+        val c = celular(mundoId)
+        val quebrados = c.conversas.keys.filterNot { nomeDeContatoValido(it) }
+        if (quebrados.isEmpty()) return
+        val textos = _sessoes.value[mundoId].orEmpty().filter { ehNarracao(it) }.asReversed().map { it.texto }
+        quebrados.forEach { q ->
+            val pedaco = q.trim().trimEnd(')').trim()
+            if (pedaco.isBlank()) return@forEach
+            val nome = textos.asSequence().flatMap { it.lineSequence() }
+                .filter { it.contains(pedaco, ignoreCase = true) && it.contains('(') }
+                .mapNotNull { linha ->
+                    val i = linha.indexOf(pedaco, ignoreCase = true)
+                    val abre = linha.lastIndexOf('(', i)
+                    if (abre < 0) return@mapNotNull null
+                    linha.substring(0, abre).split(',', ';', ':').lastOrNull()?.trim()?.trim('*', '"', '-', '—', '–', ' ', '.')
+                        ?.takeIf { nomeDeContatoValido(it) }
+                }.firstOrNull()
+            if (nome != null) {
+                // A foto de perfil antiga foi gerada com a descrição errada (de outra pessoa): sai.
+                renomearContato(mundoId, q, nome, esquecerRetrato = true)
+                salvarContato(mundoId, nome)
+            }
+        }
     }
 
     fun marcarLidas(mundoId: String, contato: String) {
@@ -1860,7 +1930,9 @@ object MundoRepository {
         val p = RoleplayRepository.personagens.value.firstOrNull {
             it.id in mundo.elenco && it.nome.substringBefore(' ').equals(primeiro, ignoreCase = true)
         }
-        val mem = _memorias.value[mundo.id]?.personagens.orEmpty().firstOrNull { it.contains(primeiro, ignoreCase = true) }
+        val mem = _memorias.value[mundo.id]?.personagens.orEmpty().firstOrNull {
+            primeiro.length >= 2 && Regex("(?i)(?<![\\p{L}])" + Regex.escape(primeiro) + "(?![\\p{L}])").containsMatchIn(it.substringBefore(" — "))
+        }
         return listOfNotNull(p?.persona?.take(500), mem).joinToString(" ")
     }
 
@@ -2025,17 +2097,20 @@ object MundoRepository {
     fun perfil(mundoId: String, nome: String): Perfil {
         val mundo = _mundos.value.firstOrNull { it.id == mundoId }
         val primeiro = nome.split(' ').first()
+        // Palavra inteira: «sem» não pode achar «sem rascunho» na ficha de outra pessoa.
+        val ehEla = Regex("(?i)(?<![\\p{L}])" + Regex.escape(primeiro) + "(?![\\p{L}])")
+        val nomeOk = nomeDeContatoValido(nome) && primeiro.length >= 2
         val p = RoleplayRepository.personagens.value.firstOrNull {
             mundo != null && it.id in mundo.elenco && it.nome.split(' ').first().equals(primeiro, ignoreCase = true)
         }
         val mem = _memorias.value[mundoId]
-        val linha = mem?.personagens.orEmpty().firstOrNull { it.contains(primeiro, ignoreCase = true) }
-        val rel = _estados.value[mundoId]?.relacoes.orEmpty().firstOrNull { it.contains(primeiro, ignoreCase = true) }
+        val linha = mem?.personagens.orEmpty().firstOrNull { nomeOk && ehEla.containsMatchIn(it.substringBefore(" — ")) }
+        val rel = _estados.value[mundoId]?.relacoes.orEmpty().firstOrNull { nomeOk && ehEla.containsMatchIn(it) }
         val m = rel?.let { Regex("^(.+?)\\s*[:—–-]?\\s*(\\d{1,3})\\b\\s*[:—–-]?\\s*(.*)$").find(it.trim()) }
         val sobre = linha?.substringAfter(" — ", linha)?.trim()
             ?: p?.persona?.let { RoleplayRepository.primeiraFrase(it) ?: it.take(240) }.orEmpty()
-        val d = pessoa(mundoId, nome)
-        val fatos = ((d?.fatos.orEmpty().reversed()) + fatosDe(mundoId, nome) + mem?.fatos.orEmpty().filter { it.contains(primeiro, ignoreCase = true) })
+        val d = if (nomeOk) pessoa(mundoId, nome) else null
+        val fatos = ((d?.fatos.orEmpty().reversed()) + fatosDe(mundoId, nome) + mem?.fatos.orEmpty().filter { nomeOk && ehEla.containsMatchIn(it) })
             .distinctBy { it.lowercase() }.take(12)
         return Perfil(
             nome, d?.quem?.ifBlank { null } ?: sobre, m?.groupValues?.get(2)?.toIntOrNull(),
@@ -3685,7 +3760,7 @@ object MundoRepository {
                 append("mas palavra comum não: prédio, não building; bicicleta, não bicycle; dizendo, não saying.")
                 append("\n\nFormato do bloco (sempre no fim, depois da narração):")
                 append("\n<estado>\nlocal: lugar exato\nhora: dia da semana e hora (ex.: terça, 14:52)")
-                append("\nclima: tempo e temperatura\ndinheiro: valores exatos com números, ex.: R$ 1.250,00 (Conta principal); R$ 40,00 (Carteira); se já existe saldo, copie o do estado\nmovimentos: -38,00 o que foi; +100,00 o que foi (ou -)\nfotos: o que aparece na foto (ou -)\ncontatos: quem trocou número neste turno (ou -)\nenergia: 0-100")
+                append("\nclima: tempo e temperatura\ndinheiro: valores exatos com números, ex.: R$ 1.250,00 (Conta principal); R$ 40,00 (Carteira); se já existe saldo, copie o do estado\nmovimentos: -38,00 o que foi; +100,00 o que foi (ou -)\nfotos: o que aparece na foto (ou -)\ncontatos: SÓ o nome de quem trocou número neste turno, separados por ; e sem observação entre parênteses, ex.: Marina Duarte; Derek (ou -)\nenergia: 0-100")
                 append("\nhumor: uma palavra ou duas\ninventario: item; item; item")
                 append("\nrelacoes: Nome 0-100 como está; Nome 0-100 como está (pode passar de 100 só quando o vínculo foi além do máximo: confiança total, inseparáveis; nunca é erro)")
                 append("\nobjetivos: no máximo 5 ativos, o mais urgente primeiro; tire os concluídos ou esquecidos\nteste: Habilidade — N/20 — resultado (ou -)")

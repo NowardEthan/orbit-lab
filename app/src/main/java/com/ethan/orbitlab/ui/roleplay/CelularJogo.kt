@@ -311,6 +311,7 @@ internal fun CelularJogo(
                                 onMensagem = { tela = TelaCel.Conversa(t.nome) },
                                 onPix = { tela = TelaCel.Pix(t.nome) },
                                 onEmail = { tela = TelaCel.Escrever(t.nome) },
+                                onRenomeado = { tela = TelaCel.Perfil(it) },
                             )
                             TelaCel.Emails -> AppEmails(celular, onVoltar = voltar, onLer = { tela = TelaCel.LerEmail(it) }, onEscrever = { tela = TelaCel.Escrever() })
                             is TelaCel.LerEmail -> AppLerEmail(mundoId, celular.emails.firstOrNull { it.id == t.id }, onVoltar = voltar) { para, assunto ->
@@ -1468,8 +1469,36 @@ private fun AppPerfil(
     onMensagem: () -> Unit,
     onPix: () -> Unit,
     onEmail: () -> Unit,
+    onRenomeado: (String) -> Unit,
 ) {
     val p = remember(nome) { MundoRepository.perfil(mundoId, nome) }
+    var renomeando by remember { mutableStateOf(false) }
+    var novoNome by remember(nome) { mutableStateOf(nome) }
+    if (renomeando) {
+        AlertDialog(
+            onDismissRequest = { renomeando = false },
+            containerColor = OrbitTokens.graphiteRaised,
+            title = { Text("Nome do contato", color = OrbitTokens.textHiN) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("A conversa e as fotos vão junto. Se já existir alguém com esse nome, as conversas se juntam.", color = OrbitTokens.textMidN, fontSize = 13.sp)
+                    CampoLinha("Nome", novoNome) { novoNome = it }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = MundoRepository.nomeDeContatoValido(novoNome.trim()),
+                    onClick = {
+                        val n = novoNome.trim()
+                        MundoRepository.renomearContato(mundoId, nome, n)
+                        renomeando = false
+                        onRenomeado(n)
+                    },
+                ) { Text("Salvar", color = VerdeMsg) }
+            },
+            dismissButton = { TextButton(onClick = { renomeando = false }) { Text("Cancelar", color = OrbitTokens.textMidN) } },
+        )
+    }
     val fotos = celular.fotos.filter { it.deQuem.equals(nome, ignoreCase = true) }
     Column(Modifier.fillMaxSize()) {
         TopoApp("", onVoltar)
@@ -1479,7 +1508,12 @@ private fun AppPerfil(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             AvatarContato(nome, 110)
-            Text(nome, color = OrbitTokens.textHiN, fontSize = 24.sp, fontFamily = FontFamily.Serif)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(nome, color = OrbitTokens.textHiN, fontSize = 24.sp, fontFamily = FontFamily.Serif)
+                IconButton(onClick = { novoNome = nome; renomeando = true }) {
+                    Icon(Icons.Rounded.Edit, contentDescription = "Editar nome", tint = OrbitTokens.textMidN, modifier = Modifier.size(18.dp))
+                }
+            }
             val modeloImagem by PrefsRepository.roleplayModeloImagem.collectAsState()
             val gerando by MundoRepository.gerandoFotos.collectAsState()
             if (modeloImagem.isNotBlank()) {
