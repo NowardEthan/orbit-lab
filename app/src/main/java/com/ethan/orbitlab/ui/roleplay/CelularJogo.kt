@@ -54,6 +54,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -113,6 +115,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Done
+import androidx.compose.material.icons.rounded.Umbrella
+import androidx.compose.material.icons.rounded.AcUnit
+import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -148,21 +161,48 @@ private sealed interface TelaCel {
     data object Mapa : TelaCel
     data object Galeria : TelaCel
     data class VerFoto(val id: String) : TelaCel
+    data object Camera : TelaCel
     data object Ajustes : TelaCel
 }
 
 private val Coral = Color(0xFFE8968A)
 private val TintaEscura = Color(0xFF111112)
 
-/** Papéis de parede: nome e degradê. */
+/** Cor de destaque de cada app, sobre o fundo grafite. */
+private val VerdeMsg = Color(0xFF4CC98A)
+private val BolhaMinha = Color(0xFF1F4D36)
+private val CitacaoMinha = Color(0xFF7FE0AE)
+private val AzulVisto = Color(0xFF6FB8FF)
+private val AzulEmail = Color(0xFF6FA2EE)
+private val LilasBanco = Color(0xFFB9A6FF)
+private val VermelhoAgenda = Color(0xFFFF8A7A)
+private val AmareloNotas = Color(0xFFF4D46B)
+private val CampoCel = Color(0xFF1E2024)
+private val BarraCel = Color(0xFF16171A)
+
+/** Papel de parede: um fundo escuro com dois brilhos suaves. */
+private data class Papel(val nome: String, val base: Color, val brilho1: Color, val brilho2: Color)
+
 private val PAPEIS = listOf(
-    "Grafite" to listOf(Color(0xFF1C1E24), Color(0xFF0B0C0F)),
-    "Noite" to listOf(Color(0xFF1C2747), Color(0xFF0A0C15)),
-    "Âmbar" to listOf(Color(0xFF3B2B1B), Color(0xFF0F0C0A)),
-    "Musgo" to listOf(Color(0xFF1F3128), Color(0xFF0A0F0C)),
-    "Vinho" to listOf(Color(0xFF3A1B2C), Color(0xFF0E0A0D)),
-    "Aurora" to listOf(Color(0xFF2B2050), Color(0xFF10363A)),
+    Papel("Grafite", Color(0xFF0E0F12), Color(0xFF2E323B), Color(0xFF1B1D22)),
+    Papel("Noite", Color(0xFF0E1020), Color(0xFF3A3F78), Color(0xFF1D4B57)),
+    Papel("Âmbar", Color(0xFF100C09), Color(0xFF5E3D1F), Color(0xFF2B1D12)),
+    Papel("Musgo", Color(0xFF0A0F0C), Color(0xFF2E4A3A), Color(0xFF1B3A40)),
+    Papel("Vinho", Color(0xFF0E0A0D), Color(0xFF5A2440), Color(0xFF2B1B3A)),
+    Papel("Aurora", Color(0xFF0D0B1C), Color(0xFF4A3590), Color(0xFF1A5A5A)),
 )
+
+private fun Modifier.papelDeParede(p: Papel) = this.drawBehind {
+    drawRect(p.base)
+    drawRect(Brush.radialGradient(listOf(p.brilho1, Color.Transparent), center = Offset(size.width * 0.85f, size.height * 0.08f), radius = size.width * 1.15f))
+    drawRect(Brush.radialGradient(listOf(p.brilho2, Color.Transparent), center = Offset(0f, size.height * 0.72f), radius = size.width * 0.95f))
+}
+
+/** Cartão de vidro da tela inicial (widgets e dock). */
+private fun Modifier.vidro(raio: Int = 24) = this
+    .clip(RoundedCornerShape(raio.dp))
+    .background(Color.White.copy(alpha = 0.08f))
+    .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(raio.dp))
 
 /** Um app: nome, ícone, cor do ícone (quando colorido) e a tela. */
 private data class App(val nome: String, val icone: ImageVector, val cores: List<Color>, val tela: TelaCel)
@@ -176,7 +216,15 @@ private val APPS = listOf(
     App("Agenda", Icons.Rounded.CalendarMonth, listOf(Color(0xFFE07A6A), Color(0xFFA9423A)), TelaCel.Agenda),
     App("Notas", Icons.Rounded.EditNote, listOf(Color(0xFFE8C25A), Color(0xFFB58A26)), TelaCel.Notas),
     App("Mapa", Icons.Rounded.Map, listOf(Color(0xFF52B5A6), Color(0xFF2A7A70)), TelaCel.Mapa),
-    App("Ajustes", Icons.Rounded.Settings, listOf(Color(0xFF7A7F88), Color(0xFF474B52)), TelaCel.Ajustes),
+    App("Ajustes", Icons.Rounded.Settings, listOf(Color(0xFF8A8F98), Color(0xFF3F434A)), TelaCel.Ajustes),
+)
+
+/** Apps fixos na barra de baixo; o resto fica na grade. */
+private val DOCK = listOf(
+    APPS[0],
+    APPS[1],
+    APPS[4],
+    App("Câmera", Icons.Rounded.PhotoCamera, listOf(Color(0xFF3A3D44), Color(0xFF1D1F24)), TelaCel.Camera),
 )
 
 /**
@@ -239,8 +287,8 @@ internal fun CelularJogo(
                         label = "celular",
                     ) { t ->
                         when (t) {
-                            TelaCel.Inicio -> InicioCelular(estado, celular) { tela = it }
-                            TelaCel.Mensagens -> AppMensagens(celular, contatos, onVoltar = voltar) { tela = TelaCel.Conversa(it) }
+                            TelaCel.Inicio -> InicioCelular(mundoId, estado, celular) { tela = it }
+                            TelaCel.Mensagens -> AppMensagens(mundoId, celular, contatos, onVoltar = voltar) { tela = TelaCel.Conversa(it) }
                             is TelaCel.Conversa -> AppConversa(
                                 mundoId, t.contato, celular, onVoltar = voltar,
                                 onPerfil = { tela = TelaCel.Perfil(t.contato) },
@@ -274,6 +322,7 @@ internal fun CelularJogo(
                             TelaCel.Notas -> AppNotas(mundoId, celular.notas, onVoltar = voltar)
                             TelaCel.Mapa -> AppMapa(estado, lugares, podeJogar, onVoltar = voltar) { onIr(it); onFechar() }
                             TelaCel.Galeria -> AppGaleria(mundoId, celular, onVoltar = voltar) { tela = TelaCel.VerFoto(it) }
+                            TelaCel.Camera -> AppGaleria(mundoId, celular, onVoltar = voltar, cameraInicial = true) { tela = TelaCel.VerFoto(it) }
                             is TelaCel.VerFoto -> AppVerFoto(mundoId, celular.fotos.firstOrNull { it.id == t.id }, contatos, onVoltar = voltar) {
                                 tela = TelaCel.Galeria
                             }
@@ -357,86 +406,261 @@ private fun TelaSemBateria() {
 // ───────────── Tela inicial ─────────────
 
 @Composable
-private fun InicioCelular(estado: MundoRepository.Estado, celular: MundoRepository.Celular, abrir: (TelaCel) -> Unit) {
+private fun InicioCelular(mundoId: String, estado: MundoRepository.Estado, celular: MundoRepository.Celular, abrir: (TelaCel) -> Unit) {
     val ap = celular.aparencia
-    val papel = PAPEIS.getOrElse(ap.papel) { PAPEIS[0] }.second
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(Brush.verticalGradient(papel))
-            .padding(horizontal = 22.dp),
-    ) {
-        Spacer(Modifier.height(30.dp))
-        Text(horaCurta(estado.hora), color = OrbitTokens.textHiN, fontSize = 68.sp, fontWeight = FontWeight.Light)
-        val dia = estado.hora.substringBefore(',').takeIf { estado.hora.contains(',') }?.trim()?.replaceFirstChar { it.uppercase() }
-        Text(
-            listOfNotNull(dia, estado.clima.takeIf { it.isNotBlank() }).joinToString(" · ").ifBlank { " " },
-            color = OrbitTokens.textMidN,
-            fontSize = 14.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        // Widget: próximo compromisso.
-        MundoRepository.proximoCompromisso(estado)?.let { c ->
+    val papel = PAPEIS.getOrElse(ap.papel) { PAPEIS[0] }
+    fun badge(t: TelaCel) = when (t) {
+        TelaCel.Mensagens -> celular.mensagensNaoLidas
+        TelaCel.Emails -> celular.emailsNaoLidos
+        else -> 0
+    }
+    Column(Modifier.fillMaxSize().papelDeParede(papel)) {
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
+        ) {
+            Spacer(Modifier.height(26.dp))
+            val dia = estado.hora.substringBefore(',').takeIf { estado.hora.contains(',') }?.trim()?.replaceFirstChar { it.uppercase() }
+            if (dia != null) {
+                Text(dia, color = Color.White.copy(alpha = 0.78f), fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 4.dp))
+            }
+            Text(
+                horaCurta(estado.hora),
+                color = Color.White,
+                fontSize = 84.sp,
+                fontWeight = FontWeight.ExtraLight,
+                letterSpacing = (-3).sp,
+                lineHeight = 90.sp,
+            )
             Spacer(Modifier.height(18.dp))
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(Color.White.copy(alpha = 0.06f))
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Rounded.CalendarMonth, contentDescription = null, tint = OrbitTokens.textMidN, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(10.dp))
-                Text(c, color = OrbitTokens.textHiN, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                WidgetClima(estado, Modifier.weight(1f))
+                WidgetHoje(estado, Modifier.weight(1f)) { abrir(TelaCel.Agenda) }
+            }
+            WidgetMensagens(celular) { abrir(TelaCel.Conversa(it)) }
+            Spacer(Modifier.height(24.dp))
+            APPS.filter { a -> DOCK.none { it.tela == a.tela } }.chunked(4).forEach { linha ->
+                Row(Modifier.fillMaxWidth().padding(bottom = 20.dp)) {
+                    linha.forEach { app ->
+                        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                            IconeApp(app, ap.coloridos, badge(app.tela)) { abrir(app.tela) }
+                        }
+                    }
+                    repeat(4 - linha.size) { Spacer(Modifier.weight(1f)) }
+                }
             }
         }
-        Spacer(Modifier.height(30.dp))
-        APPS.chunked(4).forEach { linha ->
-            Row(Modifier.fillMaxWidth().padding(bottom = 20.dp)) {
-                linha.forEach { app ->
-                    val badge = when (app.tela) {
-                        TelaCel.Mensagens -> celular.mensagensNaoLidas
-                        TelaCel.Emails -> celular.emailsNaoLidos
-                        else -> 0
-                    }
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                        IconeApp(app, ap.coloridos, badge) { abrir(app.tela) }
-                    }
+        // Dock: os apps de sempre, sem nome, numa barra de vidro.
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 8.dp)
+                .vidro(30)
+                .padding(vertical = 12.dp),
+        ) {
+            DOCK.forEach { app ->
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    IconeApp(app, ap.coloridos, badge(app.tela), mostrarNome = false) { abrir(app.tela) }
                 }
-                repeat(4 - linha.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }
 }
 
+/** Ícone do tempo pelo texto do clima. */
+private fun iconeDoClima(clima: String, hora: String): ImageVector {
+    val c = clima.lowercase()
+    val h = Regex("(\\d{1,2})\\s*[:h]").find(hora)?.groupValues?.get(1)?.toIntOrNull()
+    return when {
+        c.contains("chuv") || c.contains("garoa") || c.contains("tempest") -> Icons.Rounded.Umbrella
+        c.contains("neve") || c.contains("gelo") -> Icons.Rounded.AcUnit
+        h != null && (h >= 19 || h < 6) -> Icons.Rounded.NightsStay
+        c.contains("sol") || c.contains("limp") || c.contains("calor") -> Icons.Rounded.WbSunny
+        else -> Icons.Rounded.Cloud
+    }
+}
+
 @Composable
-private fun IconeApp(app: App, colorido: Boolean, badge: Int, onClick: () -> Unit) {
+private fun WidgetClima(estado: MundoRepository.Estado, modifier: Modifier) {
+    val temp = Regex("-?\\d{1,2}(?=\\s*°)").find(estado.clima)?.value
+    val desc = estado.clima.replace(Regex("-?\\d{1,2}\\s*°\\s*[CF]?"), "").trim(' ', ',', '·', '-', '—')
+        .replaceFirstChar { it.uppercase() }
+    Column(modifier.height(150.dp).vidro().padding(16.dp)) {
+        Text(
+            MundoRepository.lugarCurto(estado.local).ifBlank { "Agora" },
+            color = Color.White.copy(alpha = 0.72f), fontSize = 12.sp, fontWeight = FontWeight.Medium,
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        Text(if (temp != null) "$temp°" else "—", color = Color.White, fontSize = 38.sp, fontWeight = FontWeight.Light)
+        Spacer(Modifier.weight(1f))
+        Icon(iconeDoClima(estado.clima, estado.hora), contentDescription = null, tint = Color(0xFFCFD8FF), modifier = Modifier.size(22.dp))
+        Spacer(Modifier.height(4.dp))
+        Text(desc.ifBlank { "Sem previsão" }, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+private fun WidgetHoje(estado: MundoRepository.Estado, modifier: Modifier, onClick: () -> Unit) {
+    val cores = listOf(VermelhoAgenda, Color(0xFF8FA8FF))
+    Column(
+        modifier.height(150.dp).vidro().orbitPressable(onClick = onClick).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text("HOJE", color = VermelhoAgenda, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp)
+        if (estado.compromissos.isEmpty()) {
+            Text("Nada marcado", color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp)
+        }
+        estado.compromissos.take(2).forEachIndexed { i, c ->
+            Row(Modifier.height(IntrinsicSize.Min)) {
+                Box(Modifier.width(3.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(cores[i]))
+                Spacer(Modifier.width(8.dp))
+                Text(c, color = Color.White, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+/** Notificações: as conversas com mensagem nova, como na tela de bloqueio. */
+@Composable
+private fun WidgetMensagens(celular: MundoRepository.Celular, abrir: (String) -> Unit) {
+    val novas = celular.conversas.entries
+        .filter { (k, v) -> (celular.naoLidas[k] ?: 0) > 0 && v.isNotEmpty() }
+        .toList().asReversed().take(2)
+    if (novas.isEmpty()) return
+    Spacer(Modifier.height(12.dp))
+    Column(Modifier.fillMaxWidth().vidro()) {
+        novas.forEachIndexed { i, (nome, msgs) ->
+            if (i > 0) Box(Modifier.padding(horizontal = 14.dp).fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.08f)))
+            val m = msgs.last()
+            Row(
+                Modifier.fillMaxWidth().orbitPressable(onClick = { abrir(nome) }).padding(horizontal = 14.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AvatarContato(nome, 34)
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(nome.substringBefore(' '), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        if (m.hora.isNotBlank()) Text(" · " + horaCurta(m.hora), color = Color.White.copy(alpha = 0.6f), fontSize = 12.sp)
+                    }
+                    Text(
+                        previaDaMensagem(m),
+                        color = Color.White.copy(alpha = 0.82f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Texto curto da mensagem pra listas e notificações. */
+private fun previaDaMensagem(m: MundoRepository.MsgCel): String = when {
+    m.texto.startsWith("📷") -> "📷 Foto"
+    else -> m.texto.replace('\n', ' ')
+}
+
+@Composable
+private fun IconeApp(app: App, colorido: Boolean, badge: Int, mostrarNome: Boolean = true, onClick: () -> Unit) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box {
             Box(
                 Modifier
-                    .size(58.dp)
-                    .clip(RoundedCornerShape(17.dp))
+                    .size(60.dp)
+                    .clip(RoundedCornerShape(18.dp))
                     .background(if (colorido) Brush.linearGradient(app.cores) else SolidColor(OrbitTokens.graphiteRaised))
-                    .then(if (colorido) Modifier else Modifier.border(1.dp, OrbitTokens.graphiteHair, RoundedCornerShape(17.dp)))
+                    .border(1.dp, if (colorido) Color.White.copy(alpha = 0.12f) else OrbitTokens.graphiteHair, RoundedCornerShape(18.dp))
                     .orbitPressable(onClick = onClick),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(app.icone, contentDescription = null, tint = if (colorido) Color.White else Perola, modifier = Modifier.size(27.dp))
+                Icon(app.icone, contentDescription = app.nome, tint = if (colorido) Color.White else Perola, modifier = Modifier.size(28.dp))
             }
             if (badge > 0) {
                 Box(
-                    Modifier.align(Alignment.TopEnd).size(20.dp).clip(CircleShape).background(Coral),
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 5.dp, y = (-5).dp)
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFFFF5A4E)),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(if (badge > 9) "9+" else "$badge", color = TintaEscura, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text(if (badge > 9) "9+" else "$badge", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
-        Spacer(Modifier.height(6.dp))
-        Text(app.nome, color = OrbitTokens.textHiN, fontSize = 11.sp, maxLines = 1)
+        if (mostrarNome) {
+            Spacer(Modifier.height(7.dp))
+            Text(app.nome, color = Color.White, fontSize = 11.5.sp, maxLines = 1)
+        }
+    }
+}
+
+/** Cabeçalho dos apps: voltar em cima e o título grande embaixo, como nos celulares de hoje. */
+@Composable
+private fun CabecalhoApp(
+    titulo: String,
+    onVoltar: () -> Unit,
+    sub: String? = null,
+    corSub: Color = OrbitTokens.textLowN,
+    acao: (@Composable () -> Unit)? = null,
+) {
+    Column(Modifier.fillMaxWidth().padding(start = 6.dp, end = 14.dp, top = 2.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onVoltar) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Voltar", tint = OrbitTokens.textHiN)
+            }
+            Spacer(Modifier.weight(1f))
+            acao?.invoke()
+        }
+        Text(
+            titulo,
+            color = OrbitTokens.textHiN,
+            fontSize = 30.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.5).sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = 14.dp),
+        )
+        if (sub != null) Text(sub, color = corSub, fontSize = 13.sp, modifier = Modifier.padding(start = 14.dp, top = 1.dp))
+    }
+}
+
+/** Botão redondo de ação no topo dos apps. */
+@Composable
+private fun BotaoTopo(icone: ImageVector, descricao: String, cor: Color, onClick: () -> Unit) {
+    Box(
+        Modifier.size(40.dp).clip(CircleShape).background(CampoCel).orbitPressable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icone, contentDescription = descricao, tint = cor, modifier = Modifier.size(19.dp))
+    }
+}
+
+@Composable
+private fun CampoBusca(texto: String, onTexto: (String) -> Unit, dica: String) {
+    Row(
+        Modifier
+            .padding(horizontal = 20.dp, vertical = 10.dp)
+            .fillMaxWidth()
+            .height(40.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(CampoCel)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Rounded.Search, contentDescription = null, tint = OrbitTokens.textLowN, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Box(Modifier.weight(1f)) {
+            if (texto.isEmpty()) Text(dica, color = OrbitTokens.textLowN, fontSize = 15.sp)
+            BasicTextField(
+                value = texto,
+                onValueChange = onTexto,
+                singleLine = true,
+                textStyle = TextStyle(color = OrbitTokens.textHiN, fontSize = 15.sp),
+                cursorBrush = SolidColor(Perola),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
 }
 
@@ -459,16 +683,58 @@ private fun TopoApp(titulo: String, onVoltar: () -> Unit, sub: String? = null, a
 // ───────────── Mensagens ─────────────
 
 @Composable
-private fun AppMensagens(celular: MundoRepository.Celular, contatos: List<String>, onVoltar: () -> Unit, abrir: (String) -> Unit) {
-    Column(Modifier.fillMaxSize()) {
-        TopoApp("Mensagens", onVoltar)
-        val ordem = (celular.conversas.keys + contatos).distinctBy { it.lowercase() }
-            .sortedByDescending { c -> celular.conversas[c]?.size ?: 0 }
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 16.dp)) {
+private fun AppMensagens(mundoId: String, celular: MundoRepository.Celular, contatos: List<String>, onVoltar: () -> Unit, abrir: (String) -> Unit) {
+    var busca by remember { mutableStateOf("") }
+    var soNaoLidas by remember { mutableStateOf(false) }
+    val digitando by MundoRepository.digitando.collectAsState()
+    val sessoes by MundoRepository.sessoes.collectAsState()
+    val nFalas = sessoes[mundoId]?.size ?: 0
+    val todos = (celular.conversas.keys + contatos).distinctBy { it.lowercase() }.filter { MundoRepository.nomeDeContatoValido(it) }
+    val perto = remember(nFalas, todos) { todos.filter { MundoRepository.pertoDeVoce(mundoId, it) } }
+    fun naoLidas(n: String) = celular.naoLidas[n] ?: 0
+    val totalNaoLidas = todos.count { naoLidas(it) > 0 }
+    val ordem = todos
+        .sortedWith(compareByDescending<String> { naoLidas(it) > 0 }.thenByDescending { celular.conversas[it]?.size ?: 0 })
+        .filter { busca.isBlank() || it.contains(busca.trim(), ignoreCase = true) }
+        .filter { !soNaoLidas || naoLidas(it) > 0 }
+    Column(Modifier.fillMaxSize().background(Color(0xFF111214))) {
+        CabecalhoApp("Mensagens", onVoltar)
+        CampoBusca(busca, { busca = it }, "Buscar")
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 16.dp)) {
+            if (perto.isNotEmpty() && busca.isBlank()) {
+                item(key = "perto") {
+                    Column(Modifier.padding(top = 8.dp)) {
+                        Text("POR PERTO AGORA", color = OrbitTokens.textLowN, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.2.sp)
+                        Spacer(Modifier.height(10.dp))
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            perto.forEach { n ->
+                                Column(
+                                    Modifier.width(64.dp).clip(RoundedCornerShape(12.dp)).orbitPressable(onClick = { abrir(n) }),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Box(Modifier.border(2.dp, VerdeMsg, CircleShape).padding(4.dp)) { AvatarContato(n, 50) }
+                                    Spacer(Modifier.height(5.dp))
+                                    Text(n.substringBefore(' '), color = OrbitTokens.textMidN, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            item(key = "filtros") {
+                Row(Modifier.padding(top = 14.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FiltroCel("Todas", !soNaoLidas) { soNaoLidas = false }
+                    FiltroCel(if (totalNaoLidas > 0) "Não lidas · $totalNaoLidas" else "Não lidas", soNaoLidas) { soNaoLidas = true }
+                }
+            }
             if (ordem.isEmpty()) {
                 item {
                     Text(
-                        "Nenhum contato ainda. Pegue o número de alguém na história e a pessoa aparece aqui.",
+                        when {
+                            todos.isEmpty() -> "Nenhum contato ainda. Pegue o número de alguém na história e a pessoa aparece aqui."
+                            soNaoLidas -> "Tudo lido."
+                            else -> "Ninguém com esse nome."
+                        },
                         color = OrbitTokens.textMidN,
                         fontSize = 13.sp,
                         modifier = Modifier.padding(vertical = 12.dp),
@@ -477,42 +743,73 @@ private fun AppMensagens(celular: MundoRepository.Celular, contatos: List<String
             }
             items(ordem, key = { it }) { nome ->
                 val ultima = celular.conversas[nome]?.lastOrNull()
-                val nl = celular.naoLidas[nome] ?: 0
+                val nl = naoLidas(nome)
+                val escrevendo = "$mundoId|$nome" in digitando
                 Row(
                     Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
                         .orbitPressable(onClick = { abrir(nome) })
-                        .padding(vertical = 10.dp, horizontal = 4.dp),
+                        .padding(vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    AvatarContato(nome, 46)
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
+                    AvatarContato(nome, 54)
+                    Spacer(Modifier.width(13.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 nome,
                                 color = OrbitTokens.textHiN,
-                                fontSize = 15.sp,
-                                fontWeight = if (nl > 0) FontWeight.SemiBold else FontWeight.Normal,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.weight(1f),
-                                maxLines = 1,
-                            )
-                            ultima?.hora?.let { Text(horaCurta(it), color = if (nl > 0) Perola else OrbitTokens.textLowN, fontSize = 11.sp) }
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                ultima?.let { (if (it.deMim) "Você: " else "") + it.texto } ?: "Toque pra conversar",
-                                color = if (nl > 0) OrbitTokens.textHiN else OrbitTokens.textLowN,
-                                fontSize = 13.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
                             )
+                            ultima?.hora?.takeIf { it.isNotBlank() }?.let {
+                                Text(
+                                    horaCurta(it),
+                                    color = if (nl > 0) VerdeMsg else OrbitTokens.textLowN,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (nl > 0) FontWeight.SemiBold else FontWeight.Normal,
+                                )
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (escrevendo) {
+                                Text(
+                                    "digitando…",
+                                    color = VerdeMsg,
+                                    fontSize = 14.sp,
+                                    fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            } else {
+                                if (ultima?.deMim == true) {
+                                    Icon(
+                                        if (ultima.vista) Icons.Rounded.DoneAll else Icons.Rounded.Done,
+                                        contentDescription = if (ultima.vista) "Visto" else "Enviada",
+                                        tint = if (ultima.vista) AzulVisto else OrbitTokens.textLowN,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                }
+                                Text(
+                                    ultima?.let { (if (it.deMim) "Você: " else "") + previaDaMensagem(it) } ?: "Toque pra conversar",
+                                    color = if (nl > 0) OrbitTokens.textHiN else OrbitTokens.textLowN,
+                                    fontSize = 14.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                             if (nl > 0) {
                                 Spacer(Modifier.width(8.dp))
-                                Box(Modifier.size(20.dp).clip(CircleShape).background(Perola), contentAlignment = Alignment.Center) {
-                                    Text("$nl", color = TintaEscura, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Box(
+                                    Modifier.height(22.dp).widthIn(min = 22.dp).clip(CircleShape).background(VerdeMsg).padding(horizontal = 6.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(if (nl > 99) "99+" else "$nl", color = Color(0xFF0C1A12), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -521,6 +818,21 @@ private fun AppMensagens(celular: MundoRepository.Celular, contatos: List<String
             }
         }
     }
+}
+
+@Composable
+private fun FiltroCel(texto: String, marcado: Boolean, onClick: () -> Unit) {
+    Text(
+        texto,
+        color = if (marcado) Color(0xFF111214) else OrbitTokens.textMidN,
+        fontSize = 13.sp,
+        fontWeight = if (marcado) FontWeight.SemiBold else FontWeight.Normal,
+        modifier = Modifier
+            .clip(RoundedCornerShape(99.dp))
+            .background(if (marcado) OrbitTokens.textHiN else CampoCel)
+            .orbitPressable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+    )
 }
 
 @Composable
@@ -555,15 +867,14 @@ private fun AppConversa(
     val escopo = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     val primeiroNome = contato.substringBefore(' ')
-    val ultimaMinha = msgs.lastOrNull { it.deMim }?.id
     val lista = rememberLazyListState()
     LaunchedEffect(msgs.size) { MundoRepository.marcarLidas(mundoId, contato) }
     LaunchedEffect(msgs.size, escrevendo, motivoSemResposta) {
         val total = msgs.size + (if (escrevendo) 1 else 0) + (if (motivoSemResposta != null) 1 else 0)
         if (total > 0) lista.animateScrollToItem(total - 1)
     }
-    Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.fillMaxSize().background(Color(0xFF0E0F11))) {
+        Row(Modifier.fillMaxWidth().background(BarraCel).padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onVoltar) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Voltar", tint = OrbitTokens.textHiN)
             }
@@ -571,17 +882,17 @@ private fun AppConversa(
                 Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).orbitPressable(onClick = onPerfil).padding(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                AvatarContato(contato, 38)
+                AvatarContato(contato, 40)
                 Spacer(Modifier.width(10.dp))
                 Column {
-                    Text(contato, color = OrbitTokens.textHiN, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(contato, color = OrbitTokens.textHiN, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
                         when {
                             escrevendo -> "digitando…"
                             perto -> "aqui do seu lado · conversa discreta"
                             else -> "toque pra ver o perfil"
                         },
-                        color = if (escrevendo) Perola else OrbitTokens.textLowN,
+                        color = if (escrevendo || perto) VerdeMsg else OrbitTokens.textLowN,
                         fontSize = 12.sp,
                     )
                 }
@@ -624,7 +935,7 @@ private fun AppConversa(
                     m,
                     juntaComAnterior = msgs.getOrNull(i - 1)?.deMim == m.deMim,
                     nomeContato = primeiroNome,
-                    status = if (m.id == ultimaMinha) (if (m.vista) "Visto" else "Enviada") else null,
+                    status = null,
                     onResponder = { respondendo = m },
                     onMenu = { menuDe = m },
                     onCurtir = { if (!m.deMim) MundoRepository.reagir(mundoId, contato, m.id, "❤️") },
@@ -641,7 +952,7 @@ private fun AppConversa(
                         Modifier
                             .padding(top = 6.dp)
                             .clip(RoundedCornerShape(18.dp))
-                            .background(OrbitTokens.graphiteRaised)
+                            .background(Color(0xFF24262B))
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                     ) { PontosEscrevendo() }
                 }
@@ -704,12 +1015,12 @@ private fun AppConversa(
                 }
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().background(BarraCel).padding(start = 6.dp)) {
             IconButton(onClick = { anexo = !anexo }) {
-                Icon(Icons.Rounded.Add, contentDescription = "Anexar", tint = if (anexo) Perola else OrbitTokens.textMidN)
+                Icon(Icons.Rounded.Add, contentDescription = "Anexar", tint = if (anexo) VerdeMsg else OrbitTokens.textMidN)
             }
             Box(Modifier.weight(1f)) {
-                LinhaEscrever(texto, { texto = it }, "Mensagem", habilitado = true) {
+                LinhaEscrever(texto, { texto = it }, "Mensagem", habilitado = true, cor = VerdeMsg) {
                     MundoRepository.conversarPeloCelular(mundoId, contato, texto, respondendo)
                     texto = ""
                     respondendo = null
@@ -839,7 +1150,7 @@ private fun BolhaCel(
                     Modifier
                         .widthIn(max = 290.dp)
                         .clip(forma)
-                        .background(if (m.deMim) Color(0xFF2E3036) else OrbitTokens.graphiteRaised)
+                        .background(if (m.deMim) BolhaMinha else Color(0xFF24262B))
                         .then(if (pix) Modifier.border(1.dp, Perola.copy(alpha = 0.5f), forma) else Modifier)
                         .padding(horizontal = if (foto) 6.dp else 13.dp, vertical = if (foto) 6.dp else 8.dp),
                 ) {
@@ -852,11 +1163,12 @@ private fun BolhaCel(
                                 .clickable(onClick = onCitacao)
                                 .padding(end = 10.dp),
                         ) {
-                            Box(Modifier.width(3.dp).height(38.dp).background(Perola.copy(alpha = 0.8f)))
+                            val corCitacao = if (m.citacaoDeMim) CitacaoMinha else Perola
+                            Box(Modifier.width(3.dp).height(38.dp).background(corCitacao))
                             Column(Modifier.padding(start = 8.dp, top = 4.dp, bottom = 4.dp)) {
                                 Text(
                                     if (m.citacaoDeMim) "Você" else nomeContato,
-                                    color = Perola, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
+                                    color = corCitacao, fontSize = 11.sp, fontWeight = FontWeight.SemiBold,
                                 )
                                 Text(m.citacao, color = OrbitTokens.textMidN, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
@@ -876,13 +1188,22 @@ private fun BolhaCel(
                     } else {
                         Text(m.texto, color = OrbitTokens.textHiN, fontSize = 15.sp, lineHeight = 20.sp)
                     }
-                    if (m.hora.isNotBlank()) {
-                        Text(
-                            horaCurta(m.hora),
-                            color = OrbitTokens.textLowN,
-                            fontSize = 10.sp,
-                            modifier = Modifier.align(Alignment.End).padding(end = if (foto) 6.dp else 0.dp, top = 2.dp),
-                        )
+                    if (m.hora.isNotBlank() || m.deMim) {
+                        Row(
+                            Modifier.align(Alignment.End).padding(end = if (foto) 6.dp else 0.dp, top = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (m.hora.isNotBlank()) Text(horaCurta(m.hora), color = OrbitTokens.textHiN.copy(alpha = 0.55f), fontSize = 11.sp)
+                            if (m.deMim) {
+                                Spacer(Modifier.width(3.dp))
+                                Icon(
+                                    if (m.vista) Icons.Rounded.DoneAll else Icons.Rounded.Done,
+                                    contentDescription = if (m.vista) "Visto" else "Enviada",
+                                    tint = if (m.vista) AzulVisto else OrbitTokens.textHiN.copy(alpha = 0.55f),
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            }
+                        }
                     }
                 }
                 androidx.compose.animation.AnimatedVisibility(
@@ -960,7 +1281,7 @@ private fun MenuMensagem(
                 Modifier
                     .widthIn(max = 290.dp)
                     .clip(RoundedCornerShape(18.dp))
-                    .background(if (m.deMim) Color(0xFF2E3036) else OrbitTokens.graphiteRaised)
+                    .background(if (m.deMim) BolhaMinha else Color(0xFF24262B))
                     .padding(horizontal = 13.dp, vertical = 9.dp),
             ) {
                 Text(m.texto, color = OrbitTokens.textHiN, fontSize = 15.sp, maxLines = 8, overflow = TextOverflow.Ellipsis)
@@ -998,6 +1319,7 @@ private fun LinhaEscrever(
     dica: String,
     habilitado: Boolean,
     teclado: KeyboardType = KeyboardType.Text,
+    cor: Color = Perola,
     onEnviar: () -> Unit,
 ) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1005,7 +1327,7 @@ private fun LinhaEscrever(
             Modifier
                 .weight(1f)
                 .clip(RoundedCornerShape(22.dp))
-                .background(OrbitTokens.graphiteRaised)
+                .background(Color(0xFF24262B))
                 .padding(horizontal = 16.dp, vertical = 12.dp),
         ) {
             if (texto.isEmpty()) Text(dica, color = OrbitTokens.textLowN, fontSize = 15.sp)
@@ -1013,7 +1335,7 @@ private fun LinhaEscrever(
                 value = texto,
                 onValueChange = onTexto,
                 textStyle = TextStyle(color = OrbitTokens.textHiN, fontSize = 15.sp),
-                cursorBrush = SolidColor(Perola),
+                cursorBrush = SolidColor(cor),
                 keyboardOptions = KeyboardOptions(keyboardType = teclado),
                 maxLines = 5,
                 modifier = Modifier.fillMaxWidth(),
@@ -1025,7 +1347,7 @@ private fun LinhaEscrever(
             Modifier
                 .size(44.dp)
                 .clip(CircleShape)
-                .background(if (ativo) Perola else OrbitTokens.graphiteRaised)
+                .background(if (ativo) cor else Color(0xFF24262B))
                 .orbitPressable(onClick = { if (ativo) onEnviar() }),
             contentAlignment = Alignment.Center,
         ) {
@@ -1040,8 +1362,8 @@ private fun LinhaEscrever(
 private fun AppContatos(mundoId: String, contatos: List<String>, justo: Boolean, onVoltar: () -> Unit, abrir: (String) -> Unit) {
     var novo by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize()) {
-        TopoApp("Contatos", onVoltar, sub = if (contatos.size == 1) "1 contato" else "${contatos.size} contatos") {
-            if (!justo) IconButton(onClick = { novo = "" }) { Icon(Icons.Rounded.Add, contentDescription = "Salvar número", tint = Perola) }
+        CabecalhoApp("Contatos", onVoltar, sub = if (contatos.size == 1) "1 contato" else "${contatos.size} contatos") {
+            if (!justo) BotaoTopo(Icons.Rounded.Add, "Salvar número", Perola) { novo = "" }
         }
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 16.dp)) {
             if (contatos.isEmpty()) {
@@ -1181,57 +1503,114 @@ private fun AcaoPerfil(icone: ImageVector, texto: String, onClick: () -> Unit) {
 
 @Composable
 private fun AppEmails(celular: MundoRepository.Celular, onVoltar: () -> Unit, onLer: (String) -> Unit, onEscrever: () -> Unit) {
-    Column(Modifier.fillMaxSize()) {
-        TopoApp("Caixa de entrada", onVoltar, sub = if (celular.emailsNaoLidos > 0) "${celular.emailsNaoLidos} não lidos" else null) {
-            IconButton(onClick = onEscrever) { Icon(Icons.Rounded.Edit, contentDescription = "Escrever", tint = Perola) }
-        }
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 16.dp)) {
-            if (celular.emails.isEmpty()) {
-                item {
-                    Text(
-                        "Caixa vazia. E-mails da faculdade, do trabalho ou de quem quer que seja chegam aqui.",
-                        color = OrbitTokens.textMidN,
-                        fontSize = 13.sp,
-                        modifier = Modifier.padding(vertical = 12.dp),
+    var busca by remember { mutableStateOf("") }
+    val lista = celular.emails.asReversed().filter { e ->
+        busca.isBlank() || listOf(e.contato, e.assunto, e.corpo).any { it.contains(busca.trim(), ignoreCase = true) }
+    }
+    Box(Modifier.fillMaxSize().background(Color(0xFF111214))) {
+        Column(Modifier.fillMaxSize()) {
+            Row(
+                Modifier
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(CampoCel)
+                    .padding(end = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onVoltar) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Voltar", tint = OrbitTokens.textMidN)
+                }
+                Box(Modifier.weight(1f)) {
+                    if (busca.isEmpty()) Text("Buscar no e-mail", color = OrbitTokens.textLowN, fontSize = 15.sp)
+                    BasicTextField(
+                        value = busca,
+                        onValueChange = { busca = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = OrbitTokens.textHiN, fontSize = 15.sp),
+                        cursorBrush = SolidColor(AzulEmail),
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }
-            items(celular.emails.asReversed(), key = { it.id }) { e ->
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .orbitPressable(onClick = { onLer(e.id) })
-                        .padding(vertical = 12.dp, horizontal = 4.dp),
-                    verticalAlignment = Alignment.Top,
-                ) {
-                    MonogramaPersonagem(if (e.deMim) "Você" else e.contato, tamanho = 38)
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                if (e.deMim) "Para: ${e.contato}" else e.contato,
-                                color = OrbitTokens.textHiN,
-                                fontSize = 15.sp,
-                                fontWeight = if (!e.lido) FontWeight.SemiBold else FontWeight.Normal,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(horaCurta(e.hora), color = if (!e.lido) Perola else OrbitTokens.textLowN, fontSize = 11.sp)
-                        }
+            Row(Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 4.dp), verticalAlignment = Alignment.Bottom) {
+                Text("Caixa de entrada", color = OrbitTokens.textHiN, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                if (celular.emailsNaoLidos > 0) {
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        if (celular.emailsNaoLidos == 1) "1 novo" else "${celular.emailsNaoLidos} novos",
+                        color = AzulEmail, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(bottom = 3.dp),
+                    )
+                }
+            }
+            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 96.dp)) {
+                if (lista.isEmpty()) {
+                    item {
                         Text(
-                            e.assunto,
-                            color = OrbitTokens.textHiN,
+                            if (celular.emails.isEmpty()) "Caixa vazia. E-mails da faculdade, do trabalho ou de quem quer que seja chegam aqui."
+                            else "Nenhum e-mail com isso.",
+                            color = OrbitTokens.textMidN,
                             fontSize = 13.sp,
-                            fontWeight = if (!e.lido) FontWeight.Medium else FontWeight.Normal,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(vertical = 12.dp),
                         )
-                        Text(e.corpo.replace('\n', ' '), color = OrbitTokens.textLowN, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                items(lista, key = { it.id }) { e ->
+                    val novo = !e.lido
+                    Column(Modifier.fillMaxWidth().orbitPressable(onClick = { onLer(e.id) })) {
+                        Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.Top) {
+                            AvatarContato(if (e.deMim) "Você" else e.contato, 42)
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        if (e.deMim) "Para: ${e.contato}" else e.contato,
+                                        color = if (novo) OrbitTokens.textHiN else OrbitTokens.textMidN,
+                                        fontSize = 15.sp,
+                                        fontWeight = if (novo) FontWeight.Bold else FontWeight.Normal,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        horaCurta(e.hora),
+                                        color = if (novo) AzulEmail else OrbitTokens.textLowN,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (novo) FontWeight.SemiBold else FontWeight.Normal,
+                                    )
+                                }
+                                Text(
+                                    e.assunto.ifBlank { "(sem assunto)" },
+                                    color = if (novo) OrbitTokens.textHiN else OrbitTokens.textMidN,
+                                    fontSize = 14.sp,
+                                    fontWeight = if (novo) FontWeight.SemiBold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(e.corpo.replace('\n', ' '), color = OrbitTokens.textLowN, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        Box(Modifier.fillMaxWidth().height(1.dp).background(CampoCel))
                     }
                 }
             }
+        }
+        Row(
+            Modifier
+                .align(Alignment.BottomEnd)
+                .padding(18.dp)
+                .height(56.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color(0xFF2F4F80))
+                .orbitPressable(onClick = onEscrever)
+                .padding(horizontal = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Rounded.Edit, contentDescription = null, tint = Color(0xFFE8F0FF), modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(10.dp))
+            Text("Escrever", color = Color(0xFFE8F0FF), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -1337,7 +1716,6 @@ private fun CampoLinha(rotulo: String, valor: String, teclado: KeyboardType = Ke
 
 // ───────────── Banco ─────────────
 
-private val RoxoBanco = listOf(Color(0xFF6B4FD0), Color(0xFF3B2A86))
 
 @Composable
 private fun AppBanco(
@@ -1356,47 +1734,85 @@ private fun AppBanco(
     val buscando by MundoRepository.buscandoSaldo.collectAsState()
     LaunchedEffect(Unit) { MundoRepository.atualizarBancoPelaHistoria(mundoId) }
     fun valor(c: Long) = if (esconder) "$moeda ••••" else MundoRepository.emReais(c, moeda)
-    LazyColumn(Modifier.fillMaxSize()) {
+    val limite = celular.contas.firstOrNull { MundoRepository.ehLimite(it.nome) }
+    val finais = remember(mundoId) { ((mundoId.hashCode() and 0x7fffffff) % 9000 + 1000).toString() }
+    LazyColumn(Modifier.fillMaxSize().background(Color(0xFF111214))) {
         item {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onVoltar) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Voltar", tint = OrbitTokens.textHiN)
+                }
+                Text(
+                    "Olá" + (if (nomeDono.isNotBlank()) ", ${nomeDono.substringBefore(' ')}" else ""),
+                    color = OrbitTokens.textMidN,
+                    fontSize = 15.sp,
+                    modifier = Modifier.weight(1f),
+                )
+                BotaoTopo(
+                    if (esconder) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                    if (esconder) "Mostrar saldo" else "Esconder saldo",
+                    OrbitTokens.textMidN,
+                ) { MundoRepository.salvarAparencia(mundoId, ap.copy(esconderSaldo = !esconder)) }
+                Spacer(Modifier.width(8.dp))
+            }
+        }
+        item {
+            Column(Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) {
+                Text("Saldo disponível", color = OrbitTokens.textLowN, fontSize = 13.sp)
+                AnimatedContent(targetState = valor(celular.saldoTotal), label = "saldo") { v ->
+                    Text(v, color = OrbitTokens.textHiN, fontSize = 36.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-1).sp)
+                }
+            }
+        }
+        item {
+            // O cartão do banco, como no app de verdade.
             Column(
                 Modifier
+                    .padding(horizontal = 20.dp, vertical = 14.dp)
                     .fillMaxWidth()
-                    .background(Brush.verticalGradient(RoxoBanco))
-                    .padding(bottom = 22.dp),
-            ) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onVoltar) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Voltar", tint = Color.White)
+                    .height(184.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Brush.linearGradient(listOf(Color(0xFF6A4FD0), Color(0xFF3B2A86), Color(0xFF211A4A))))
+                    .drawBehind {
+                        drawCircle(Color.White.copy(alpha = 0.08f), radius = size.height * 0.62f, center = Offset(size.width * 0.92f, size.height * 0.05f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.5f))
+                        drawCircle(Color.White.copy(alpha = 0.06f), radius = size.height * 0.62f, center = Offset(size.width * 1.02f, size.height * 0.2f), style = androidx.compose.ui.graphics.drawscope.Stroke(1.5f))
                     }
+                    .padding(20.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "Olá" + (if (nomeDono.isNotBlank()) ", ${nomeDono.substringBefore(' ')}" else ""),
-                        color = Color.White,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.weight(1f),
+                        (celular.contas.firstOrNull { !MundoRepository.ehLimite(it.nome) }?.nome ?: "Conta").uppercase(),
+                        color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.6.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                     )
-                    IconButton(onClick = { MundoRepository.salvarAparencia(mundoId, ap.copy(esconderSaldo = !esconder)) }) {
-                        Icon(
-                            if (esconder) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                            contentDescription = if (esconder) "Mostrar saldo" else "Esconder saldo",
-                            tint = Color.White,
+                    Text(if (limite != null) "crédito" else "débito", color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp)
+                }
+                Spacer(Modifier.height(20.dp))
+                Box(Modifier.size(width = 38.dp, height = 28.dp).clip(RoundedCornerShape(6.dp)).background(Brush.linearGradient(listOf(Color(0xFFE9D39A), Color(0xFFA98A4A)))))
+                Spacer(Modifier.weight(1f))
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Column(Modifier.weight(1f)) {
+                        Text("•••• $finais", color = Color.White, fontSize = 14.sp, letterSpacing = 1.5.sp)
+                        Text(
+                            nomeDono.ifBlank { "Seu nome" }.uppercase(),
+                            color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                     }
-                }
-                Column(Modifier.padding(horizontal = 22.dp)) {
-                    Text("Saldo total", color = Color.White.copy(alpha = 0.75f), fontSize = 13.sp)
-                    AnimatedContent(targetState = valor(celular.saldoTotal), label = "saldo") { v ->
-                        Text(v, color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.SemiBold)
+                    if (limite != null) {
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text("limite livre", color = Color.White.copy(alpha = 0.7f), fontSize = 11.sp)
+                            Text(valor(limite.centavos), color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             }
         }
         item {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
-                AcaoBanco(Icons.Rounded.AccountBalance, if (moeda == "R$") "Pix" else "Enviar", onPix)
+                AcaoBanco(Icons.Rounded.ArrowUpward, if (moeda == "R$") "Pix" else "Enviar", onPix)
                 AcaoBanco(Icons.Rounded.SwapHoriz, "Transferir", onTransferir)
                 if (!justo) AcaoBanco(Icons.Rounded.Tune, "Ajustar", onAjustar)
             }
@@ -1449,13 +1865,13 @@ private fun AppBanco(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
-                    Modifier.size(36.dp).clip(CircleShape).background(OrbitTokens.graphiteRaised),
+                    Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(CampoCel),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         if (entrada) Icons.Rounded.ArrowDownward else Icons.Rounded.ArrowUpward,
                         contentDescription = null,
-                        tint = if (entrada) Perola else OrbitTokens.textMidN,
+                        tint = if (entrada) VerdeMsg else OrbitTokens.textMidN,
                         modifier = Modifier.size(16.dp),
                     )
                 }
@@ -1472,7 +1888,7 @@ private fun AppBanco(
                 }
                 Text(
                     if (esconder) "••••" else (if (entrada) "+ " else "− ") + MundoRepository.emReais(kotlin.math.abs(m.centavos), moeda),
-                    color = if (entrada) Perola else OrbitTokens.textHiN,
+                    color = if (entrada) VerdeMsg else OrbitTokens.textHiN,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
                 )
@@ -1484,15 +1900,15 @@ private fun AppBanco(
 
 @Composable
 private fun AcaoBanco(icone: ImageVector, texto: String, onClick: () -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.width(76.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
-            Modifier.size(56.dp).clip(CircleShape).background(OrbitTokens.graphiteRaised).orbitPressable(onClick = onClick),
+            Modifier.size(56.dp).clip(RoundedCornerShape(18.dp)).background(CampoCel).orbitPressable(onClick = onClick),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icone, contentDescription = null, tint = Perola, modifier = Modifier.size(24.dp))
+            Icon(icone, contentDescription = null, tint = LilasBanco, modifier = Modifier.size(22.dp))
         }
-        Spacer(Modifier.height(6.dp))
-        Text(texto, color = OrbitTokens.textHiN, fontSize = 12.sp)
+        Spacer(Modifier.height(7.dp))
+        Text(texto, color = OrbitTokens.textMidN, fontSize = 12.sp)
     }
 }
 
@@ -1732,14 +2148,14 @@ private fun AppAjustarSaldo(mundoId: String, celular: MundoRepository.Celular, o
 
 /** «Foto» em texto: um degradê próprio de cada foto, com a descrição por cima. */
 @Composable
-private fun MiniFoto(f: MundoRepository.Foto, mostrarTexto: Boolean = false) {
+private fun MiniFoto(f: MundoRepository.Foto, mostrarTexto: Boolean = false, canto: Int = 10) {
     val h = ((f.descricao.hashCode() % 360) + 360) % 360
     val c1 = Color.hsv(h.toFloat(), 0.32f, 0.42f)
     val c2 = Color.hsv(((h + 50) % 360).toFloat(), 0.38f, 0.2f)
     val gerando by MundoRepository.gerandoFotos.collectAsState()
     val imagem = imagemDoArquivo(f.arquivo)
     Box(
-        Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)).background(Brush.linearGradient(listOf(c1, c2))),
+        Modifier.fillMaxSize().clip(RoundedCornerShape(canto.dp)).background(Brush.linearGradient(listOf(c1, c2))),
         contentAlignment = Alignment.Center,
     ) {
         if (imagem != null) {
@@ -1798,17 +2214,43 @@ private fun AvatarContato(nome: String, tamanho: Int) {
     if (img != null) {
         Image(img, contentDescription = nome, contentScale = ContentScale.Crop, modifier = Modifier.size(tamanho.dp).clip(CircleShape))
     } else {
-        MonogramaPersonagem(nome, tamanho = tamanho)
+        AvatarInicial(nome, tamanho)
+    }
+}
+
+private val CORES_AVATAR = listOf(
+    Color(0xFF7A2F50), Color(0xFF2F4F8A), Color(0xFF2E6A50), Color(0xFF7A5A2A),
+    Color(0xFF4E3699), Color(0xFF2A6A70), Color(0xFF7A3A2F), Color(0xFF55606E),
+)
+
+/** Bolinha com a inicial, numa cor fixa por nome (como a agenda de um celular). */
+@Composable
+private fun AvatarInicial(nome: String, tamanho: Int) {
+    val base = CORES_AVATAR[(nome.lowercase().hashCode() and 0x7fffffff) % CORES_AVATAR.size]
+    Box(
+        Modifier
+            .size(tamanho.dp)
+            .clip(CircleShape)
+            .background(Brush.linearGradient(listOf(lerp(base, Color.White, 0.28f), base))),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            nome.trim().firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "?",
+            color = Color.White,
+            fontSize = (tamanho * 0.38f).sp,
+            fontWeight = FontWeight.SemiBold,
+        )
     }
 }
 
 @Composable
-private fun GradeFotos(fotos: List<MundoRepository.Foto>, onAbrir: (String) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+private fun GradeFotos(fotos: List<MundoRepository.Foto>, colado: Boolean = false, onAbrir: (String) -> Unit) {
+    val espaco = if (colado) 2.dp else 4.dp
+    Column(verticalArrangement = Arrangement.spacedBy(espaco)) {
         fotos.chunked(3).forEach { linha ->
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(espaco)) {
                 linha.forEach { f ->
-                    Box(Modifier.weight(1f).aspectRatio(1f).orbitPressable(onClick = { onAbrir(f.id) })) { MiniFoto(f) }
+                    Box(Modifier.weight(1f).aspectRatio(1f).orbitPressable(onClick = { onAbrir(f.id) })) { MiniFoto(f, canto = if (colado) 0 else 10) }
                 }
                 repeat(3 - linha.size) { Spacer(Modifier.weight(1f)) }
             }
@@ -1818,15 +2260,34 @@ private fun GradeFotos(fotos: List<MundoRepository.Foto>, onAbrir: (String) -> U
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun AppGaleria(mundoId: String, celular: MundoRepository.Celular, onVoltar: () -> Unit, onAbrir: (String) -> Unit) {
-    var tirar by remember { mutableStateOf(false) }
+private fun AppGaleria(
+    mundoId: String,
+    celular: MundoRepository.Celular,
+    onVoltar: () -> Unit,
+    cameraInicial: Boolean = false,
+    onAbrir: (String) -> Unit,
+) {
+    var tirar by remember { mutableStateOf(cameraInicial) }
     var desc by remember { mutableStateOf("") }
     var escolhidas by remember { mutableStateOf<Set<String>?>(null) }
-    Column(Modifier.fillMaxSize()) {
-        TopoApp("Galeria", onVoltar, sub = "${celular.fotos.size} fotos") {
-            IconButton(onClick = { tirar = true; desc = ""; escolhidas = null }) { Icon(Icons.Rounded.PhotoCamera, contentDescription = "Tirar foto", tint = Perola) }
+    Column(Modifier.fillMaxSize().background(Color(0xFF0B0C0E))) {
+        CabecalhoApp("Fotos", onVoltar, sub = if (celular.fotos.size == 1) "1 foto" else "${celular.fotos.size} fotos") {
+            Row(
+                Modifier
+                    .height(38.dp)
+                    .clip(RoundedCornerShape(19.dp))
+                    .background(CampoCel)
+                    .orbitPressable(onClick = { tirar = true; desc = ""; escolhidas = null })
+                    .padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.PhotoCamera, contentDescription = null, tint = Color(0xFFF2B84B), modifier = Modifier.size(17.dp))
+                Spacer(Modifier.width(7.dp))
+                Text("Câmera", color = OrbitTokens.textHiN, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
         }
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
+        Spacer(Modifier.height(12.dp))
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
             if (celular.fotos.isEmpty()) {
                 Text(
                     "Nenhuma foto ainda. Toque na câmera pra tirar uma, ou receba de alguém.",
@@ -1835,7 +2296,7 @@ private fun AppGaleria(mundoId: String, celular: MundoRepository.Celular, onVolt
                     modifier = Modifier.padding(8.dp),
                 )
             }
-            GradeFotos(celular.fotos.asReversed(), onAbrir)
+            GradeFotos(celular.fotos.asReversed(), colado = true, onAbrir = onAbrir)
         }
     }
     if (tirar) {
@@ -1949,7 +2410,8 @@ private fun AppVerFoto(mundoId: String, f: MundoRepository.Foto?, contatos: List
 private fun AppAgenda(estado: MundoRepository.Estado, onVoltar: () -> Unit) {
     val atrasados = MundoRepository.situacaoAgenda(estado).first
     Column(Modifier.fillMaxSize()) {
-        TopoApp("Agenda", onVoltar, sub = estado.hora.ifBlank { null })
+        CabecalhoApp("Agenda", onVoltar, sub = estado.hora.ifBlank { null }, corSub = VermelhoAgenda)
+        Spacer(Modifier.height(14.dp))
         Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (estado.compromissos.isEmpty()) {
                 Text("Nada marcado. Compromissos combinados na história aparecem aqui.", color = OrbitTokens.textMidN, fontSize = 14.sp)
@@ -1957,10 +2419,10 @@ private fun AppAgenda(estado: MundoRepository.Estado, onVoltar: () -> Unit) {
             estado.compromissos.forEach { c ->
                 val atrasado = c in atrasados
                 Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(OrbitTokens.graphiteSurf).padding(14.dp),
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(CampoCel).padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(Modifier.width(3.dp).height(32.dp).clip(RoundedCornerShape(2.dp)).background(if (atrasado) Coral else Perola))
+                    Box(Modifier.width(3.dp).height(32.dp).clip(RoundedCornerShape(2.dp)).background(if (atrasado) Coral else AzulEmail))
                     Spacer(Modifier.width(12.dp))
                     Column {
                         Text(c, color = OrbitTokens.textHiN, fontSize = 14.sp)
@@ -1977,14 +2439,24 @@ private fun AppNotas(mundoId: String, notas: String, onVoltar: () -> Unit) {
     var texto by remember { mutableStateOf(notas) }
     DisposableEffect(Unit) { onDispose { MundoRepository.salvarNotas(mundoId, texto) } }
     Column(Modifier.fillMaxSize()) {
-        TopoApp("Notas", onVoltar, sub = "só você vê")
-        Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 20.dp).verticalScroll(rememberScrollState())) {
+        CabecalhoApp("Notas", onVoltar, sub = "só você vê", corSub = AmareloNotas)
+        Spacer(Modifier.height(14.dp))
+        Box(
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, bottom = 12.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color(0xFF1F1C15))
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+        ) {
             if (texto.isEmpty()) Text("Anote o que quiser: ideias, pistas, lista de compras…", color = OrbitTokens.textLowN, fontSize = 15.sp)
             BasicTextField(
                 value = texto,
                 onValueChange = { texto = it },
-                textStyle = TextStyle(color = OrbitTokens.textHiN, fontSize = 15.sp, lineHeight = 22.sp),
-                cursorBrush = SolidColor(Perola),
+                textStyle = TextStyle(color = Color(0xFFEDE6D2), fontSize = 15.sp, lineHeight = 22.sp),
+                cursorBrush = SolidColor(AmareloNotas),
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -1995,7 +2467,8 @@ private fun AppNotas(mundoId: String, notas: String, onVoltar: () -> Unit) {
 private fun AppMapa(estado: MundoRepository.Estado, lugares: List<String>, podeJogar: Boolean, onVoltar: () -> Unit, onIr: (String) -> Unit) {
     val aqui = MundoRepository.lugarCurto(estado.local)
     Column(Modifier.fillMaxSize()) {
-        TopoApp("Mapa", onVoltar)
+        CabecalhoApp("Mapa", onVoltar)
+        Spacer(Modifier.height(14.dp))
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 20.dp)) {
             item {
                 Row(
@@ -2036,7 +2509,8 @@ private fun AppAjustes(mundoId: String, ap: MundoRepository.Aparencia, onVoltar:
     var nome by remember { mutableStateOf(ap.nomeDono) }
     DisposableEffect(Unit) { onDispose { if (nome != ap.nomeDono) MundoRepository.salvarAparencia(mundoId, ap.copy(nomeDono = nome.trim())) } }
     Column(Modifier.fillMaxSize()) {
-        TopoApp("Ajustes", onVoltar)
+        CabecalhoApp("Ajustes", onVoltar)
+        Spacer(Modifier.height(10.dp))
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -2044,7 +2518,8 @@ private fun AppAjustes(mundoId: String, ap: MundoRepository.Aparencia, onVoltar:
             TituloSecao("Papel de parede")
             PAPEIS.chunked(3).forEachIndexed { li, linha ->
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    linha.forEachIndexed { ci, (nomePapel, cores) ->
+                    linha.forEachIndexed { ci, papel ->
+                        val nomePapel = papel.nome
                         val i = li * 3 + ci
                         val sel = ap.papel == i
                         Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -2053,7 +2528,7 @@ private fun AppAjustes(mundoId: String, ap: MundoRepository.Aparencia, onVoltar:
                                     .fillMaxWidth()
                                     .aspectRatio(0.6f)
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(Brush.verticalGradient(cores))
+                                    .papelDeParede(papel)
                                     .border(if (sel) 2.dp else 1.dp, if (sel) Perola else OrbitTokens.graphiteHair, RoundedCornerShape(14.dp))
                                     .orbitPressable(onClick = { MundoRepository.salvarAparencia(mundoId, ap.copy(papel = i)) }),
                             )

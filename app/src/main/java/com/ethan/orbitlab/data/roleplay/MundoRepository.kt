@@ -525,7 +525,7 @@ object MundoRepository {
                             (0 until arr.length()).map { arr.getString(it) }
                         }
                     },
-                )
+                ).limparContatos()
             }
             val mem = raiz.optJSONObject("memorias") ?: JSONObject()
             _memorias.value = mem.keys().asSequence().associateWith { id ->
@@ -958,9 +958,25 @@ object MundoRepository {
         }
     }
 
+    /** Nome de contato de verdade: tem letra (nada de «—» ou «-») e é curto. */
+    internal fun nomeDeContatoValido(nome: String): Boolean =
+        nome.length <= 40 && nome.any { it.isLetter() }
+
+    /** «Derek, Isabella, —, Luna» numa linha só vira quatro nomes, sem o traço. */
+    internal fun separarNomesDeContato(linha: String): List<String> =
+        linha.split(',', ';').map { it.substringBefore('(').trim().trim('*', '"', '-', '—', '–', ' ') }.filter { nomeDeContatoValido(it) }
+
+    /** Conserta agendas antigas: separa nomes grudados por vírgula e tira os que não têm letra. */
+    private fun Celular.limparContatos(): Celular {
+        val novos = contatos.flatMap { separarNomesDeContato(it) }
+            .fold(emptyList<String>()) { acc, n -> if (acc.any { it.equals(n, ignoreCase = true) }) acc else acc + n }
+        val conv = conversas.filter { (k, v) -> nomeDeContatoValido(k) && !(k.contains(',') && v.isEmpty()) }
+        return copy(contatos = novos, conversas = conv, naoLidas = naoLidas.filterKeys { it in conv })
+    }
+
     /** Salva um número na agenda do celular (sem repetir). */
     fun salvarContato(mundoId: String, nome: String) {
-        val n = nome.trim().trim('*', '"').takeIf { it.isNotBlank() && it.length <= 40 } ?: return
+        val n = nome.trim().trim('*', '"').takeIf { it.isNotBlank() && nomeDeContatoValido(it) } ?: return
         val c = celular(mundoId)
         if (c.contatos.any { it.equals(n, ignoreCase = true) || it.substringBefore(' ').equals(n, ignoreCase = true) }) return
         _celulares.update { it + (mundoId to c.copy(contatos = c.contatos + n)) }
@@ -3161,7 +3177,7 @@ object MundoRepository {
             movimentos = p["movimentos"].orEmpty().split(';', '\n').map { it.trim().trimStart('•', ' ') }
                 .filter { it.isNotBlank() && it != "-" && Regex("\\d").containsMatchIn(it) }.take(8),
             fotos = l("fotos").take(3),
-            contatos = l("contatos").map { it.substringBefore('(').trim() }.filter { it.length <= 40 }.take(3),
+            contatos = l("contatos").flatMap { separarNomesDeContato(it) }.take(4),
             emails = p["emails"].orEmpty().lines().flatMap { separarLinhasDeEmail(it) }.map { it.trim().trimStart('-', '•', ' ') }
                 .filter { it.isNotBlank() && it != "-" && it.contains("—") }.take(4),
             mensagens = p["mensagens"].orEmpty().lines().map { it.trim() }
