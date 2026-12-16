@@ -2335,7 +2335,14 @@ object MundoRepository {
         }
     }
 
-    private fun responderPeloCelular(mundoId: String, contato: String, iniciativa: Boolean = false, deNovoAgora: Boolean = false) {
+    private fun responderPeloCelular(
+        mundoId: String,
+        contato: String,
+        iniciativa: Boolean = false,
+        deNovoAgora: Boolean = false,
+        /** Compromisso com essa pessoa que passou da hora sem o usuário aparecer. */
+        furou: String? = null,
+    ) {
         val mundo = _mundos.value.firstOrNull { it.id == mundoId } ?: return
         val chave = PrefsRepository.roleplayChave()
         val modelo = PrefsRepository.roleplayModelo.value
@@ -2361,7 +2368,7 @@ object MundoRepository {
             Lembrancas.texto(achadas) + (if (cena.isNotBlank()) "\n\nComo foi (você estava lá):\n$cena" else "")
         }.getOrDefault("")
         // Iniciativa só se a última mensagem não for dela (nada de mandar mensagem atrás de mensagem).
-        if (iniciativa && historico.lastOrNull()?.deMim == false) return@launch
+        if (iniciativa && furou == null && historico.lastOrNull()?.deMim == false) return@launch
         // Nada novo do usuário pra responder (ex.: duas chamadas pra mesma mensagem).
         if (!iniciativa && !deNovoAgora && historico.lastOrNull()?.deMim != true) return@launch
         val novidades = if (iniciativa) novidadesPara(mundoId, contato) else emptyList()
@@ -2388,7 +2395,17 @@ object MundoRepository {
                     ),
                 )
             }
-            if (iniciativa) {
+            if (furou != null) {
+                val hora = _estados.value[mundoId]?.hora.orEmpty()
+                add(
+                    ChatMessage(
+                        "user",
+                        "[Vocês tinham combinado: «$furou». Agora é $hora, já passou da hora e o usuário não apareceu nem avisou. " +
+                            "Mande mensagem como você mandaria de verdade, do seu jeito e conforme a relação de vocês: cobrando, " +
+                            "preocupada, chateada, irônica, perguntando se ainda vem. Uma ou duas mensagens curtas.]",
+                    ),
+                )
+            } else if (iniciativa) {
                 val hora = _estados.value[mundoId]?.hora.orEmpty()
                 add(
                     ChatMessage(
@@ -2815,6 +2832,20 @@ object MundoRepository {
                 if (falta in 0..15 && k !in avisados) {
                     avisados += k
                     _aviso.value = if (falta == 0) "Agora: $c" else "Em $falta min: $c"
+                }
+                // Furou: passou 10 min e a pessoa do compromisso não está com você. Ela manda mensagem.
+                val kf = "$mundoId|furou|$c"
+                if (falta in -60..-10 && kf !in avisados) {
+                    avisados += kf
+                    val cel = celular(mundoId)
+                    val quem = (cel.contatos + cel.conversas.keys).distinctBy { it.lowercase() }.firstOrNull { n ->
+                        val primeiro = n.substringBefore(' ')
+                        primeiro.length >= 3 && Regex("\\b" + Regex.escape(primeiro) + "\\b", RegexOption.IGNORE_CASE).containsMatchIn(c)
+                    }
+                    if (quem != null && !pertoDeVoce(mundoId, quem) && "$mundoId|$quem" !in _digitando.value) {
+                        _aviso.value = "Atrasado: $c"
+                        responderPeloCelular(mundoId, quem, iniciativa = true, furou = c)
+                    }
                 }
             }
         }
