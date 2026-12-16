@@ -1273,7 +1273,7 @@ object MundoRepository {
         val nNarr = _sessoes.value[mundoId].orEmpty().count { ehNarracao(it) }
         val souberam = mutableListOf<String>()
         val novas = todas.map { n ->
-            if (n.vaoSaber.isEmpty() || nNarr - n.narracao < 2) return@map n
+            if (n.vaoSaber.isEmpty() || nNarr - n.narracao < 4) return@map n
             // Um de cada vez, pra não chegar todo mundo sabendo junto.
             val (nome, como) = n.vaoSaber.entries.first().toPair()
             souberam += nome
@@ -3721,6 +3721,20 @@ object MundoRepository {
                         }
                     }
                     if (linhas.isNotEmpty()) partes += "QUEM SABE O QUÊ (boca a boca):\n" + linhas.joinToString("\n") { "- $it" }
+                }
+                // Onde cada um NÃO estava: o que rolou ali, ela/ele não sabe (a não ser que esteja acima).
+                val narracoes = falas.withIndex().filter { ehNarracao(it.value) }.takeLast(14).dropLast(1)
+                val longe = emCena.take(4).mapNotNull { p ->
+                    val re = Regex("\\b" + Regex.escape(p.primeiro) + "\\b", RegexOption.IGNORE_CASE)
+                    val ausente = narracoes.filter { !re.containsMatchIn(semEstado(it.value.texto)) }.takeLast(3)
+                    if (ausente.isEmpty()) null else "${p.primeiro} NÃO estava nestas cenas e não sabe o que aconteceu nelas: " +
+                        ausente.joinToString(" | ") { "«" + semEstado(it.value.texto).replace(Regex("\\s+"), " ").take(140) + "…»" }
+                }
+                if (longe.isNotEmpty()) {
+                    partes += "ONDE CADA UM NÃO ESTAVA (fofoca não surge do nada):\n" + longe.joinToString("\n") { "- $it" } +
+                        "\nDo que aconteceu nessas cenas, a pessoa só sabe se alguém contou NA CENA, na frente do usuário, ou se " +
+                        "aparece acima em QUEM SABE O QUÊ. Pode notar o que está à vista (uma marca, um machucado, uma roupa) " +
+                        "e perguntar, mas não sabe a história nem diz que «já comentaram»."
                 }
             }
         }
