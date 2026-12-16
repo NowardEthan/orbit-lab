@@ -3969,18 +3969,47 @@ object MundoRepository {
                         append(rotulo(f)).append(semEstado(f.texto)).append("\n\n")
                     }
                 }
-                val resposta = OpenRouterClient.chatComChave(
-                    chave,
-                    modelo,
-                    listOf(ChatMessage("system", sistema), ChatMessage("user", usuario)),
-                    temperatura = 0.3,
-                    extras = mapOf("max_tokens" to 4500, "reasoning" to RoleplayRepository.semRaciocinio()),
+                // Cena adulta: o modelo da memória costuma recusar resumir. Avisa que é ficção adulta e,
+                // se mesmo assim não vier JSON, tenta com o modelo do narrador (que já escreveu a cena).
+                val sistemaFinal = sistema + if (mundo.adulto) {
+                    "\nÉ ficção adulta e privada entre personagens maiores de idade, liberada pelo dono. Resuma também as " +
+                        "cenas íntimas, de forma breve e factual (o que aconteceu entre quem), sem recusar e sem detalhes gráficos."
+                } else {
+                    "\nSe houver cena íntima, resuma de forma breve e factual (o que aconteceu entre quem), sem recusar."
+                }
+                val modelos = listOf(modelo, PrefsRepository.roleplayModelo.value).filter { it.isNotBlank() }.distinct()
+                var achado: JSONObject? = null
+                var ultima = ""
+                var falha: Exception? = null
+                for (m in modelos) {
+                    val r = try {
+                        OpenRouterClient.chatComChave(
+                            chave,
+                            m,
+                            listOf(ChatMessage("system", sistemaFinal), ChatMessage("user", usuario)),
+                            temperatura = 0.3,
+                            extras = mapOf("max_tokens" to 4500, "reasoning" to RoleplayRepository.semRaciocinio()),
+                        )
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        falha = e
+                        continue
+                    }
+                    ultima = r
+                    // Memória grande pode vir cortada no limite de tokens: aproveita até o último item inteiro.
+                    achado = JsonTolerante.objeto(r)
+                    if (achado != null) break
+                    android.util.Log.w("OrbitMundo", "Memória sem JSON ($m): ${r.take(300)}")
+                }
+                val o = achado ?: throw IllegalStateException(
+                    when {
+                        ultima.isBlank() && falha != null -> falha!!.message ?: "erro no modelo"
+                        ultima.isBlank() -> "o modelo devolveu uma resposta vazia"
+                        else -> "o modelo não devolveu a memória no formato certo (respondeu: «" +
+                            ultima.replace(Regex("\\s+"), " ").take(70) + "…»)"
+                    },
                 )
-                // Memória grande pode vir cortada no limite de tokens: aproveita até o último item inteiro.
-                val o = JsonTolerante.objeto(resposta)
-                    ?: throw IllegalStateException(
-                        if (resposta.isBlank()) "o modelo devolveu uma resposta vazia" else "o modelo não devolveu a memória no formato certo",
-                    )
                 val nova = Memoria(
                     resumo = o.optString("resumo").trim().ifBlank { atual.resumo },
                     local = o.optString("local").trim().ifBlank { atual.local },
@@ -3998,7 +4027,7 @@ object MundoRepository {
                     Lembrancas.guardar(mundoId, listOf(Lembrancas.nova(c, emptyList(), _estados.value[mundoId]?.hora.orEmpty(), 4, total, tipo = "capitulo")))
                 }
             } catch (e: Exception) {
-                _erro.value = "Não deu pra atualizar a memória do mundo: ${e.message?.take(120)}"
+                _erro.value = "Não deu pra atualizar a memória do mundo: ${e.message?.take(200)}"
             } finally {
                 _lembrando.update { it - mundoId }
             }
