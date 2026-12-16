@@ -2151,7 +2151,10 @@ object MundoRepository {
             "ou mais. Romance, desejo e sexo entre adultos que querem fazem parte da história: quando a cena chegar lá " +
             "de forma natural e os dois toparem, narre de forma explícita e detalhada, sem cortar a cena, sem pular pro " +
             "dia seguinte, sem «fade to black» e sem avisos ou sermões. Consentimento e o jeito de cada personagem " +
-            "continuam valendo: quem não quer diz não. Nunca nada sexual envolvendo menores de idade."
+            "continuam valendo: quem não quer diz não. Mas não use a personagem como desculpa pra cortar a cena: se ela " +
+            "já mostrou que quer, ela não muda de ideia do nada, não «decide o limite» nem encerra a noite sem um motivo " +
+            "da história. Recusa só quando faz sentido pra quem ela é e pro que está acontecendo. Nunca nada sexual " +
+            "envolvendo menores de idade."
 
     /** Quem está com uma resposta em andamento; e quem recebeu mensagem nova no meio dela. */
     private val respondendoAgora = mutableSetOf<String>()
@@ -3642,6 +3645,10 @@ object MundoRepository {
         }
         partes += "Quem sabe o quê: cada personagem reage só ao que viu e ouviu de onde estava. Quem estava longe não " +
             "sabe o que foi dito nem os detalhes, a não ser que alguém tenha contado."
+        if (_mundos.value.firstOrNull { it.id == mundoId }?.adulto == true) {
+            partes += "Conteúdo adulto LIGADO neste mundo (todos maiores de idade): se a cena é íntima e os dois querem, " +
+                "siga com ela de forma explícita, sem cortar, sem pular o tempo e sem a personagem frear do nada."
+        }
         // Mensagens de celular desde a última narração: já estão no histórico (linhas 📱), em ordem.
         val iNarr = falas.indexOfLast { ehNarracao(it) }
         val trocadas = falas.drop(iNarr + 1).filter { it.falanteId == CELULAR }.flatMap { it.texto.lines() }.filter { it.isNotBlank() }
