@@ -189,6 +189,7 @@ internal fun EditorMundo(id: String?, onBack: () -> Unit, onSalvo: (String) -> U
     var elenco by remember { mutableStateOf(existente?.elenco.orEmpty().toSet()) }
     var jogo by remember { mutableStateOf(existente?.jogo ?: true) }
     var justo by remember { mutableStateOf(existente?.justo ?: false) }
+    var adulto by remember { mutableStateOf(existente?.adulto ?: false) }
     var desenvolvendo by remember { mutableStateOf(false) }
     var aviso by remember { mutableStateOf<String?>(null) }
     var confirmarApagar by remember { mutableStateOf(false) }
@@ -354,9 +355,19 @@ internal fun EditorMundo(id: String?, onBack: () -> Unit, onSalvo: (String) -> U
                     onMudar = { justo = it },
                 )
             }
+            LinhaSwitch(
+                titulo = "Conteúdo adulto (+18)",
+                dica = if (adulto) {
+                    "Cenas íntimas entre adultos são narradas por completo, sem cortar. Todos os personagens são maiores de idade."
+                } else {
+                    "Desligado: cenas íntimas ficam a critério do modelo (costumam cortar)."
+                },
+                marcado = adulto,
+                onMudar = { adulto = it },
+            )
             BotaoPilula("Salvar", cheio = true) {
                 if (titulo.isBlank() && premissa.isBlank()) return@BotaoPilula
-                onSalvo(MundoRepository.salvarMundo(id, titulo, premissa, voce, abertura, elenco.toList(), jogo, justo))
+                onSalvo(MundoRepository.salvarMundo(id, titulo, premissa, voce, abertura, elenco.toList(), jogo, justo, adulto))
             }
             if (existente != null) {
                 BotaoPilula("Apagar mundo", cheio = false) { confirmarApagar = true }

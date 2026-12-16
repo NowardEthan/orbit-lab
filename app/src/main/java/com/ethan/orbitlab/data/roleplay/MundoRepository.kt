@@ -44,6 +44,8 @@ object MundoRepository {
         val jogo: Boolean = true,
         /** Modo justo: só vale o que está no estado/premissa; o resto se conquista jogando. */
         val justo: Boolean = false,
+        /** Ficção adulta: cenas íntimas explícitas entre adultos são liberadas (o dono que liga). */
+        val adulto: Boolean = false,
     )
 
     /**
@@ -345,6 +347,7 @@ object MundoRepository {
                     elenco = lista(o.optJSONArray("elenco")),
                     jogo = o.optBoolean("jogo", true),
                     justo = o.optBoolean("justo", false),
+                    adulto = o.optBoolean("adulto", false),
                 )
             }
             val ss = raiz.optJSONObject("sessoes") ?: JSONObject()
@@ -528,7 +531,7 @@ object MundoRepository {
                                 .put("abertura", it.abertura)
                                 .put("elenco", JSONArray(it.elenco))
                                 .put("jogo", it.jogo)
-                                .put("justo", it.justo),
+                                .put("justo", it.justo).put("adulto", it.adulto),
                         )
                     }
                 },
@@ -716,9 +719,10 @@ object MundoRepository {
         elenco: List<String>,
         jogo: Boolean = true,
         justo: Boolean = false,
+        adulto: Boolean = false,
     ): String {
         val novoId = id ?: novaId()
-        val m = Mundo(novoId, titulo.trim(), premissa.trim(), voce.trim(), abertura.trim(), elenco.distinct(), jogo, justo)
+        val m = Mundo(novoId, titulo.trim(), premissa.trim(), voce.trim(), abertura.trim(), elenco.distinct(), jogo, justo, adulto)
         _mundos.update { l -> if (l.any { it.id == novoId }) l.map { if (it.id == novoId) m else it } else l + m }
         if (id == null && m.abertura.isNotBlank()) {
             _sessoes.update { it + (novoId to listOf(Fala(novaId(), false, m.abertura))) }
@@ -2110,6 +2114,7 @@ object MundoRepository {
                 append("(quando ele fala «o que rolou agora há pouco», é disso). Do que aconteceu longe de você, você não sabe, a não ser que ")
                 append("tenham te contado:\n").append(recentes)
             }
+            if (mundo.adulto) append("\n").append(REGRA_ADULTO)
             append("\n\nComo escrever:")
             if (email) {
                 append("\n- Escreva só o corpo do e-mail de resposta, no tom de quem você é (professor e trabalho: ")
@@ -2139,6 +2144,14 @@ object MundoRepository {
             append("\n- Português do Brasil, sem palavras em inglês soltas.")
         }
     }
+
+    /** Liberação de ficção adulta (mundo com «Conteúdo adulto» ligado pelo dono). */
+    private const val REGRA_ADULTO =
+        "\n- Ficção adulta e privada: o dono do app ligou o conteúdo +18 neste mundo. Todos os personagens têm 18 anos " +
+            "ou mais. Romance, desejo e sexo entre adultos que querem fazem parte da história: quando a cena chegar lá " +
+            "de forma natural e os dois toparem, narre de forma explícita e detalhada, sem cortar a cena, sem pular pro " +
+            "dia seguinte, sem «fade to black» e sem avisos ou sermões. Consentimento e o jeito de cada personagem " +
+            "continuam valendo: quem não quer diz não. Nunca nada sexual envolvendo menores de idade."
 
     /** Quem está com uma resposta em andamento; e quem recebeu mensagem nova no meio dela. */
     private val respondendoAgora = mutableSetOf<String>()
@@ -3301,6 +3314,7 @@ object MundoRepository {
             append("realista: nada de magia ou sobrenatural, nada de drama de novela, emoções na medida, ")
             append("imprevistos do dia a dia.")
             append("\n- Nunca saia da narração para comentar como IA nem explicar regras.")
+            if (mundo.adulto) append(REGRA_ADULTO)
             append("\n- Língua: TUDO em português do Brasil, inclusive as falas de quem é de outro país (a cena ")
             append("está «traduzida»). Nada de palavras soltas em inglês e nunca caracteres de outros alfabetos ")
             append("(chinês, japonês, coreano…). Nomes próprios de lugares podem ficar como são.")
