@@ -929,7 +929,24 @@ object MundoRepository {
      * (uma fala [CELULAR]), pra o narrador e as pessoas saberem que a troca aconteceu e em que
      * ordem. Fica de fora só o que já está escrito na narração (o narrador que mandou chegar).
      */
+    /** «[foto: …]», «[Foto - …]», «[imagem: …]», «[selfie: …]» em qualquer lugar da mensagem. */
+    private val FOTO_EM_TEXTO = Regex("\\[\\s*(?:foto|imagem|selfie|print|📷)\\s*[:\\-–—]\\s*(.+?)\\s*\\]", RegexOption.IGNORE_CASE)
+
     private fun registrarMsg(mundoId: String, contato: String, msg: MsgCel, naoLida: Boolean, naLinha: Boolean = true) {
+        // Foto que a pessoa mandou escrita como texto: vira foto de verdade (e imagem, se as fotos com IA estiverem ligadas).
+        if (!msg.deMim && msg.fotoId.isBlank()) {
+            FOTO_EM_TEXTO.find(msg.texto)?.let { m ->
+                val desc = m.groupValues[1].trim().trim('"', '\'', '«', '»')
+                if (desc.isNotBlank()) {
+                    val resto = msg.texto.removeRange(m.range).replace(Regex("\\s+"), " ").trim()
+                    if (resto.any { it.isLetterOrDigit() }) registrarMsg(mundoId, contato, msg.copy(id = novaId(), texto = resto), naoLida, naLinha)
+                    val f = Foto(novaId(), desc, msg.hora, "", deQuem = contato)
+                    adicionarFoto(mundoId, f)
+                    registrarMsg(mundoId, contato, msg.copy(texto = "📷 Foto: $desc", fotoId = f.id), naoLida, naLinha)
+                    return
+                }
+            }
+        }
         if (naLinha) registrarNaLinha(mundoId, contato, msg)
         semMensagemDesde = 0
         // Quem te manda mensagem tem seu número e aparece no seu celular.
@@ -970,8 +987,20 @@ object MundoRepository {
     private fun Celular.limparContatos(): Celular {
         val novos = contatos.flatMap { separarNomesDeContato(it) }
             .fold(emptyList<String>()) { acc, n -> if (acc.any { it.equals(n, ignoreCase = true) }) acc else acc + n }
+        val novasFotos = mutableListOf<Foto>()
         val conv = conversas.filter { (k, v) -> nomeDeContatoValido(k) && !(k.contains(',') && v.isEmpty()) }
-        return copy(contatos = novos, conversas = conv, naoLidas = naoLidas.filterKeys { it in conv })
+            .mapValues { (contato, msgs) ->
+                msgs.map { m ->
+                    val achado = if (!m.deMim && m.fotoId.isBlank()) FOTO_EM_TEXTO.matchEntire(m.texto.trim()) else null
+                    val desc = achado?.groupValues?.get(1)?.trim().orEmpty()
+                    if (desc.isBlank()) m else {
+                        val f = Foto(novaId(), desc, m.hora, "", deQuem = contato)
+                        novasFotos += f
+                        m.copy(texto = "📷 Foto: $desc", fotoId = f.id)
+                    }
+                }
+            }
+        return copy(contatos = novos, conversas = conv, naoLidas = naoLidas.filterKeys { it in conv }, fotos = fotos + novasFotos)
     }
 
     /** Salva um número na agenda do celular (sem repetir). */
@@ -2423,7 +2452,7 @@ object MundoRepository {
                 .fold(mutableListOf<String>()) { acc, l -> if (!repetida(l, jaMandou + acc)) acc += l; acc }
                 .take(4)
             if (linhas.isEmpty() || (linhas.first().startsWith("[") &&
-                    !linhas.first().startsWith("[foto", ignoreCase = true) && !linhas.first().startsWith("[re:", ignoreCase = true))
+                    !FOTO_EM_TEXTO.containsMatchIn(linhas.first()) && !linhas.first().startsWith("[re:", ignoreCase = true))
             ) {
                 _digitando.update { it - k }
                 // Iniciativa que não rendeu nada é normal; resposta que some, não: diz o porquê.
@@ -2461,15 +2490,12 @@ object MundoRepository {
                 }
                 _digitando.update { it - k }
                 val hora = _estados.value[mundoId]?.hora.orEmpty()
-                val foto = Regex("^\\[foto:\\s*(.+?)\\]$", RegexOption.IGNORE_CASE).find(l)?.groupValues?.get(1)
-                val f = foto?.let { Foto(novaId(), it, hora, "", deQuem = contato) }
-                if (f != null) adicionarFoto(mundoId, f)
+                // «[foto: …]» é tratado no registrarMsg (vira foto e, se ligado, imagem).
                 registrarMsg(
                     mundoId, contato,
                     MsgCel(
-                        false, if (foto != null) "📷 Foto: $foto" else l, hora,
+                        false, l, hora,
                         citacao = citada?.texto?.take(160).orEmpty(), citacaoDeMim = citada?.deMim == true,
-                        fotoId = f?.id.orEmpty(),
                     ),
                     naoLida = true,
                 )
