@@ -226,13 +226,9 @@ object OpenRouterClient {
                 }
                 throw IOException("OpenRouter HTTP ${response.code}: ${raw.take(200)}")
             }
-            JSONObject(raw)
-                .optJSONArray("choices")
-                ?.optJSONObject(0)
-                ?.optJSONObject("message")
-                ?.optString("content")
-                .orEmpty()
-                .trim()
+            // «content» pode vir null (o modelo só «pensou», ou foi barrado): aí é resposta vazia, não o texto "null".
+            val msg = JSONObject(raw).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
+            if (msg == null || msg.isNull("content")) "" else msg.optString("content").trim().takeUnless { it == "null" }.orEmpty()
         }
     }
 
@@ -349,7 +345,7 @@ object OpenRouterClient {
                 .optJSONArray("choices")
                 ?.optJSONObject(0)
                 ?.optJSONObject("message")
-            val content = message?.optString("content").orEmpty().trim()
+            val content = if (message == null || message.isNull("content")) "" else message.optString("content").trim()
             content.ifBlank { "…" }
         }
     }
@@ -423,7 +419,7 @@ object OpenRouterClient {
                 .optJSONArray("choices")
                 ?.optJSONObject(0)
                 ?.optJSONObject("message")
-                ?.optString("content")
+                ?.let { if (it.isNull("content")) "" else it.optString("content") }
                 .orEmpty()
             content.trim().ifBlank { "Não consegui analisar a mídia." }
         }

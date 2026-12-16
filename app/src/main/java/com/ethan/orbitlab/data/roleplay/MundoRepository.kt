@@ -1079,6 +1079,41 @@ object MundoRepository {
         gravar()
     }
 
+    /**
+     * Volta a conversa até [msgId] e pede a resposta de novo. Mensagem da pessoa: ela some (com tudo
+     * depois) e a pessoa responde outra vez. Mensagem sua: fica, e some só o que veio depois.
+     * O que sai da conversa sai também da linha do tempo da história.
+     */
+    fun refazerDaqui(mundoId: String, contato: String, msgId: String) {
+        val c = celular(mundoId)
+        val chave = c.conversas.keys.firstOrNull { it.equals(contato, ignoreCase = true) } ?: return
+        val l = c.conversas[chave].orEmpty()
+        val i = l.indexOfFirst { it.id == msgId }.takeIf { it >= 0 } ?: return
+        val corte = if (l[i].deMim) i + 1 else i
+        val saem = l.drop(corte)
+        if (saem.isEmpty() && !l[i].deMim) return
+        val k = "$mundoId|$chave"
+        synchronized(respondendoAgora) { deNovo.remove(k) }
+        _digitando.update { it - k }
+        mexerNaConversa(mundoId, chave) { it.take(corte).map { m -> if (m.deMim) m.copy(vista = false) else m } }
+        _celulares.update { m -> m[mundoId]?.let { cel -> m + (mundoId to cel.copy(naoLidas = cel.naoLidas - chave)) } ?: m }
+        // Tira da linha do tempo as linhas dessas mensagens.
+        val linhas = saem.map { linhaCelular(chave, it.deMim, it.texto, it.hora) }.toMutableList()
+        if (linhas.isNotEmpty()) {
+            _sessoes.update { s ->
+                val falas = s[mundoId].orEmpty().asReversed().mapNotNull { f ->
+                    if (f.falanteId != CELULAR || linhas.isEmpty()) return@mapNotNull f
+                    val sobra = f.texto.lines().asReversed().filter { ln -> !linhas.remove(ln) }.asReversed()
+                    if (sobra.isEmpty()) null else f.copy(texto = sobra.joinToString("\n"))
+                }.asReversed()
+                s + (mundoId to falas)
+            }
+        }
+        anotarSemResposta(k, null)
+        gravar()
+        responderPeloCelular(mundoId, chave, deNovoAgora = true)
+    }
+
     private fun marcarVistas(mundoId: String, contato: String) {
         mexerNaConversa(mundoId, contato) { l -> l.map { if (it.deMim && !it.vista) it.copy(vista = true) else it } }
     }

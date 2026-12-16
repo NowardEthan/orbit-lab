@@ -123,8 +123,8 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.AddBox
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.Umbrella
 import androidx.compose.material.icons.rounded.AcUnit
@@ -891,6 +891,7 @@ private fun AppConversa(
     var escolherFoto by remember { mutableStateOf(false) }
     var respondendo by remember { mutableStateOf<MundoRepository.MsgCel?>(null) }
     var menuDe by remember { mutableStateOf<MundoRepository.MsgCel?>(null) }
+    var pedirRefazer by remember { mutableStateOf<MundoRepository.MsgCel?>(null) }
     val escopo = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     val primeiroNome = contato.substringBefore(' ')
@@ -1063,6 +1064,25 @@ private fun AppConversa(
             onResponder = { respondendo = m; menuDe = null },
             onCopiar = { clipboard.setText(AnnotatedString(m.texto)); menuDe = null },
             onApagar = { MundoRepository.apagarMensagem(mundoId, contato, m.id); menuDe = null },
+            onRefazer = { pedirRefazer = m; menuDe = null },
+        )
+    }
+    pedirRefazer?.let { m ->
+        AlertDialog(
+            onDismissRequest = { pedirRefazer = null },
+            containerColor = OrbitTokens.graphiteRaised,
+            title = { Text(if (m.deMim) "Continuar daqui?" else "Refazer daqui?", color = OrbitTokens.textHiN) },
+            text = {
+                Text(
+                    if (m.deMim) "As mensagens depois desta somem e ${contato.substringBefore(' ')} responde de novo a partir dela."
+                    else "Esta mensagem e as que vieram depois somem, e ${contato.substringBefore(' ')} responde de novo.",
+                    color = OrbitTokens.textMidN,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { MundoRepository.refazerDaqui(mundoId, contato, m.id); pedirRefazer = null }) { Text("Refazer", color = VerdeMsg) }
+            },
+            dismissButton = { TextButton(onClick = { pedirRefazer = null }) { Text("Cancelar", color = OrbitTokens.textMidN) } },
         )
     }
     if (escolherFoto) {
@@ -1271,6 +1291,7 @@ private fun MenuMensagem(
     onResponder: () -> Unit,
     onCopiar: () -> Unit,
     onApagar: () -> Unit,
+    onRefazer: () -> Unit,
 ) {
     Box(
         Modifier
@@ -1321,6 +1342,7 @@ private fun MenuMensagem(
             ) {
                 ItemMenuMsg(Icons.AutoMirrored.Rounded.Reply, "Responder", onResponder)
                 ItemMenuMsg(Icons.Rounded.ContentCopy, "Copiar", onCopiar)
+                ItemMenuMsg(Icons.Rounded.Refresh, if (m.deMim) "Continuar daqui" else "Refazer daqui", onRefazer)
                 ItemMenuMsg(Icons.Rounded.Delete, "Apagar pra mim", onApagar, perigo = true)
             }
         }
