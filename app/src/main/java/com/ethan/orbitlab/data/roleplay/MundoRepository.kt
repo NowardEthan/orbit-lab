@@ -160,6 +160,14 @@ object MundoRepository {
         val aniversarios: List<String> = emptyList(),
         /** Deslocamento deste turno: «Ônibus — 25 min». */
         val deslocamento: String = "",
+        /** O que ele comeu neste turno. */
+        val comeu: String = "",
+        /** Quanto dormiu neste turno («7 horas»). */
+        val dormiu: String = "",
+        /** Machucados novos: «Corte no braço — leve». */
+        val ferimentos: List<String> = emptyList(),
+        /** Compras comuns deste turno (o app cobra pela tabela): «Almoço; 2 cervejas». */
+        val compras: List<String> = emptyList(),
     ) {
         val vazio: Boolean get() = local.isBlank() && hora.isBlank() && clima.isBlank() && inventario.isEmpty() && relacoes.isEmpty()
 
@@ -447,6 +455,7 @@ object MundoRepository {
         Vida.iniciar(context.applicationContext.filesDir)
         FichaDoTurno.iniciar(context.applicationContext.filesDir)
         MundoVivo.iniciar(context.applicationContext.filesDir)
+        Corpo.iniciar(context.applicationContext.filesDir)
         carregarFichas()
         carregarPessoas()
         carregarNoticias()
@@ -887,6 +896,7 @@ object MundoRepository {
         Vida.apagar(id)
         FichaDoTurno.apagar(id)
         MundoVivo.apagar(id)
+        Corpo.apagar(id)
         esquecerControles(id)
         gravar()
     }
@@ -914,6 +924,7 @@ object MundoRepository {
         Vida.apagar(id)
         FichaDoTurno.apagar(id)
         MundoVivo.apagar(id)
+        Corpo.apagar(id)
         esquecerControles(id)
         instantaneos.remove(id)
         gravar()
@@ -1870,6 +1881,12 @@ object MundoRepository {
                 // Salário e contas fixas são do app (Vida): o narrador não paga nem cobra de novo.
                 if (entrada && (vida.emprego?.centavos ?: 0L) > 0 && SALARIO.containsMatchIn(t)) return@forEach
                 if (!entrada && vida.custos.any { c -> c.nome.length >= 4 && t.contains(c.nome, ignoreCase = true) }) return@forEach
+                // Compra que o app já cobra pela tabela de preços.
+                if (!entrada && novo.compras.any { c ->
+                        val chave = c.lowercase().split(' ').firstOrNull { it.length >= 4 } ?: return@any false
+                        t.lowercase().contains(chave)
+                    }
+                ) return@forEach
                 val descricao = t.trimStart('+', '-', '−', ' ').replace(Regex("^R\\$\\s*"), "")
                     .replace(Regex("^[\\d.,]+\\s*"), "").trim().trimStart('—', '-', ':', ' ')
                     .ifBlank { if (entrada) "Entrada" else "Gasto" }
@@ -3067,6 +3084,7 @@ object MundoRepository {
         passarDiasDaVida(mundoId, e.hora, nova, n)
         if (Vida.estaNoTrabalho(Vida.de(mundoId), e2.local, dia(nova), minutos(nova))) Vida.marcarTrabalho(mundoId, null)
         entregarCartas(mundoId)
+        Corpo.passar(mundoId, n, agoraAbsoluto(mundoId))?.let { _aviso.value = it }
         // Agenda: avisa uma vez quando falta pouco.
         val agora = minutos(nova)
         if (agora != null) {
@@ -3167,6 +3185,31 @@ object MundoRepository {
         aplicarBanco(mundoId, contas, extrato)
     }
 
+    /** Minutos de jogo entre duas horas da história (contando viradas de dia). */
+    private fun minutosEntreHoras(a: String, b: String): Int {
+        val ma = minutos(a) ?: return 0
+        val mb = minutos(b) ?: return 0
+        val v = viradasDeDia(a, b)
+        return (v * 1440 + mb - ma).coerceAtLeast(0)
+    }
+
+    /** Fome, sono, ferimentos e compras deste turno. */
+    private fun atualizarCorpo(mundoId: String, novo: Estado, horaAntes: String?, horaDepois: String, antigo: Boolean) {
+        val agora = agoraAbsoluto(mundoId)
+        if (horaAntes != null) Corpo.passar(mundoId, minutosEntreHoras(horaAntes, horaDepois), agora)?.let { _aviso.value = it }
+        if (novo.comeu.isNotBlank()) Corpo.comeu(mundoId, novo.comeu)
+        if (novo.dormiu.isNotBlank()) Corpo.dormiu(mundoId, novo.dormiu)
+        if (novo.ferimentos.isNotEmpty()) Corpo.ferimentos(mundoId, novo.ferimentos, agora)
+        if (novo.compras.isNotEmpty()) {
+            val cobrancas = novo.compras.mapNotNull { item ->
+                val (v, comida) = Corpo.preco(item, !antigo) ?: return@mapNotNull null
+                if (comida && novo.comeu.isBlank()) Corpo.comeu(mundoId, item)
+                -v to item.replaceFirstChar { it.uppercase() }
+            }
+            if (cobrancas.isNotEmpty() && saldoDefinido(celular(mundoId))) lancarDaVida(mundoId, cobrancas, horaDepois)
+        }
+    }
+
     /** Minutos absolutos do jogo (dia da Vida + hora), pro correio. */
     private fun agoraAbsoluto(mundoId: String): Long =
         Vida.de(mundoId).dia * 1440L + (minutos(_estados.value[mundoId]?.hora.orEmpty()) ?: 720)
@@ -3202,6 +3245,7 @@ object MundoRepository {
         }
         if (anterior != null) passarDiasDaVida(mundoId, anterior.hora, horaFinal)
         entregarCartas(mundoId)
+        atualizarCorpo(mundoId, novo, anterior?.hora, horaFinal, mundo?.epocaReal != Epoca.ATUAL && mundo?.epocaReal != Epoca.FUTURO)
         val horas = Regex("(\\d+(?:[.,]\\d+)?)\\s*h").find(novo.expediente.lowercase())?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull()
         if (novo.expediente.isNotBlank()) Vida.marcarTrabalho(mundoId, horas)
         else if (Vida.estaNoTrabalho(Vida.de(mundoId), junto.local, dia(junto.hora), minutos(junto.hora))) Vida.marcarTrabalho(mundoId, null)
@@ -3292,6 +3336,7 @@ object MundoRepository {
         val vida: Vida.EstadoVida?,
         val ficha: FichaDoTurno.Dados?,
         val vivo: MundoVivo.Dados?,
+        val corpo: Corpo.Dados?,
     )
 
     /** Por mundo: id da narração → como estava antes dela. Só as últimas, em memória. */
@@ -3304,6 +3349,7 @@ object MundoRepository {
             Vida.vidas.value[mundoId],
             FichaDoTurno.dados.value[mundoId],
             MundoVivo.dados.value[mundoId],
+            Corpo.dados.value[mundoId],
         )
     }
 
@@ -3327,6 +3373,7 @@ object MundoRepository {
         Vida.restaurar(mundoId, i.vida)
         FichaDoTurno.restaurar(mundoId, i.ficha)
         MundoVivo.restaurar(mundoId, i.vivo)
+        Corpo.restaurar(mundoId, i.corpo)
     }
 
     fun refazer(mundoId: String) {
@@ -3698,6 +3745,7 @@ object MundoRepository {
                 "custos|contas fixas" to "custos", "expediente" to "expediente",
                 "presentes|na cena" to "presentes", "rotinas?" to "rotinas", "data" to "data",
                 "anivers[aá]rios?" to "aniversarios", "deslocamento|viagem" to "deslocamento",
+                "comeu" to "comeu", "dormiu" to "dormiu", "ferimentos?" to "ferimentos", "compras?" to "compras",
             ),
         )
         if (p.isEmpty()) return null
@@ -3737,6 +3785,10 @@ object MundoRepository {
             data = v("data"),
             aniversarios = l("aniversarios").take(6),
             deslocamento = v("deslocamento"),
+            comeu = v("comeu"),
+            dormiu = v("dormiu"),
+            ferimentos = l("ferimentos").take(4),
+            compras = l("compras").take(10),
         )
     }
 
@@ -4085,6 +4137,9 @@ object MundoRepository {
                 append("\ndata: dia e mês de hoje na história, ex.: 14 de março (só quando ficar claro; depois -)")
                 append("\nrotinas: rotina de alguém que ficou clara neste turno, ex.: Ana — seg a sex 08:00-17:00 Faculdade (quase sempre -)")
                 append("\naniversarios: Nome — dd/mm, quando alguém disser o aniversário (quase sempre -)")
+                append("\ncompras: coisas comuns que ele comprou neste turno, ex.: Almoço; 2 cervejas (o app cobra; ou -)")
+                append("\ncomeu: o que ele comeu neste turno (ou -)\ndormiu: quanto dormiu neste turno, ex.: 7 horas (ou -)")
+                append("\nferimentos: machucado novo e gravidade, ex.: Corte no braço — leve (ou -)")
                 append("\nposses: Coisa — detalhe; Coisa — detalhe (ou -)")
                 append("\nconquistas: título curto (quase sempre -)")
                 append("\nemails: Remetente — Assunto — texto (quase sempre -)")
@@ -4131,6 +4186,9 @@ object MundoRepository {
                         _pessoas.value[mundo.id].orEmpty().map { it.nome }.take(12), mundo.epocaReal == Epoca.ATUAL,
                     ),
                 )
+                append(Corpo.paraNarrador(mundo.id, mundo.temCelular, moeda(mundo.id)))
+                append("\nINVENTÁRIO É A VERDADE: ele só usa o que está no inventário ou nas posses. Se tentar usar algo que não tem, ")
+                append("não tem (ele procura e não acha). O que ele vende, perde, come ou dá some do inventário.")
                 _progressos.value[mundo.id]?.let { p ->
                     if (p.conquistas.isNotEmpty()) {
                         append("\nConquistas que ele já tem (não repita): ").append(p.conquistas.takeLast(15).joinToString("; ") { it.titulo })

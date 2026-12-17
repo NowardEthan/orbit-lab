@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ethan.orbitlab.data.roleplay.MundoRepository
 import com.ethan.orbitlab.data.roleplay.Vida
+import com.ethan.orbitlab.data.roleplay.Corpo
 import com.ethan.orbitlab.ui.theme.OrbitMetrics
 import com.ethan.orbitlab.ui.theme.OrbitTokens
 import com.ethan.orbitlab.ui.theme.orbitPressable
@@ -186,6 +187,7 @@ private fun AbaVoce(
     onEsperar: ((String) -> Unit)?,
 ) {
     CartaoAgora(e)
+    CorpoDoUsuario(mundoId)
     if (e.mana != null || !e.habilidades.isNullOrEmpty()) PoderesDoUsuario(e)
     if (e.compromissos.isNotEmpty()) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1078,6 +1080,30 @@ private fun CartaoGente(
 }
 
 /** Mana e poderes (só em mundo com poderes/magia). */
+/** Fome, sono e ferimentos: o app conta com o relógio da história. */
+@Composable
+private fun CorpoDoUsuario(mundoId: String) {
+    val todos by Corpo.dados.collectAsState()
+    val c = todos[mundoId] ?: Corpo.Dados()
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        TituloSecao("Corpo")
+        @Composable
+        fun linha(rotulo: String, valor: Int, legenda: String, alerta: Boolean) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(rotulo, color = OrbitTokens.textMidN, fontSize = 13.sp, modifier = Modifier.width(64.dp))
+                BarrinhaEnergia(valor, Modifier.weight(1f), cor = if (alerta) VermelhoSuave else Perola)
+                Spacer(Modifier.width(10.dp))
+                Text(legenda, color = if (alerta) VermelhoSuave else OrbitTokens.textMidN, fontSize = 12.sp, modifier = Modifier.width(104.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        linha("Barriga", 100 - c.fome, c.rotuloFome, c.fome >= 60)
+        linha("Sono", (100 - c.acordado * 100 / (24 * 60)).coerceIn(0, 100), "acordado há ${c.horasAcordado}h", c.acordado >= 17 * 60)
+        c.ferimentos.forEach { f ->
+            Text("✚ ${f.nome} · ${f.gravidade}", color = if (f.gravidade == "leve") OrbitTokens.textMidN else VermelhoSuave, fontSize = 12.5.sp)
+        }
+    }
+}
+
 @Composable
 private fun PoderesDoUsuario(e: MundoRepository.Estado) {
     val violeta = Color(0xFFA996DA)
