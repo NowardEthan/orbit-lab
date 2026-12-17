@@ -233,6 +233,17 @@ object Cidade {
 
     fun grupo(mundoId: String, id: String): Grupo? = de(mundoId).grupos.firstOrNull { it.id == id }
 
+    /** Grupo com esse nome (igual, ou um contém o outro quando o nome é comprido o bastante pra não confundir com gente). */
+    fun grupoPorNome(mundoId: String, nome: String): Grupo? {
+        val y = norm(nome)
+        if (y.length < 3) return null
+        return de(mundoId).grupos.firstOrNull { norm(it.nome) == y } ?: de(mundoId).grupos.firstOrNull { g ->
+            val x = norm(g.nome)
+            val curto = if (x.length < y.length) x else y
+            curto.length >= 8 && (curto.any { it.isDigit() } || ' ' in curto) && (x.contains(y) || y.contains(x))
+        }
+    }
+
     fun adicionarMsg(
         mundoId: String,
         grupoId: String,

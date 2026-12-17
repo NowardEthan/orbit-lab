@@ -139,6 +139,7 @@ import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.DirectionsWalk
@@ -193,6 +194,7 @@ private sealed interface TelaCel {
     data object Busca : TelaCel
     data object Pistas : TelaCel
     data class Grupo(val id: String) : TelaCel
+    data class InfoGrupo(val id: String) : TelaCel
     data object NovoGrupo : TelaCel
 }
 
@@ -296,6 +298,7 @@ internal fun CelularJogo(
             is TelaCel.VerFoto -> TelaCel.Galeria
             is TelaCel.MuralPerfil, is TelaCel.MuralPost, is TelaCel.MuralNovo -> TelaCel.Mural
             is TelaCel.Grupo, TelaCel.NovoGrupo -> TelaCel.Mensagens
+            is TelaCel.InfoGrupo -> TelaCel.Grupo(t.id)
             else -> TelaCel.Inicio
         }
     }
@@ -331,7 +334,18 @@ internal fun CelularJogo(
                                 mundoId, celular, contatos, onVoltar = voltar,
                                 onGrupo = { tela = TelaCel.Grupo(it) }, onNovoGrupo = { tela = TelaCel.NovoGrupo },
                             ) { tela = TelaCel.Conversa(it) }
-                            is TelaCel.Grupo -> AppGrupo(mundoId, t.id, onVoltar = voltar)
+                            is TelaCel.Grupo -> AppGrupo(
+                                mundoId, t.id, onVoltar = voltar,
+                                onInfo = { tela = TelaCel.InfoGrupo(t.id) },
+                                onMensagem = { tela = TelaCel.Conversa(it) },
+                                onPerfil = { tela = TelaCel.Perfil(it) },
+                            )
+                            is TelaCel.InfoGrupo -> AppInfoGrupo(
+                                mundoId, t.id, contatos, onVoltar = voltar,
+                                onMensagem = { tela = TelaCel.Conversa(it) },
+                                onPerfil = { tela = TelaCel.Perfil(it) },
+                                onSaiu = { tela = TelaCel.Mensagens },
+                            )
                             TelaCel.NovoGrupo -> AppNovoGrupo(contatos, onVoltar = voltar) { nome, membros ->
                                 tela = TelaCel.Grupo(MundoRepository.criarGrupo(mundoId, nome, membros))
                             }
@@ -771,13 +785,43 @@ private fun AppMensagens(
     val todos = (celular.conversas.keys + contatos).distinctBy { it.lowercase() }.filter { MundoRepository.nomeDeContatoValido(it) }
     val perto = remember(nFalas, todos) { todos.filter { MundoRepository.pertoDeVoce(mundoId, it) } }
     fun naoLidas(n: String) = celular.naoLidas[n] ?: 0
-    val totalNaoLidas = todos.count { naoLidas(it) > 0 }
+    val totalNaoLidas = todos.count { naoLidas(it) > 0 } + grupos.count { it.naoLidas > 0 }
+    val andando by MundoRepository.cidadeAndando.collectAsState()
+    val atualizando = "$mundoId|atualizar" in andando
+    var confirmarAtualizar by remember { mutableStateOf(false) }
+    val gruposVisiveis = grupos
+        .filter { busca.isBlank() || it.nome.contains(busca.trim(), ignoreCase = true) || it.membros.any { m -> m.contains(busca.trim(), ignoreCase = true) } }
+        .filter { !soNaoLidas || it.naoLidas > 0 }
+        .sortedWith(compareByDescending<Cidade.Grupo> { it.naoLidas > 0 }.thenByDescending { it.ultimaVez }.thenByDescending { it.msgs.size })
+    if (confirmarAtualizar) {
+        AlertDialog(
+            onDismissRequest = { confirmarAtualizar = false },
+            containerColor = OrbitTokens.graphiteRaised,
+            icon = { Icon(Icons.Rounded.Sync, contentDescription = null, tint = VerdeMsg) },
+            title = { Text("Atualizar pela história", color = OrbitTokens.textHiN) },
+            text = {
+                Text(
+                    "Relê a história e a memória e arruma o Papo: cria os grupos em que você entrou (com quem está neles e as mensagens que apareceram), " +
+                        "salva os contatos que você tem de verdade e tira as conversas que eram grupo ou pedaço de frase. Usa o modelo da memória.",
+                    color = OrbitTokens.textMidN, fontSize = 14.sp, lineHeight = 20.sp,
+                )
+            },
+            confirmButton = { TextButton(onClick = { confirmarAtualizar = false; MundoRepository.atualizarCelularPelaHistoria(mundoId) }) { Text("Atualizar", color = VerdeMsg) } },
+            dismissButton = { TextButton(onClick = { confirmarAtualizar = false }) { Text("Cancelar", color = OrbitTokens.textMidN) } },
+        )
+    }
     val ordem = todos
         .sortedWith(compareByDescending<String> { naoLidas(it) > 0 }.thenByDescending { celular.conversas[it]?.size ?: 0 })
         .filter { busca.isBlank() || it.contains(busca.trim(), ignoreCase = true) }
         .filter { !soNaoLidas || naoLidas(it) > 0 }
     Column(Modifier.fillMaxSize().background(Color(0xFF111214))) {
-        CabecalhoApp("Papo", onVoltar)
+        CabecalhoApp("Papo", onVoltar, sub = if (atualizando) "Relendo a história…" else null, corSub = VerdeMsg) {
+            if (atualizando) {
+                Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = VerdeMsg, strokeWidth = 2.dp, modifier = Modifier.size(18.dp)) }
+            } else {
+                BotaoTopo(Icons.Rounded.Sync, "Atualizar pela história", VerdeMsg) { confirmarAtualizar = true }
+            }
+        }
         CampoBusca(busca, { busca = it }, "Buscar")
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 16.dp)) {
             if (perto.isNotEmpty() && busca.isBlank()) {
@@ -821,33 +865,27 @@ private fun AppMensagens(
                         Text("Novo grupo", color = OrbitTokens.textHiN, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
-                items(grupos.sortedByDescending { it.msgs.size }, key = { "g" + it.id }) { g ->
-                    val ultima = g.msgs.lastOrNull()
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).orbitPressable(onClick = { onGrupo(g.id) }).padding(vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(Modifier.size(54.dp).clip(CircleShape).background(Color(0xFF24262B)), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Rounded.Groups, contentDescription = null, tint = OrbitTokens.textMidN, modifier = Modifier.size(26.dp))
-                        }
-                        Spacer(Modifier.width(13.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(g.nome, color = OrbitTokens.textHiN, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (gruposVisiveis.isEmpty()) {
+                    item(key = "sem-grupos") {
+                        Column(Modifier.padding(vertical = 12.dp)) {
+                            Text("Nenhum grupo ainda.", color = OrbitTokens.textMidN, fontSize = 14.sp)
                             Text(
-                                ultima?.let { (if (it.autor.isBlank()) "Você" else it.autor.substringBefore(' ')) + ": " + it.texto.ifBlank { "📎 " + it.anexoNome } } ?: g.membros.joinToString(", ") { it.substringBefore(' ') },
-                                color = if (g.naoLidas > 0) OrbitTokens.textHiN else OrbitTokens.textLowN, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                "Se a história disse que você entrou num grupo e ele não está aqui, toque em «Atualizar pela história».",
+                                color = OrbitTokens.textLowN, fontSize = 13.sp, lineHeight = 18.sp,
                             )
-                        }
-                        if (g.naoLidas > 0) {
-                            Box(
-                                Modifier.height(22.dp).widthIn(min = 22.dp).clip(CircleShape).background(VerdeMsg).padding(horizontal = 6.dp),
-                                contentAlignment = Alignment.Center,
-                            ) { Text("${g.naoLidas}", color = Color(0xFF0C1A12), fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                            Spacer(Modifier.height(10.dp))
+                            FiltroCel(if (atualizando) "Relendo a história…" else "Atualizar pela história", true) { if (!atualizando) confirmarAtualizar = true }
                         }
                     }
                 }
+                items(gruposVisiveis, key = { "g" + it.id }) { g ->
+                    LinhaGrupo(g, "$mundoId|grupo|${g.id}" in andando) { onGrupo(g.id) }
+                }
             } else {
-            if (ordem.isEmpty()) {
+            items(gruposVisiveis, key = { "tg" + it.id }) { g ->
+                LinhaGrupo(g, "$mundoId|grupo|${g.id}" in andando) { onGrupo(g.id) }
+            }
+            if (ordem.isEmpty() && gruposVisiveis.isEmpty()) {
                 item {
                     Text(
                         when {
@@ -3705,13 +3743,20 @@ private val FundoPapo = Color(0xFF0D1311)
 private val BolhaDeles = Color(0xFF1C2226)
 
 @Composable
-private fun AppGrupo(mundoId: String, grupoId: String, onVoltar: () -> Unit) {
+private fun AppGrupo(
+    mundoId: String,
+    grupoId: String,
+    onVoltar: () -> Unit,
+    onInfo: () -> Unit = {},
+    onMensagem: (String) -> Unit = {},
+    onPerfil: (String) -> Unit = {},
+) {
     val cidade by Cidade.dados.collectAsState()
     val andando by MundoRepository.cidadeAndando.collectAsState()
     val g = cidade[mundoId]?.grupos?.firstOrNull { it.id == grupoId }
     var texto by remember { mutableStateOf("") }
     var apagar by remember { mutableStateOf(false) }
-    var info by remember { mutableStateOf(false) }
+    var membro by remember { mutableStateOf<String?>(null) }
     var anexoAberto by remember { mutableStateOf<String?>(null) }
     val lista = rememberLazyListState()
     LaunchedEffect(grupoId) { MundoRepository.abrirGrupo(mundoId, grupoId) }
@@ -3738,37 +3783,7 @@ private fun AppGrupo(mundoId: String, grupoId: String, onVoltar: () -> Unit) {
             dismissButton = { TextButton(onClick = { apagar = false }) { Text("Cancelar", color = OrbitTokens.textMidN) } },
         )
     }
-    if (info) {
-        AlertDialog(
-            onDismissRequest = { info = false },
-            containerColor = OrbitTokens.graphiteRaised,
-            title = { Text(g.nome, color = OrbitTokens.textHiN) },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (g.sobre.isNotBlank()) Text(g.sobre, color = OrbitTokens.textMidN, fontSize = 13.sp)
-                    Text("$participantes participantes", color = OrbitTokens.textLowN, fontSize = 12.sp)
-                    Text("Você", color = OrbitTokens.textHiN, fontSize = 15.sp)
-                    g.membros.forEach { n ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            AvatarContato(n, 30)
-                            Spacer(Modifier.width(10.dp))
-                            Text(n, color = OrbitTokens.textHiN, fontSize = 15.sp)
-                        }
-                    }
-                    val anexos = g.msgs.filter { it.anexoNome.isNotBlank() }
-                    if (anexos.isNotEmpty()) {
-                        Spacer(Modifier.height(6.dp))
-                        Text("Arquivos e links · ${anexos.size}", color = OrbitTokens.textLowN, fontSize = 12.sp)
-                        anexos.takeLast(8).asReversed().forEach { m ->
-                            Text("• ${m.anexoNome}", color = OrbitTokens.textMidN, fontSize = 13.sp, modifier = Modifier.orbitPressable(onClick = { info = false; anexoAberto = m.id }))
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { info = false }) { Text("Fechar", color = VerdeMsg) } },
-            dismissButton = { TextButton(onClick = { info = false; apagar = true }) { Text("Sair do grupo", color = Coral) } },
-        )
-    }
+    membro?.let { n -> DialogoMembro(mundoId, n, g.nome, { membro = null }, { membro = null; onMensagem(it) }, { membro = null; onPerfil(it) }) }
     anexoAberto?.let { id ->
         val m = g.msgs.firstOrNull { it.id == id }
         LaunchedEffect(id) { MundoRepository.abrirAnexo(mundoId, grupoId, id) }
@@ -3810,10 +3825,8 @@ private fun AppGrupo(mundoId: String, grupoId: String, onVoltar: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onVoltar) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Voltar", tint = OrbitTokens.textHiN) }
-            Row(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).orbitPressable(onClick = { info = true }).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(40.dp).clip(CircleShape).background(Color(0xFF1F4D36)), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.Groups, contentDescription = null, tint = Color(0xFFBFEBD2), modifier = Modifier.size(22.dp))
-                }
+            Row(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).orbitPressable(onClick = onInfo).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                AvatarGrupo(g.nome, 40)
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(g.nome, color = OrbitTokens.textHiN, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -3845,7 +3858,7 @@ private fun AppGrupo(mundoId: String, grupoId: String, onVoltar: () -> Unit) {
                     verticalAlignment = Alignment.Top,
                 ) {
                     if (!minha) {
-                        if (!mesmoAutor) AvatarContato(m.autor, 28) else Spacer(Modifier.width(28.dp))
+                        if (!mesmoAutor) Box(Modifier.clip(CircleShape).orbitPressable(onClick = { membro = m.autor })) { AvatarContato(m.autor, 28) } else Spacer(Modifier.width(28.dp))
                         Spacer(Modifier.width(6.dp))
                     }
                     val forma = if (minha) RoundedCornerShape(topStart = 16.dp, topEnd = if (mesmoAutor) 16.dp else 4.dp, bottomStart = 16.dp, bottomEnd = 16.dp)
@@ -3853,7 +3866,7 @@ private fun AppGrupo(mundoId: String, grupoId: String, onVoltar: () -> Unit) {
                     Column(
                         Modifier.widthIn(max = 280.dp).clip(forma).background(if (minha) BolhaMinha else BolhaDeles).padding(horizontal = 10.dp, vertical = 6.dp),
                     ) {
-                        if (!minha && !mesmoAutor) Text(m.autor, color = corDoNome(m.autor), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                        if (!minha && !mesmoAutor) Text(m.autor, color = corDoNome(m.autor), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.orbitPressable(onClick = { membro = m.autor }))
                         if (m.anexoNome.isNotBlank()) {
                             Row(
                                 Modifier.padding(vertical = 4.dp).widthIn(min = 200.dp).clip(RoundedCornerShape(10.dp)).background(Color.Black.copy(alpha = 0.22f))
@@ -3879,6 +3892,277 @@ private fun AppGrupo(mundoId: String, grupoId: String, onVoltar: () -> Unit) {
         LinhaEscrever(texto, { texto = it }, "Mensagem", habilitado = true, cor = VerdeMsg) {
             MundoRepository.falarNoGrupo(mundoId, grupoId, texto)
             texto = ""
+        }
+    }
+}
+
+/** Foto do grupo: cor e símbolo próprios, pelo assunto do nome (turma, família, trabalho…), pra reconhecer de longe. */
+private fun simboloDoGrupo(nome: String): String {
+    val n = nome.lowercase()
+    return when {
+        Regex("comput|turma|sala|facul|escola|aula|curso|class|20\\d\\d|semestre|prova").containsMatchIn(n) -> "🎓"
+        Regex("fam[ií]lia|m[aã]e|pai|primos|tios|vov").containsMatchIn(n) -> "🏡"
+        Regex("trabalho|equipe|empresa|loja|plant[aã]o|turno|escrit|time de").containsMatchIn(n) -> "💼"
+        Regex("futebol|fut|pelada|treino|academia|gym|corrida").containsMatchIn(n) -> "⚽"
+        Regex("jogo|game|gamer|rpg|lol|valorant").containsMatchIn(n) -> "🎮"
+        Regex("festa|rol[eê]|balada|churras|niver|anivers").containsMatchIn(n) -> "🎉"
+        Regex("condom|pr[eé]dio|vizinh|rua|bairro|rep[uú]blica|casa").containsMatchIn(n) -> "🏢"
+        Regex("igreja|c[eé]lula|culto").containsMatchIn(n) -> "⛪"
+        Regex("m[uú]sica|banda|ensaio").containsMatchIn(n) -> "🎸"
+        Regex("investig|caso|pista|mist[eé]rio|detetive").containsMatchIn(n) -> "🔎"
+        Regex("amig|galera|bonde|parceiros|fofoca|resenha").containsMatchIn(n) -> "💬"
+        else -> ""
+    }
+}
+
+@Composable
+private fun AvatarGrupo(nome: String, tamanho: Int) {
+    val base = CORES_AVATAR[(nome.lowercase().hashCode() and 0x7fffffff) % CORES_AVATAR.size]
+    val simbolo = simboloDoGrupo(nome)
+    Box(
+        Modifier.size(tamanho.dp).clip(CircleShape).background(Brush.linearGradient(listOf(lerp(base, Color.White, 0.22f), lerp(base, Color.Black, 0.25f)))),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (simbolo.isNotBlank()) Text(simbolo, fontSize = (tamanho * 0.44f).sp)
+        else Icon(Icons.Rounded.Groups, contentDescription = null, tint = Color.White, modifier = Modifier.size((tamanho * 0.5f).dp))
+    }
+}
+
+/** Linha de grupo nas listas do Papo. */
+@Composable
+private fun LinhaGrupo(g: Cidade.Grupo, digitando: Boolean, onClick: () -> Unit) {
+    val ultima = g.msgs.lastOrNull()
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).orbitPressable(onClick = onClick).padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AvatarGrupo(g.nome, 54)
+        Spacer(Modifier.width(13.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(g.nome, color = OrbitTokens.textHiN, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                ultima?.hora?.let { horaCurtaOuVazia(it) }?.takeIf { it.isNotBlank() }?.let {
+                    Text(it, color = if (g.naoLidas > 0) VerdeMsg else OrbitTokens.textLowN, fontSize = 12.sp)
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    when {
+                        digitando -> "alguém está digitando…"
+                        ultima != null -> (if (ultima.autor.isBlank()) "Você" else ultima.autor.substringBefore(' ')) + ": " +
+                            ultima.texto.ifBlank { "📎 " + ultima.anexoNome }
+                        else -> g.membros.joinToString(", ") { it.substringBefore(' ') }.ifBlank { "Grupo" }
+                    },
+                    color = if (digitando) VerdeMsg else if (g.naoLidas > 0) OrbitTokens.textHiN else OrbitTokens.textLowN,
+                    fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                )
+                if (g.naoLidas > 0) {
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        Modifier.height(22.dp).widthIn(min = 22.dp).clip(CircleShape).background(VerdeMsg).padding(horizontal = 6.dp),
+                        contentAlignment = Alignment.Center,
+                    ) { Text(if (g.naoLidas > 99) "99+" else "${g.naoLidas}", color = Color(0xFF0C1A12), fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                }
+            }
+        }
+    }
+}
+
+/** Toque numa pessoa do grupo: quem é, a bio, e o atalho pra mandar mensagem direto. */
+@Composable
+private fun DialogoMembro(mundoId: String, nome: String, grupo: String, onFechar: () -> Unit, onMensagem: (String) -> Unit, onPerfil: (String) -> Unit) {
+    val p = remember(mundoId, nome) { MundoRepository.perfil(mundoId, nome) }
+    AlertDialog(
+        onDismissRequest = onFechar,
+        containerColor = OrbitTokens.graphiteRaised,
+        text = {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                AvatarContato(nome, 84)
+                Spacer(Modifier.height(10.dp))
+                Text(nome, color = OrbitTokens.textHiN, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                Text("Do grupo $grupo", color = OrbitTokens.textLowN, fontSize = 12.sp)
+                Spacer(Modifier.height(12.dp))
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(CampoCel).padding(12.dp)) {
+                    Text("RECADO", color = OrbitTokens.textLowN, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp)
+                    Text(p.sobre.ifBlank { "Disponível" }.take(220), color = OrbitTokens.textHiN, fontSize = 14.sp, lineHeight = 19.sp)
+                    if (p.comoEsta.isNotBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text("Com você: " + p.comoEsta.take(140), color = OrbitTokens.textMidN, fontSize = 13.sp)
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FiltroCel("Mensagem", true) { onMensagem(nome) }
+                    FiltroCel("Ver perfil", false) { onPerfil(nome) }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onFechar) { Text("Fechar", color = OrbitTokens.textMidN) } },
+    )
+}
+
+/** Dados do grupo em tela cheia: foto, descrição, arquivos, participantes com recado e sair. */
+@Composable
+private fun AppInfoGrupo(
+    mundoId: String,
+    grupoId: String,
+    contatos: List<String>,
+    onVoltar: () -> Unit,
+    onMensagem: (String) -> Unit,
+    onPerfil: (String) -> Unit,
+    onSaiu: () -> Unit,
+) {
+    val cidade by Cidade.dados.collectAsState()
+    val g = cidade[mundoId]?.grupos?.firstOrNull { it.id == grupoId }
+    var membro by remember { mutableStateOf<String?>(null) }
+    var sair by remember { mutableStateOf(false) }
+    var editar by remember { mutableStateOf(false) }
+    var anexoAberto by remember { mutableStateOf<String?>(null) }
+    var adicionar by remember { mutableStateOf(false) }
+    if (g == null) { LaunchedEffect(Unit) { onSaiu() }; return }
+    val participantes = maxOf(g.total, g.membros.size + 1)
+    membro?.let { n -> DialogoMembro(mundoId, n, g.nome, { membro = null }, { membro = null; onMensagem(it) }, { membro = null; onPerfil(it) }) }
+    if (sair) {
+        AlertDialog(
+            onDismissRequest = { sair = false },
+            containerColor = OrbitTokens.graphiteRaised,
+            title = { Text("Sair de «${g.nome}»?", color = OrbitTokens.textHiN) },
+            text = { Text("O grupo e as mensagens somem do seu celular.", color = OrbitTokens.textMidN) },
+            confirmButton = { TextButton(onClick = { sair = false; Cidade.apagarGrupo(mundoId, grupoId); onSaiu() }) { Text("Sair do grupo", color = Coral) } },
+            dismissButton = { TextButton(onClick = { sair = false }) { Text("Cancelar", color = OrbitTokens.textMidN) } },
+        )
+    }
+    if (editar) {
+        var t by remember { mutableStateOf(g.sobre) }
+        AlertDialog(
+            onDismissRequest = { editar = false },
+            containerColor = OrbitTokens.graphiteRaised,
+            title = { Text("Descrição do grupo", color = OrbitTokens.textHiN) },
+            text = { CampoLinha("Sobre o que é o grupo", t) { t = it } },
+            confirmButton = { TextButton(onClick = { editar = false; Cidade.mexerGrupo(mundoId, grupoId) { it.copy(sobre = t.trim().take(200)) } }) { Text("Salvar", color = VerdeMsg) } },
+            dismissButton = { TextButton(onClick = { editar = false }) { Text("Cancelar", color = OrbitTokens.textMidN) } },
+        )
+    }
+    if (adicionar) {
+        EscolherPessoa(mundoId, contatos.filter { c -> g.membros.none { it.equals(c, ignoreCase = true) } }, "Adicionar ao grupo", { adicionar = false }) { n ->
+            adicionar = false
+            Cidade.mexerGrupo(mundoId, grupoId) { it.copy(membros = (it.membros + n).distinct(), total = if (it.total > 0) it.total + 1 else 0) }
+        }
+    }
+    anexoAberto?.let { id ->
+        val m = g.msgs.firstOrNull { it.id == id }
+        LaunchedEffect(id) { MundoRepository.abrirAnexo(mundoId, grupoId, id) }
+        if (m != null) {
+            AlertDialog(
+                onDismissRequest = { anexoAberto = null },
+                containerColor = OrbitTokens.graphiteRaised,
+                icon = { Icon(iconeDoAnexo(m.anexoTipo), contentDescription = null, tint = VerdeMsg) },
+                title = { Text(m.anexoNome, color = OrbitTokens.textHiN, fontSize = 17.sp) },
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        Text("Enviado por ${m.autor}", color = OrbitTokens.textLowN, fontSize = 12.sp)
+                        Spacer(Modifier.height(10.dp))
+                        Text(m.anexoConteudo.ifBlank { "Abrindo…" }, color = OrbitTokens.textHiN, fontSize = 14.sp, lineHeight = 20.sp)
+                    }
+                },
+                confirmButton = { TextButton(onClick = { anexoAberto = null }) { Text("Fechar", color = VerdeMsg) } },
+            )
+        }
+    }
+    Column(Modifier.fillMaxSize().background(FundoPapo)) {
+        TopoApp("Dados do grupo", onVoltar)
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
+            item(key = "topo") {
+                Column(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    AvatarGrupo(g.nome, 104)
+                    Spacer(Modifier.height(12.dp))
+                    Text(g.nome, color = OrbitTokens.textHiN, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 24.dp))
+                    Text("Grupo · $participantes participantes", color = OrbitTokens.textLowN, fontSize = 13.sp)
+                }
+            }
+            item(key = "sobre") {
+                Column(
+                    Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(BarraCel)
+                        .orbitPressable(onClick = { editar = true }).padding(14.dp),
+                ) {
+                    Text(g.sobre.ifBlank { "Adicionar descrição do grupo" }, color = if (g.sobre.isBlank()) VerdeMsg else OrbitTokens.textHiN, fontSize = 14.sp, lineHeight = 19.sp)
+                    val desde = g.msgs.firstOrNull()?.hora?.let { horaCurtaOuVazia(it) }.orEmpty()
+                    if (desde.isNotBlank()) Text("Você entrou às $desde", color = OrbitTokens.textLowN, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+                }
+            }
+            val anexos = g.msgs.filter { it.anexoNome.isNotBlank() }
+            if (anexos.isNotEmpty()) {
+                item(key = "anexos") {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(BarraCel).padding(vertical = 12.dp)) {
+                        Text("Arquivos, links e docs · ${anexos.size}", color = OrbitTokens.textMidN, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 14.dp))
+                        Spacer(Modifier.height(10.dp))
+                        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            anexos.asReversed().take(12).forEach { m ->
+                                Column(
+                                    Modifier.width(112.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF232A2E)).orbitPressable(onClick = { anexoAberto = m.id }).padding(10.dp),
+                                ) {
+                                    Icon(iconeDoAnexo(m.anexoTipo), contentDescription = null, tint = if (m.anexoTipo == "pdf") Color(0xFFE8968A) else VerdeMsg, modifier = Modifier.size(24.dp))
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(m.anexoNome, color = OrbitTokens.textHiN, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 15.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            item(key = "gente-titulo") {
+                Row(Modifier.padding(start = 30.dp, end = 30.dp, top = 16.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("$participantes participantes", color = OrbitTokens.textMidN, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    Text("Adicionar", color = VerdeMsg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.clip(RoundedCornerShape(8.dp)).orbitPressable(onClick = { adicionar = true }).padding(6.dp))
+                }
+            }
+            item(key = "voce") {
+                Row(Modifier.padding(horizontal = 16.dp).fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(44.dp).clip(CircleShape).background(CampoCel), contentAlignment = Alignment.Center) {
+                        Text("Eu", color = OrbitTokens.textHiN, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Text("Você", color = OrbitTokens.textHiN, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                }
+            }
+            items(g.membros, key = { "m$it" }) { n ->
+                val bio = remember(mundoId, n) { MundoRepository.perfil(mundoId, n).sobre }
+                val ativo = g.msgs.takeLast(30).count { it.autor.equals(n, ignoreCase = true) }
+                val salvo = contatos.any { it.substringBefore(' ').equals(n.substringBefore(' '), ignoreCase = true) }
+                Row(
+                    Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).orbitPressable(onClick = { membro = n })
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AvatarContato(n, 44)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(n, color = corDoNome(n), fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(bio.ifBlank { if (salvo) "Nos seus contatos" else "Disponível" }, color = OrbitTokens.textLowN, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (ativo >= 3) {
+                        Text("ativo", color = VerdeMsg, fontSize = 11.sp, modifier = Modifier.padding(start = 8.dp))
+                    }
+                }
+            }
+            val outros = participantes - g.membros.size - 1
+            if (outros > 0) {
+                item(key = "outros") {
+                    Text(
+                        "e mais $outros pessoas que ainda não apareceram na história",
+                        color = OrbitTokens.textLowN, fontSize = 13.sp,
+                        modifier = Modifier.padding(horizontal = 30.dp, vertical = 8.dp),
+                    )
+                }
+            }
+            item(key = "sair") {
+                Text(
+                    "Sair do grupo",
+                    color = Coral, fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(BarraCel)
+                        .orbitPressable(onClick = { sair = true }).padding(14.dp),
+                )
+            }
         }
     }
 }
