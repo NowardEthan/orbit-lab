@@ -543,7 +543,7 @@ private fun AbaVida(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     linha.forEach { item ->
                         Box(Modifier.weight(1f)) {
-                            CartaoItem(item, baterias[MundoRepository.nomeDoItem(item).lowercase()], onAcao)
+                            CartaoItem(item, baterias[MundoRepository.nomeDoItem(item).lowercase()], onAcao, mundoId)
                         }
                     }
                     repeat(3 - linha.size) { Spacer(Modifier.weight(1f)) }

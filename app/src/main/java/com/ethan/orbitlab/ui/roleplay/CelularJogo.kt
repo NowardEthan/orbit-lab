@@ -425,7 +425,7 @@ private fun TelaSemBateria() {
         Text("Sem bateria", color = OrbitTokens.textMidN, fontSize = 16.sp)
         Spacer(Modifier.height(6.dp))
         Text(
-            "Coloque pra carregar (painel → Vida → toque no celular) e deixe o tempo passar.",
+            "Coloque pra carregar no painel (Vida → toque no celular). Na tomada enche em cerca de 1h30.",
             color = OrbitTokens.textLowN,
             fontSize = 13.sp,
             textAlign = TextAlign.Center,

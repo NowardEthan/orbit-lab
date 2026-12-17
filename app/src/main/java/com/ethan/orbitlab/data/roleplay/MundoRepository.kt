@@ -2973,6 +2973,7 @@ object MundoRepository {
      */
     private fun atualizarBaterias(mundoId: String, e: Estado): Estado {
         val antes = _baterias.value[mundoId] ?: Baterias()
+        val localAntes = _estados.value[mundoId]?.local.orEmpty()
         val dt = minutosEntre(antes.hora, e.hora) ?: 0
         val itens = antes.itens.toMutableMap()
         // 1) O tempo passa com o estado que valia até agora.
@@ -3016,9 +3017,18 @@ object MundoRepository {
             presentes += k
             val det = detalheDoItem(item)
             val dito = Regex("(\\d{1,3})\\s*%").find(det)?.groupValues?.get(1)?.toDoubleOrNull()?.coerceIn(0.0, 100.0)
-            val carregando = !NAO_CARREGA.containsMatchIn(det) && CARREGA.containsMatchIn(det)
-            val noPb = carregando && Regex("power ?bank", RegexOption.IGNORE_CASE).containsMatchIn(det)
             val atual = itens[k]
+            // Carregar é estado do app: só muda quando alguém liga ou tira (botão ou cena dizendo).
+            // Esquecer de escrever «carregando» não desliga; sair do lugar tira da tomada.
+            val saiuDoLugar = atual?.carregando == true && !atual.noPowerbank && localAntes.isNotBlank() && e.local.isNotBlank() &&
+                semAcento(localAntes.lowercase()).substringBefore(',') != semAcento(e.local.lowercase()).substringBefore(',')
+            val carregando = when {
+                NAO_CARREGA.containsMatchIn(det) -> false
+                CARREGA.containsMatchIn(det) && !(saiuDoLugar && !Regex("(?i)power ?bank").containsMatchIn(det)) -> true
+                saiuDoLugar -> false.also { _aviso.value = "Você saiu e ${nome.lowercase()} ficou fora da tomada" }
+                else -> atual?.carregando ?: false
+            }
+            val noPb = carregando && (Regex("power ?bank", RegexOption.IGNORE_CASE).containsMatchIn(det) || (atual?.noPowerbank == true && !CARREGA.containsMatchIn(det)))
             val pct = when {
                 atual == null -> dito ?: if (aparelho(nome) == Aparelho.POWERBANK) 80.0 else 60.0
                 // Um evento da cena pode gastar bateria (vídeo, GPS, ligação longa); subir sem carregar, não.
@@ -3034,14 +3044,56 @@ object MundoRepository {
         return e.copy(inventario = inventario)
     }
 
-    /** Põe o número do app no item: «celular (6-7%, carregando)» → «celular (31%, carregando)». */
+    /** Põe o número e o «carregando» do app no item: «celular (6-7%)» → «celular (31%, carregando na tomada)». */
     private fun reescreverBateria(item: String, b: Bateria): String {
-        val pct = "${b.inteiro}%"
-        val num = Regex("\\d{1,3}\\s*(?:-\\s*\\d{1,3}\\s*)?%")
-        if (num.containsMatchIn(item)) return num.replaceFirst(item, pct)
-        val i = item.indexOf(" (")
-        return if (i >= 0) item.substring(0, i + 2) + pct + ", " + item.substring(i + 2) else "$item ($pct)"
+        val nome = nomeDoItem(item)
+        val resto = detalheDoItem(item)
+            .replace(Regex("\\d{1,3}\\s*(?:-\\s*\\d{1,3}\\s*)?%"), "")
+            .replace(Regex("(?i)(carregando[^,)]*|na tomada|no carregador|ligad[oa] no power ?bank|no power ?bank|desconectad[oa]|fora da tomada|sem carregar)"), "")
+            .split(',').map { it.trim() }.filter { it.isNotBlank() }
+        val estado = when {
+            !b.carregando -> null
+            b.noPowerbank -> "carregando no powerbank"
+            else -> "carregando na tomada"
+        }
+        return "$nome (" + (listOf("${b.inteiro}%") + listOfNotNull(estado) + resto).joinToString(", ") + ")"
     }
+
+    /** Liga ou tira do carregador pelo app, sem gastar uma narração. [modo]: «tomada», «powerbank» ou null (tirar). */
+    fun definirCarregando(mundoId: String, item: String, modo: String?) {
+        val e = _estados.value[mundoId] ?: return
+        val k = nomeDoItem(item).lowercase()
+        val bs = _baterias.value[mundoId] ?: return
+        val b = bs.itens[k] ?: return
+        if (modo == "powerbank" && bs.itens.none { (n, x) -> aparelho(n) == Aparelho.POWERBANK && x.pct > 0.5 }) {
+            _aviso.value = "Você não tem powerbank com carga."
+            return
+        }
+        val novo = b.copy(carregando = modo != null, noPowerbank = modo == "powerbank")
+        _baterias.update { it + (mundoId to bs.copy(itens = bs.itens + (k to novo))) }
+        _estados.update { m ->
+            m + (mundoId to e.copy(inventario = e.inventario.map { if (nomeDoItem(it).lowercase() == k) reescreverBateria(it, novo) else it }))
+        }
+        _aviso.value = when (modo) {
+            null -> "Tirou ${nomeDoItem(item).lowercase()} do carregador"
+            else -> "${nomeDoItem(item).replaceFirstChar { it.uppercase() }} carregando" + (minutosParaEncher(mundoId, item)?.let { " · cheio em ~${textoMinutos(it)}" } ?: "")
+        }
+        gravar()
+    }
+
+    /** Quanto falta pra encher, em minutos da história (null se não está carregando). */
+    fun minutosParaEncher(mundoId: String, item: String): Int? {
+        val k = nomeDoItem(item).lowercase()
+        val b = _baterias.value[mundoId]?.itens?.get(k) ?: return null
+        if (!b.carregando) return null
+        val tipo = aparelho(k) ?: return null
+        val taxa = if (b.noPowerbank) tipo.cargaPb else tipo.carga
+        if (taxa <= 0) return null
+        return ((100.0 - b.pct) / taxa).toInt().coerceAtLeast(0)
+    }
+
+    fun textoMinutos(m: Int) = if (m >= 60) "${m / 60}h${if (m % 60 >= 5) "%02d".format(m % 60) else ""}" else "$m min"
+
 
     fun bateriaDe(mundoId: String, item: String): Bateria? = _baterias.value[mundoId]?.itens?.get(nomeDoItem(item).lowercase())
 
@@ -4149,7 +4201,8 @@ object MundoRepository {
                 append("\n- Baterias: celular, notebook, powerbank e afins têm a carga entre parênteses (ex.: celular (42%, ")
                 append("carregando na tomada) ou notebook (30%) ou celular (12%, carregando no powerbank)). O APP calcula os ")
                 append("números com o tempo da história: copie os do estado atual, sem inventar. Você só muda se está ")
-                append("carregando ou não (quando o usuário liga ou tira do carregador, ou o cabo solta). Aparelho com 0% ")
+                append("carregando ou não quando algo NA CENA tira o cabo; o usuário liga e tira pelo app, e o app mantém o «carregando» ")
+                append("de um turno pro outro (copie como está no estado). Aparelho com 0% ")
                 append("não liga até carregar um pouco.")
                 append("\n- Energia cai com esforço, sono e fome e sobe com descanso e comida. Relações vão de 0 a 100.")
                 if (mundo.temPoderesNoJogo) {

@@ -41,6 +41,7 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.PowerOff
+import androidx.compose.material.icons.rounded.HourglassBottom
 import androidx.compose.material.icons.rounded.Power
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.DirectionsCar
@@ -1966,7 +1967,7 @@ private fun AcaoSugerida(numero: Int, texto: String, onClick: () -> Unit) {
 
 /** Um item do inventário: ícone pelo tipo, nome, e um menu de ações que viram sua jogada. */
 @Composable
-internal fun CartaoItem(item: String, bateria: MundoRepository.Bateria?, onAcao: ((String) -> Unit)?) {
+internal fun CartaoItem(item: String, bateria: MundoRepository.Bateria?, onAcao: ((String) -> Unit)?, mundoId: String? = null) {
     var menu by remember { mutableStateOf(false) }
     val forma = RoundedCornerShape(16.dp)
     Box {
@@ -2012,6 +2013,10 @@ internal fun CartaoItem(item: String, bateria: MundoRepository.Bateria?, onAcao:
                         fontSize = 10.sp,
                     )
                 }
+                val falta = mundoId?.let { MundoRepository.minutosParaEncher(it, item) }
+                if (falta != null) {
+                    Text(if (falta <= 0) "cheio" else "cheio em ~${MundoRepository.textoMinutos(falta)}", color = OrbitTokens.textLowN, fontSize = 9.sp)
+                }
             } else MundoRepository.detalheDoItem(item).takeIf { it.isNotBlank() }?.let { d ->
                 Text(
                     d,
@@ -2033,12 +2038,24 @@ internal fun CartaoItem(item: String, bateria: MundoRepository.Bateria?, onAcao:
             ) {
                 val coisa = MundoRepository.nomeDoItem(item).replaceFirstChar { it.lowercase() }
                 if (bateria != null) {
+                    // Ligar e tirar do carregador é direto no app (não gasta narração). Sem mundo, vira ação.
+                    fun mudar(modo: String?, texto: String) {
+                        menu = false
+                        if (mundoId != null) MundoRepository.definirCarregando(mundoId, item, modo) else onAcao(texto)
+                    }
                     if (bateria.carregando) {
-                        ItemMenuCena(Icons.Rounded.PowerOff, "Tirar do carregador") { menu = false; onAcao("*Tiro $coisa do carregador.*") }
+                        val falta = mundoId?.let { MundoRepository.minutosParaEncher(it, item) }
+                        if (falta != null && falta > 0) {
+                            ItemMenuCena(Icons.Rounded.HourglassBottom, "Esperar encher (~${MundoRepository.textoMinutos(falta)})") {
+                                menu = false
+                                onAcao("*Fico esperando $coisa carregar, uns ${MundoRepository.textoMinutos(falta)}.*")
+                            }
+                        }
+                        ItemMenuCena(Icons.Rounded.PowerOff, "Tirar do carregador") { mudar(null, "*Tiro $coisa do carregador.*") }
                     } else {
-                        ItemMenuCena(Icons.Rounded.Power, "Carregar na tomada") { menu = false; onAcao("*Coloco $coisa pra carregar na tomada.*") }
+                        ItemMenuCena(Icons.Rounded.Power, "Carregar na tomada") { mudar("tomada", "*Coloco $coisa pra carregar na tomada.*") }
                         if (!Regex("power ?bank", RegexOption.IGNORE_CASE).containsMatchIn(coisa)) {
-                            ItemMenuCena(Icons.Rounded.BatteryChargingFull, "Carregar no powerbank") { menu = false; onAcao("*Ligo $coisa no powerbank pra carregar.*") }
+                            ItemMenuCena(Icons.Rounded.BatteryChargingFull, "Carregar no powerbank") { mudar("powerbank", "*Ligo $coisa no powerbank pra carregar.*") }
                         }
                     }
                 }
