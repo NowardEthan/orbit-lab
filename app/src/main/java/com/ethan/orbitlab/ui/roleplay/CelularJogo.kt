@@ -2055,7 +2055,24 @@ private fun AppBanco(
             Column(Modifier.padding(horizontal = 20.dp, vertical = 6.dp)) {
                 Text("Saldo disponível", color = OrbitTokens.textLowN, fontSize = 13.sp)
                 AnimatedContent(targetState = valor(celular.saldoTotal), label = "saldo") { v ->
-                    Text(v, color = OrbitTokens.textHiN, fontSize = 36.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-1).sp)
+                    // Valor grande (milhões, bilhões) encolhe pra caber numa linha só.
+                    val tam = when {
+                        v.length <= 13 -> 36.sp
+                        v.length <= 16 -> 31.sp
+                        v.length <= 19 -> 27.sp
+                        v.length <= 22 -> 23.sp
+                        else -> 20.sp
+                    }
+                    Text(v, color = OrbitTokens.textHiN, fontSize = tam, fontWeight = FontWeight.SemiBold, letterSpacing = (-1).sp, maxLines = 1, softWrap = false)
+                }
+                if (!esconder && kotlin.math.abs(celular.saldoTotal) >= 1_000_000_00L) {
+                    val c = kotlin.math.abs(celular.saldoTotal) / 100.0
+                    val curto = when {
+                        c >= 1e12 -> "%.1f tri".format(c / 1e12)
+                        c >= 1e9 -> "%.1f bi".format(c / 1e9)
+                        else -> "%.1f mi".format(c / 1e6)
+                    }.replace(".0 ", " ").replace('.', ',')
+                    Text("≈ $moeda $curto", color = OrbitTokens.textLowN, fontSize = 13.sp)
                 }
             }
         }
