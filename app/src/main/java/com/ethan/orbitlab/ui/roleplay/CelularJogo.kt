@@ -165,6 +165,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ethan.orbitlab.data.roleplay.MundoRepository
 import com.ethan.orbitlab.data.roleplay.Cidade
+import com.ethan.orbitlab.data.roleplay.Lojas
 import com.ethan.orbitlab.ui.theme.OrbitTokens
 import com.ethan.orbitlab.ui.theme.orbitPressable
 
