@@ -3829,7 +3829,8 @@ object MundoRepository {
     }
 
     /** O que a releitura da história achou de dinheiro, esperando o usuário confirmar. */
-    data class PropostaBanco(val contas: List<Conta>, val motivo: String)
+    data class OpcaoSaldo(val conta: Conta, val deOnde: String)
+    data class PropostaBanco(val opcoes: List<OpcaoSaldo>)
 
     private val _propostasBanco = MutableStateFlow<Map<String, PropostaBanco>>(emptyMap())
     val propostasBanco: StateFlow<Map<String, PropostaBanco>> = _propostasBanco.asStateFlow()
@@ -3849,12 +3850,15 @@ object MundoRepository {
         val cel = celular(mundoId)
         val moeda = moeda(mundoId)
         val pedido = buildString {
-            append("Você confere o banco do usuário num roleplay. Pela história abaixo, quanto dinheiro ele tem AGORA em cada conta? ")
-            append("Use o que a história e a ficha dele afirmam (fortuna, herança, saldo dito, gastos grandes depois disso). ")
-            append("Não invente: se a história não diz um valor de uma conta, não a inclua. Cartão de crédito e limite não são saldo. ")
+            append("Você confere o banco do usuário num roleplay. Pela história abaixo, quanto dinheiro ele tem de verdade? ")
+            append("ATENÇÃO: o app mostra o saldo dele ao narrador, então um saldo errado do app costuma ser repetido na história ")
+            append("(«confere o celular: US$ X»). Valor igual ao saldo atual do app NÃO é prova. Dê mais peso ao que a premissa, ")
+            append("a ficha e quem ele é dizem (fortuna, herança, família rica, «tem 10 bi») e ao que personagens afirmam, e desconte gastos grandes. ")
+            append("Devolva até 3 OPÇÕES diferentes (valores distintos) que a história sustenta, da mais provável pra menos, cada uma com de onde veio. ")
+            append("Não invente valor sem base. Cartão de crédito e limite não são saldo. ")
             append("Moeda: ").append(moeda).append(". valor = número de unidades inteiras, sem texto (10 bilhões = 10000000000).\n")
-            append("Devolva SÓ um JSON: {\"contas\":[{\"nome\":\"Conta principal\",\"valor\":0}],\"motivo\":\"uma frase citando de onde veio\"}. ")
-            append("Use os nomes das contas atuais quando for a mesma conta. Português do Brasil.\n\n")
+            append("Devolva SÓ um JSON: {\"opcoes\":[{\"nome\":\"Conta principal\",\"valor\":0,\"de_onde\":\"frase curta citando a origem\"}]}. ")
+            append("Use o nome de uma conta atual quando for a mesma conta. Português do Brasil.\n\n")
             append("Contas atuais no app: ").append(cel.contas.joinToString("; ") { "${it.nome} = ${emReais(it.centavos, moeda)}" }.ifBlank { "nenhuma" }).append("\n")
             if (mundo != null) {
                 append("\nPremissa: ").append(mundo.premissa.take(1500))
@@ -3867,20 +3871,17 @@ object MundoRepository {
         scope.launch {
             try {
                 val r = perguntarAoMural(pedido, 700)
-                val contas = r?.optJSONArray("contas")?.let { arr ->
+                val opcoes = (r?.optJSONArray("opcoes") ?: r?.optJSONArray("contas"))?.let { arr ->
                     (0 until arr.length()).mapNotNull { i ->
                         val o = arr.optJSONObject(i) ?: return@mapNotNull null
                         val nome = o.optString("nome").trim().take(40).ifBlank { "Conta principal" }
                         val v = o.optDouble("valor", Double.NaN).takeIf { !it.isNaN() && it >= 0 && it < 9e15 }
                             ?: centavosDe(o.optString("valor"))?.let { it / 100.0 } ?: return@mapNotNull null
-                        if (ehLimite(nome)) null else Conta(nome, Math.round(v * 100))
+                        if (ehLimite(nome)) null else OpcaoSaldo(Conta(nome, Math.round(v * 100)), o.optString("de_onde").trim().take(200))
                     }
-                }.orEmpty()
-                if (contas.isEmpty()) {
-                    _aviso.value = "A história não diz um valor certo. Ajuste à mão em «Ajustar»."
-                } else {
-                    _propostasBanco.update { it + (mundoId to PropostaBanco(contas, r?.optString("motivo").orEmpty().take(240))) }
-                }
+                }.orEmpty().distinctBy { it.conta.nome.lowercase() + it.conta.centavos }.take(3)
+                // Sempre dá pra escolher: mesmo sem opções, o diálogo abre com o campo pra digitar.
+                _propostasBanco.update { it + (mundoId to PropostaBanco(opcoes)) }
             } finally {
                 _buscandoSaldo.update { it - mundoId }
             }
@@ -3888,16 +3889,15 @@ object MundoRepository {
     }
 
     /** Aplica os saldos propostos: cada diferença vira um lançamento «Ajuste pela história» no extrato. */
-    fun aplicarPropostaBanco(mundoId: String) {
-        val p = _propostasBanco.value[mundoId] ?: return
+    fun aplicarPropostaBanco(mundoId: String, escolhida: Conta) {
         _propostasBanco.update { it - mundoId }
         val c = celular(mundoId)
         var contas = c.contas
         val extrato = c.extrato.toMutableList()
         val hora = _estados.value[mundoId]?.hora.orEmpty()
-        p.contas.forEach { nova ->
+        listOf(escolhida).forEach { nova ->
             val existente = contas.firstOrNull { mesmaConta(it.nome, nova.nome) }
-                ?: if (p.contas.size == 1) contas.firstOrNull { it.nome != "Carteira" && !ehLimite(it.nome) } else null
+                ?: contas.firstOrNull { it.nome != "Carteira" && !ehLimite(it.nome) }
             if (existente == null) {
                 contas = contas + nova
                 if (nova.centavos != 0L) extrato += Movimento(novaId(), nova.nome, nova.centavos, "Ajuste pela história", hora)

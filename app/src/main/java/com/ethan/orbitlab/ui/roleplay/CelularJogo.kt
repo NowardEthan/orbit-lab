@@ -1987,26 +1987,41 @@ private fun AppBanco(
     val limite = celular.contas.firstOrNull { MundoRepository.ehLimite(it.nome) }
     val finais = remember(mundoId) { ((mundoId.hashCode() and 0x7fffffff) % 9000 + 1000).toString() }
     if (proposta != null) {
+        var digitado by remember { mutableStateOf("") }
+        val principal = celular.contas.firstOrNull { it.nome != "Carteira" && !MundoRepository.ehLimite(it.nome) }
+        val valorDigitado = MundoRepository.centavosDe(digitado)
         AlertDialog(
             onDismissRequest = { MundoRepository.descartarPropostaBanco(mundoId) },
             containerColor = OrbitTokens.graphiteRaised,
             icon = { Icon(Icons.Rounded.Sync, contentDescription = null, tint = LilasBanco) },
-            title = { Text("O que a história diz", color = OrbitTokens.textHiN) },
+            title = { Text("Quanto você tem?", color = OrbitTokens.textHiN) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    proposta.contas.forEach { nova ->
-                        val atual = celular.contas.firstOrNull { it.nome.equals(nova.nome, ignoreCase = true) }
-                        Column {
-                            Text(nova.nome, color = OrbitTokens.textMidN, fontSize = 13.sp)
-                            Text(MundoRepository.emReais(nova.centavos, moeda), color = OrbitTokens.textHiN, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                            if (atual != null && atual.centavos != nova.centavos) Text("hoje no app: " + MundoRepository.emReais(atual.centavos, moeda), color = OrbitTokens.textLowN, fontSize = 12.sp)
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        if (proposta.opcoes.isEmpty()) "A história não deixa um valor claro. Digite o certo abaixo."
+                        else "Toque no valor certo. Se nenhum for, digite abaixo (aceita «10 bi», «2,5 mi»).",
+                        color = OrbitTokens.textMidN, fontSize = 13.sp, lineHeight = 18.sp,
+                    )
+                    proposta.opcoes.forEach { o ->
+                        Column(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(CampoCel)
+                                .orbitPressable(onClick = { MundoRepository.aplicarPropostaBanco(mundoId, o.conta) }).padding(12.dp),
+                        ) {
+                            Text(o.conta.nome, color = OrbitTokens.textLowN, fontSize = 12.sp)
+                            Text(MundoRepository.emReais(o.conta.centavos, moeda), color = OrbitTokens.textHiN, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                            if (o.deOnde.isNotBlank()) Text(o.deOnde, color = OrbitTokens.textMidN, fontSize = 12.sp, lineHeight = 16.sp)
                         }
                     }
-                    if (proposta.motivo.isNotBlank()) Text(proposta.motivo, color = OrbitTokens.textMidN, fontSize = 13.sp, lineHeight = 18.sp)
+                    CampoLinha("Outro valor (${principal?.nome ?: "Conta principal"})", digitado) { digitado = it }
+                    if (valorDigitado != null) Text("= " + MundoRepository.emReais(valorDigitado, moeda), color = LilasBanco, fontSize = 13.sp)
                     Text("A diferença entra no extrato como «Ajuste pela história».", color = OrbitTokens.textLowN, fontSize = 12.sp)
                 }
             },
-            confirmButton = { TextButton(onClick = { MundoRepository.aplicarPropostaBanco(mundoId) }) { Text("Usar esses saldos", color = LilasBanco) } },
+            confirmButton = {
+                TextButton(enabled = valorDigitado != null, onClick = {
+                    valorDigitado?.let { MundoRepository.aplicarPropostaBanco(mundoId, MundoRepository.Conta(principal?.nome ?: "Conta principal", it)) }
+                }) { Text("Usar o digitado", color = if (valorDigitado != null) LilasBanco else OrbitTokens.textLowN) }
+            },
             dismissButton = { TextButton(onClick = { MundoRepository.descartarPropostaBanco(mundoId) }) { Text("Deixar como está", color = OrbitTokens.textMidN) } },
         )
     }
