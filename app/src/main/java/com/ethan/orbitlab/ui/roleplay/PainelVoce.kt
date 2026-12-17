@@ -529,7 +529,7 @@ private fun AbaVida(
         CartaoTrabalho(e.trabalho, vida, MundoRepository.moeda(mundoId), onAcao)
         if (vida.custos.isNotEmpty()) CartaoCustos(vida.custos, MundoRepository.moeda(mundoId), vida)
     }
-    CarreiraEVagas(mundoId, vida)
+    CarreiraEVagas(mundoId, Vida.vidas.collectAsState().value[mundoId] ?: Vida.EstadoVida())
     if (e.bens.isNotEmpty()) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             TituloSecao("Seus lugares e coisas")
