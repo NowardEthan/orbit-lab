@@ -2315,10 +2315,15 @@ object MundoRepository {
     fun pertoDeVoce(mundoId: String, contato: String): Boolean {
         val primeiro = contato.trim().substringBefore(' ').ifBlank { return false }
         val re = Regex("\\b" + Regex.escape(primeiro) + "\\b", RegexOption.IGNORE_CASE)
+        // O narrador marca quem está com o usuário: essa lista manda (nada de adivinhar pelo texto).
+        _estados.value[mundoId]?.presentes?.let { lista ->
+            return lista.any { it.trim().substringBefore(' ').equals(primeiro, ignoreCase = true) }
+        }
         val falas = _sessoes.value[mundoId].orEmpty()
         val iUlt = falas.indexOfLast { ehNarracao(it) }
         if (iUlt < 0) return false
-        val ult = semEstado(falas[iUlt].texto)
+        // Mensagem de celular citada na narração não põe ninguém do lado.
+        val ult = semEstado(falas[iUlt].texto).lines().filterNot { it.trimStart().startsWith("📱") }.joinToString("\n")
         // Saiu de cena no fim da narração? («Isabella vai embora», «se despede»)
         val fim = ult.takeLast(400)
         val saiu = re.containsMatchIn(fim) && Regex("(vai embora|foi embora|se despede|sai da sala|saiu|se afasta|desaparece)", RegexOption.IGNORE_CASE).containsMatchIn(fim)
@@ -2487,6 +2492,12 @@ object MundoRepository {
             if (mundo.voce.isNotBlank()) append("\n\nQuem é o usuário: ").append(mundo.voce.take(500))
             if (e.hora.isNotBlank()) append("\n\nAgora na história: ").append(e.hora)
             append(MundoVivo.paraContato(mundo.id, contato, dia(e.hora), minutos(e.hora)))
+            if (!email && !pertoDeVoce(mundo.id, contato)) {
+                append("\n\nVOCÊS NÃO ESTÃO NO MESMO LUGAR. ")
+                if (e.local.isNotBlank()) append("O usuário está agora em: ").append(e.local).append(". ")
+                append("Você está ").append(MundoVivo.ondeEsta(mundo.id, contato, dia(e.hora), minutos(e.hora)) ?: "em outro lugar, cuidando da sua vida")
+                append(". Lugares e encontros de dias atrás já passaram: não diga que está com ele nem num lugar de uma cena antiga.")
+            }
             if (!email && pertoDeVoce(mundo.id, contato)) {
                 append("\n\nAGORA VOCÊS ESTÃO NO MESMO LUGAR")
                 if (e.local.isNotBlank()) append(" (").append(e.local).append(")")
