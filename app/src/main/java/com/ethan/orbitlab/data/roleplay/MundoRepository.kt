@@ -3678,8 +3678,18 @@ object MundoRepository {
             vistas += msg
             !repetida
         }
-        return linhas.joinToString("\n").replace(Regex("\n{3,}"), "\n\n")
+        // O narrador às vezes reescreve a sua fala como se fosse dele («**Ethan:** "Olá, minha sogra…"»). Sai.
+        val suaFala = _sessoes.value[mundoId].orEmpty().lastOrNull { it.doUsuario || ehNarracao(it) }?.takeIf { it.doUsuario }?.texto.orEmpty()
+            .replace(Regex("\\*[^*]*\\*"), " ")
+        val semEco = if (suaFala.isBlank()) linhas else linhas.filterNot { l ->
+            val m = FALA_COM_NOME.find(l) ?: return@filterNot false
+            val dita = l.substring(m.range.last + 1).replace(Regex("\\*[^*]*\\*"), " ").trim()
+            dita.length >= 12 && (m.groupValues[1].trim().lowercase() in setOf("você", "voce", "eu") || repetida(dita, listOf(suaFala)))
+        }
+        return semEco.joinToString("\n").replace(Regex("\n{3,}"), "\n\n")
     }
+
+    private val FALA_COM_NOME = Regex("^\\s*\\*\\*([^*:\\n]{2,40}):\\*\\*")
 
     private fun anexar(mundoId: String, texto: String) {
         val t = semMensagensRepetidas(mundoId, RoleplayRepository.semOutrosAlfabetos(texto).trim()).trim()
