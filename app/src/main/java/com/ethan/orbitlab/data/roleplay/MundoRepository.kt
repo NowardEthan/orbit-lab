@@ -1427,6 +1427,8 @@ object MundoRepository {
         val momentos: List<String> = emptyList(),
         val primeiraVez: String = "",
         val ultimaVez: String = "",
+        /** Laço fixo com o usuário, nos dois sentidos («mãe da Isabella; sogra do usuário, que é o genro dela»). */
+        val vinculo: String = "",
     ) {
         val primeiro: String get() = nome.substringBefore(' ')
     }
@@ -1448,7 +1450,7 @@ object MundoRepository {
                     Pessoa(
                         x.optString("nome"), x.optString("quem"), x.optString("aparencia"), x.optString("jeito"),
                         x.optString("relacao"), lista(x.optJSONArray("fatos")), lista(x.optJSONArray("momentos")),
-                        x.optString("primeiraVez"), x.optString("ultimaVez"),
+                        x.optString("primeiraVez"), x.optString("ultimaVez"), x.optString("vinculo"),
                     )
                 }
             }
@@ -1466,7 +1468,8 @@ object MundoRepository {
                         put(
                             JSONObject().put("nome", p.nome).put("quem", p.quem).put("aparencia", p.aparencia)
                                 .put("jeito", p.jeito).put("relacao", p.relacao).put("fatos", JSONArray(p.fatos))
-                                .put("momentos", JSONArray(p.momentos)).put("primeiraVez", p.primeiraVez).put("ultimaVez", p.ultimaVez),
+                                .put("momentos", JSONArray(p.momentos)).put("primeiraVez", p.primeiraVez).put("ultimaVez", p.ultimaVez)
+                                .put("vinculo", p.vinculo),
                         )
                     }
                 },
@@ -1641,12 +1644,23 @@ object MundoRepository {
         }
     }
 
+    /** O dono corrige o laço de alguém com ele (o narrador segue isso à risca). */
+    fun definirVinculo(mundoId: String, nome: String, texto: String) {
+        mexerPessoa(mundoId, nome) { it.copy(vinculo = texto.trim().take(200)) }
+        gravarPessoas()
+    }
+
+    /** Laços conhecidos (nome → laço), pra ficha do turno. */
+    fun vinculos(mundoId: String): Map<String, String> =
+        _pessoas.value[mundoId].orEmpty().filter { it.vinculo.isNotBlank() }.associate { it.nome to it.vinculo }
+
     /** Texto do dossiê pra pôr num prompt. [curto] = só o essencial. */
     fun dossie(p: Pessoa, curto: Boolean = false): String = buildString {
         append(p.nome)
         if (p.quem.isNotBlank()) append(" — ").append(p.quem)
         if (p.aparencia.isNotBlank() && !curto) append("\n  aparência: ").append(p.aparencia)
         if (p.jeito.isNotBlank()) append("\n  jeito: ").append(p.jeito)
+        if (p.vinculo.isNotBlank()) append("\n  laço com o usuário (fixo, não inverta): ").append(p.vinculo)
         if (p.relacao.isNotBlank()) append("\n  com o usuário: ").append(p.relacao)
         val fs = if (curto) p.fatos.takeLast(5) else p.fatos.takeLast(15)
         if (fs.isNotEmpty()) append("\n  fatos: ").append(fs.joinToString("; "))
@@ -1669,7 +1683,7 @@ object MundoRepository {
         val pedido = buildString {
             append("Você mantém o dossiê dos personagens de um roleplay. Leia a cena e devolva SÓ um JSON:\n")
             append("{\"pessoas\":[{\"nome\":\"Nome Sobrenome\",\"quem\":\"\",\"aparencia\":\"\",\"jeito\":\"\",")
-            append("\"relacao\":\"\",\"fatos_novos\":[],\"momento\":\"\"}],")
+            append("\"vinculo\":\"\",\"relacao\":\"\",\"fatos_novos\":[],\"momento\":\"\"}],")
             append("\"lembrancas\":[{\"texto\":\"\",\"quem\":[\"Nome\"],\"importancia\":3}]}\n")
             append("lembrancas: de 1 a 5 lembranças curtas e autossuficientes do que aconteceu NESTA cena e pode importar ")
             append("depois (descobertas, segredos, combinados, objetos, conflitos, o que alguém revelou, sentimentos). Cada uma ")
@@ -1678,6 +1692,10 @@ object MundoRepository {
             append("Regras: inclua só quem APARECE ou é citado nesta cena (nunca o usuário, que é «você» na narração). ")
             append("Pessoa sem nome («moça do caixa») só entra se tiver papel que vá voltar. Campos vazios = sem mudança. ")
             append("quem: quem é (idade, ocupação, de onde é), curto. jeito: como fala e age (vocabulário, humor, manias). ")
+            append("vinculo: o laço FIXO com o usuário nos dois sentidos, curto e sem ambiguidade, ex.: «mãe da Isabella; sogra do usuário, ")
+            append("e ele é o genro dela (namorado da filha)», «namorada do usuário», «colega de apartamento ")
+            append("do usuário». Só preencha se for novo ou se a cena mudou o laço (começou namoro, terminou, casou); o usuário ")
+            append("chamar alguém de «sogra» por carinho mostra quem ELA é pra ELE, nunca o contrário. ")
             append("relacao: como está com o usuário agora. fatos_novos: fatos concretos NOVOS desta cena (combinados, ")
             append("gostos, segredos, o que disse que faria). momento: o que aconteceu com ela nesta cena, numa frase. ")
             append("Não contradiga o dossiê; não invente nada que a cena não mostre. Português do Brasil.")
@@ -1726,6 +1744,7 @@ object MundoRepository {
                         aparencia = t("aparencia").ifBlank { p.aparencia },
                         jeito = t("jeito").ifBlank { p.jeito },
                         relacao = t("relacao").ifBlank { p.relacao },
+                        vinculo = t("vinculo").ifBlank { p.vinculo },
                         fatos = (p.fatos + novos.filter { n -> p.fatos.none { it.equals(n, ignoreCase = true) } }).takeLast(40),
                         momentos = (if (momento.isNotBlank()) p.momentos + (if (hora.isNotBlank()) "$hora — $momento" else momento) else p.momentos).takeLast(50),
                         primeiraVez = p.primeiraVez.ifBlank { hora },
@@ -3641,8 +3660,29 @@ object MundoRepository {
     /** Por narração (id da fala): quanto custou na sua chave (US$) e quantos tokens. Só desta abertura do app. */
     val custos: StateFlow<Map<String, Pair<Double, Int>>> = _custos.asStateFlow()
 
+    /**
+     * O narrador às vezes repete na cena a mesma mensagem de celular (duas, três vezes) ou reescreve uma que já
+     * está no celular. Fica só a primeira vez, e o que já está na conversa não volta pra cena.
+     */
+    private fun semMensagensRepetidas(mundoId: String, texto: String): String {
+        val cel = celular(mundoId)
+        val vistas = mutableListOf<String>()
+        val linhas = texto.lines().filter { l ->
+            val m = MSG_NA_NARRACAO.matchEntire(l) ?: return@filter true
+            val nome = m.groupValues[1].trim()
+            val msg = m.groupValues[2].trim().trim('"', '“', '”', '«', '»').replace("**", "").trim()
+            if (msg.isBlank()) return@filter true
+            val chave = (cel.conversas.keys + cel.contatos).firstOrNull { it.substringBefore(' ').equals(nome.substringBefore(' '), ignoreCase = true) }
+            val naConversa = chave?.let { c -> cel.conversas[c].orEmpty().takeLast(20).map { it.texto } }.orEmpty()
+            val repetida = repetida(msg, vistas) || repetida(msg, naConversa)
+            vistas += msg
+            !repetida
+        }
+        return linhas.joinToString("\n").replace(Regex("\n{3,}"), "\n\n")
+    }
+
     private fun anexar(mundoId: String, texto: String) {
-        val t = RoleplayRepository.semOutrosAlfabetos(texto).trim()
+        val t = semMensagensRepetidas(mundoId, RoleplayRepository.semOutrosAlfabetos(texto).trim()).trim()
         if (t.isEmpty()) { custoPendente.remove(mundoId); return }
         val antes = tirarInstantaneo(mundoId)
         val falaId = novaId()
@@ -3682,7 +3722,15 @@ object MundoRepository {
                 val v = centavosDe(m) ?: return@forEach
                 if (v >= 100_000_00L) extras += "dinheiro" to "Entrada grande: ${m.take(80)}"
             }
-            FichaDoTurno.aposNarracao(mundoId, semEstado(narracao), falaUsuario, ultimaAntes, antes?.presentes, depois?.presentes, extras)
+            FichaDoTurno.lacosDitos(falaUsuario, ultimaAntes, antes?.presentes, vinculos(mundoId)).forEach { (nome, laco) ->
+                if (pessoa(mundoId, nome) != null) definirVinculo(mundoId, nome, laco)
+            }
+            RoleplayRepository.palavrasEmIngles(semEstado(narracao)).takeIf { it.isNotEmpty() }?.let {
+                extras += "ingles" to "Palavras em inglês: " + it.joinToString(", ")
+            }
+            FichaDoTurno.aposNarracao(
+                mundoId, semEstado(narracao), falaUsuario, ultimaAntes, antes?.presentes, depois?.presentes, extras, vinculos(mundoId),
+            )
         }
     }
 
@@ -4158,6 +4206,12 @@ object MundoRepository {
             append("\n- CLAREZA: escreva frases que se entendem na primeira leitura. Nada de metáfora confusa, palavra inventada, ")
             append("frase pela metade ou fala que não faz sentido pra quem diz. Confira quem fala de quem (filha, mãe, namorado) ")
             append("e a concordância. Gírias só as que existem de verdade.")
+            append("\n- QUEM É QUEM: os laços com o usuário (namorada, sogra, chefe, colega) são fixos e têm direção. Se o usuário ")
+            append("chama a mãe da namorada de «sogra», ELA é a sogra DELE e ele é o genro dela: ela nunca chama ele de sogra, e a ")
+            append("filha chama a própria mãe de «minha mãe». Antes de cada fala, confira quem está falando com quem: «tu/você» ")
+            append("é quem está ouvindo, e «meu/minha» é de quem fala.")
+            append("\n- PENSAMENTO NÃO É FALA: o que o usuário escreve como pensamento («Ação: penso…», «> …», «acho que é ")
+            append("melhor não contar…») fica só na cabeça dele. Ninguém ouve, ninguém comenta, ninguém sabe.")
             append("\n- FOCO: em cada turno, no máximo uma ou duas pessoas falam de verdade (quem tem a ver com o que o usuário ")
             append("fez). Os outros presentes, se fizer sentido, só reagem com um gesto curto. Nada de cada um soltar uma frase ")
             append("de efeito por turno.")
@@ -4485,9 +4539,14 @@ object MundoRepository {
         run {
             val falaUsuario = falas.lastOrNull { it.doUsuario || ehNarracao(it) }?.takeIf { it.doUsuario }?.texto.orEmpty()
             val presentes = if (jogo) _estados.value[mundoId]?.presentes else null
-            FichaDoTurno.ficha(mundoId, falaUsuario, minhas.lastOrNull().orEmpty(), presentes, minhas)
+            FichaDoTurno.ficha(mundoId, falaUsuario, minhas.lastOrNull().orEmpty(), presentes, minhas, vinculos(mundoId))
                 .takeIf { it.isNotBlank() }?.let { partes += it }
         }
+        FichaDoTurno.de(mundoId).let { d -> d.conferencia.filter { it.turno == d.turno && it.tipo == "papel" } }
+            .takeIf { it.isNotEmpty() }?.let { erros ->
+                partes += "Na última narração um laço saiu invertido (" + erros.joinToString("; ") { it.texto } +
+                    "). Siga o QUEM É QUEM daqui pra frente, sem comentar o erro."
+            }
         val ingles = minhas.lastOrNull()?.let { RoleplayRepository.palavrasEmIngles(it) }.orEmpty()
         if (ingles.isNotEmpty()) {
             partes += "Na última narração escaparam palavras em inglês (" + ingles.joinToString(", ") +
@@ -4699,8 +4758,9 @@ object MundoRepository {
             for ((bloco, ordem) in blocos.take(24)) {
                 val pedido = "Leia este trecho de um roleplay (o usuário é «você») e devolva SÓ um JSON:\n" +
                     "{\"capitulo\":\"...\",\"lembrancas\":[{\"texto\":\"...\",\"quem\":[\"Nome\"],\"importancia\":3}]," +
-                    "\"pessoas\":[{\"nome\":\"Nome Sobrenome\",\"quem\":\"\",\"jeito\":\"\",\"relacao\":\"\",\"fatos\":[]}]}\n" +
-                    "pessoas: quem aparece no trecho (nunca o usuário): quem é, jeito de falar e agir, como está com o usuário no " +
+                    "\"pessoas\":[{\"nome\":\"Nome Sobrenome\",\"quem\":\"\",\"jeito\":\"\",\"vinculo\":\"\",\"relacao\":\"\",\"fatos\":[]}]}\n" +
+                    "pessoas: quem aparece no trecho (nunca o usuário): quem é, jeito de falar e agir, vinculo (laço fixo com o " +
+                    "usuário nos dois sentidos, ex.: «mãe da Isabella; sogra do usuário, que é o genro dela»), como está com o usuário no " +
                     "fim do trecho, fatos concretos sobre a pessoa. " +
                     "capitulo: 4 a 8 frases no passado com os detalhes concretos que não podem se perder (nomes, objetos, " +
                     "descobertas, segredos, quem sabe o quê, combinados, lugares). lembrancas: de 4 a 10 lembranças curtas e " +
@@ -4729,6 +4789,7 @@ object MundoRepository {
                                 quem = p.quem.ifBlank { x.optString("quem").trim() },
                                 jeito = p.jeito.ifBlank { x.optString("jeito").trim() },
                                 relacao = x.optString("relacao").trim().ifBlank { p.relacao },
+                                vinculo = p.vinculo.ifBlank { x.optString("vinculo").trim() },
                                 fatos = (p.fatos + fs.filter { n -> p.fatos.none { it.equals(n, ignoreCase = true) } }).takeLast(40),
                             )
                         }

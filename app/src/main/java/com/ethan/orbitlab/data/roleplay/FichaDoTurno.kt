@@ -102,21 +102,118 @@ object FichaDoTurno {
         return escolhidos.filter { p -> presentes == null || presentes.any { mesmo(it, p) } }.take(2)
     }
 
+    // ───────────── Quem é quem e o que é só pensamento ─────────────
+
+    /** Um laço que o usuário pode usar pra chamar alguém, e o que ele é pra essa pessoa. */
+    private data class Termo(val regex: Regex, val nome: String, val usuarioE: String, val naoDevolve: String)
+
+    private fun termo(padrao: String, nome: String, usuarioE: String, naoDevolve: String) =
+        Termo(Regex("(?i)(?<![\\p{L}])(?:$padrao)(?![\\p{L}])"), nome, usuarioE, naoDevolve)
+
+    private val TERMOS = listOf(
+        termo("sogra|sogrinha|sogrona|sogrita", "sogra", "o genro ou a nora dela (namora o filho ou a filha dela)", "sogra, sogrinha"),
+        termo("sogro|sogrinho|sogrão", "sogro", "o genro ou a nora dele (namora o filho ou a filha dele)", "sogro, sogrinho"),
+        termo("madrasta", "madrasta", "o enteado ou a enteada dela", "madrasta"),
+        termo("padrasto", "padrasto", "o enteado ou a enteada dele", "padrasto"),
+        termo("cunhada|cunhadinha", "cunhada", "o cunhado ou a cunhada dela", ""),
+        termo("cunhado|cunhadinho", "cunhado", "o cunhado ou a cunhada dele", ""),
+        termo("tia|titia", "tia", "o sobrinho ou a sobrinha dela", "tia"),
+        termo("tio|titio", "tio", "o sobrinho ou a sobrinha dele", "tio"),
+        termo("vó|vovó|avó", "avó", "o neto ou a neta dela", "vó, avó"),
+        termo("vô|vovô|avô", "avô", "o neto ou a neta dele", "vô, avô"),
+        termo("chefe|patroa|patrão", "chefe", "o funcionário dela ou dele", "chefe"),
+        termo("professora|professor|prof", "professor(a)", "o aluno ou a aluna", "professor(a)"),
+    )
+
+    private fun semAcoes(texto: String) = texto.replace(Regex("\\*[^*]*\\*"), " ")
+
+    /** Laços que o usuário usou ao falar neste turno («minha sogra», «sogrinha», «tio»). */
+    private fun termosDoUsuario(fala: String): List<Pair<Termo, String>> {
+        val dita = semAcoes(fala)
+        // Só quando ele CHAMA alguém assim («minha sogra», «oi tio», «sogrinha»), não quando fala de alguém.
+        val chamando = Regex("(?i)(?:minha|meu|oi|olá|ola|ei|dia|tarde|noite|aí|obrigad[oa]|,|^|\\n)[\\s\"'«—-]*$")
+        val carinho = Regex("(?i)(?:inha|inho|ita|ona|titia|titio|vovó|vovô)$")
+        return TERMOS.mapNotNull { t ->
+            t.regex.findAll(dita).firstOrNull { m ->
+                carinho.containsMatchIn(m.value) || chamando.containsMatchIn(dita.substring(maxOf(0, m.range.first - 20), m.range.first))
+            }?.let { t to it.value }
+        }.take(2)
+    }
+
+    private val PENSA = Regex(
+        "(?i)^(?:penso|pensei|pensando|fico pensando|acho que|lembro|lembrei|imagino|me pergunto|considero|" +
+            "decido não|prefiro não|melhor não (?:falar|contar|dizer)|não (?:falo|conto|digo)|guardo pra mim|em pensamento|na minha cabeça)",
+    )
+
+    /** O que o usuário escreveu como pensamento («Ação: penso…», «> …»): ninguém na cena ouve. */
+    fun pensamentosDoUsuario(texto: String): List<String> =
+        texto.lines().mapNotNull { l ->
+            val citacao = l.trimStart().startsWith(">")
+            val limpo = l.trim().trimStart('>', '*', '-', '—', ' ').replace(Regex("(?i)^a[çc][ãa]o\\s*:\\s*"), "")
+                .trim().trimEnd('*').trim()
+            limpo.takeIf { it.length >= 6 && (citacao || PENSA.containsMatchIn(it)) }?.take(220)
+        }.take(3)
+
+    /** Laços de família que valem guardar quando o usuário chama alguém assim e a ficha ainda não tem laço. */
+    private val LACOS_DE_FAMILIA = setOf("sogra", "sogro", "cunhada", "cunhado", "madrasta", "padrasto")
+
+    /**
+     * Laços novos que a fala do usuário deixa claros («Olá minha sogra» pra Helena). Só pra quem ainda não
+     * tem laço anotado; «tio» e «chefe» ficam de fora porque também são gíria.
+     */
+    fun lacosDitos(falaUsuario: String, ultimaNarracao: String, presentes: List<String>?, vinculos: Map<String, String>): List<Pair<String, String>> {
+        val alvo = quemFala(falaUsuario, ultimaNarracao, presentes).firstOrNull() ?: return emptyList()
+        if (vinculos.any { mesmo(it.key, alvo) }) return emptyList()
+        val t = termosDoUsuario(falaUsuario).firstOrNull { it.first.nome in LACOS_DE_FAMILIA }?.first ?: return emptyList()
+        return listOf(alvo to "${t.nome} do usuário; ele é ${t.usuarioE}")
+    }
+
+    /** Quem é quem pros presentes e pra quem vai falar: o laço fixo, pra ninguém inverter. */
+    private fun quemEQuem(nomes: List<String>, vinculos: Map<String, String>): List<String> =
+        nomes.mapNotNull { n -> vinculos.entries.firstOrNull { mesmo(it.key, n) }?.let { primeiro(it.key) + ": " + it.value } }
+            .distinct().take(6)
+
     // ───────────── Antes da narração: a ficha ─────────────
 
-    fun ficha(mundoId: String, falaUsuario: String, ultimaNarracao: String, presentes: List<String>?, narracoesRecentes: List<String>): String {
+    fun ficha(
+        mundoId: String,
+        falaUsuario: String,
+        ultimaNarracao: String,
+        presentes: List<String>?,
+        narracoesRecentes: List<String>,
+        vinculos: Map<String, String> = emptyMap(),
+    ): String {
         val d = de(mundoId)
         val linhas = mutableListOf<String>()
+        val vaoFalar = if (falaUsuario.isNotBlank()) quemFala(falaUsuario, ultimaNarracao, presentes) else emptyList()
+        val lacos = quemEQuem((vaoFalar + presentes.orEmpty() + falantes(ultimaNarracao)).distinctBy { primeiro(it).lowercase() }, vinculos)
+        if (lacos.isNotEmpty()) {
+            linhas += "QUEM É QUEM com o usuário (fixo; nunca inverta, nem nas falas): " + lacos.joinToString(" | ") + "."
+        }
         if (presentes != null) {
             linhas += if (presentes.isEmpty()) "Presentes com você agora: ninguém. Ninguém fala na cena até alguém chegar (e chegar tem que ser narrado)."
             else "Presentes com você agora (lista fechada): ${presentes.joinToString(", ")}. Quem não está nesta lista NÃO fala na cena; " +
                 "pode mandar mensagem, ou chegar, se você narrar a chegada."
         }
         if (falaUsuario.isNotBlank()) {
-            val quem = quemFala(falaUsuario, ultimaNarracao, presentes)
+            val quem = vaoFalar
             if (quem.isNotEmpty()) {
                 linhas += "Fala agora: ${quem.joinToString(" e ")}" + (if (quem.size == 1) " (no máximo mais uma pessoa, curta)" else "") +
                     ". Os outros presentes reagem com gesto ou ficam quietos."
+            }
+            termosDoUsuario(falaUsuario).forEach { (t, dito) ->
+                val alvo = vaoFalar.firstOrNull() ?: presentes.orEmpty().firstOrNull { p ->
+                    vinculos.entries.any { mesmo(it.key, p) && t.regex.containsMatchIn(it.value) }
+                }
+                val quem = alvo?.let { primeiro(it) } ?: "a pessoa com quem ele fala"
+                linhas += "O usuário chamou $quem de «$dito»: é o que $quem é PRA ELE (${t.nome}); ele é ${t.usuarioE}. " +
+                    (if (t.naoDevolve.isNotBlank()) "Ninguém chama o usuário de ${t.naoDevolve}. " else "") +
+                    "Os outros falam de $quem pelo laço deles (a filha diz «minha mãe», não «tua sogra»)."
+            }
+            val pensou = pensamentosDoUsuario(falaUsuario)
+            if (pensou.isNotEmpty()) {
+                linhas += "Só na cabeça do usuário (ninguém ouviu, ninguém sabe, ninguém comenta): " +
+                    pensou.joinToString(" | ") { "«$it»" } + ". O que ele disse em voz alta é só o resto."
             }
             val novas = perguntasDoUsuario(falaUsuario)
             if (novas.isNotEmpty()) {
@@ -151,6 +248,7 @@ object FichaDoTurno {
         presentesAntes: List<String>?,
         presentesDepois: List<String>?,
         problemasExtras: List<Pair<String, String>> = emptyList(),
+        vinculos: Map<String, String> = emptyMap(),
     ) {
         val d = de(mundoId)
         val turno = d.turno + 1
@@ -174,6 +272,16 @@ object FichaDoTurno {
             }
         }
         if (falaram.size > 3) registros += Registro(turno, "muitos", "${falaram.size} pessoas falaram no mesmo turno")
+        // Papel invertido: a sogra dizendo que o usuário é que é a sogra.
+        val tuE = Regex("(?i)(?<![\\p{L}])(?:tu|você)(?![\\p{L}])[^.!?]{0,25}(?<![\\p{L}])(?:é|és)(?![\\p{L}])|(?<![\\p{L}])(?:é|és)(?![\\p{L}])[^.!?]{0,20}(?<![\\p{L}])(?:tu|você)(?![\\p{L}])")
+        falasDe(narracao).forEach { (quem, fala) ->
+            val v = vinculos.entries.firstOrNull { mesmo(it.key, quem) }?.value ?: return@forEach
+            // Só conta o laço da própria pessoa («sogra do usuário»), não o de alguém citado entre parênteses.
+            TERMOS.filter { it.naoDevolve.isNotBlank() && Regex(it.regex.pattern + "\\s+do usuário").containsMatchIn(v.substringBefore('(')) }.forEach { t ->
+                val frase = Regex("[^.!?…]*").findAll(fala).map { it.value }.firstOrNull { t.regex.containsMatchIn(it) && tuE.containsMatchIn(it) }
+                if (frase != null) registros += Registro(turno, "papel", "${primeiro(quem)} (${t.nome}) inverteu o laço: «${frase.trim().take(90)}»")
+            }
+        }
         problemasExtras.forEach { (tipo, texto) -> registros += Registro(turno, tipo, texto) }
 
         _dados.update {

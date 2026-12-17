@@ -1176,6 +1176,7 @@ object RoleplayRepository {
         "connected", "okay", "sure", "still", "about", "right", "though", "kinda", "sorta", "guess",
         "interesting", "think", "commenting", "interested", "illuminate", "load", "swing", "supports",
         "saturday", "sunday", "monday", "tuesday", "wednesday", "thursday", "friday",
+        "genuine", "longer", "puts", "elevator", "however", "already", "somehow", "anymore", "almost", "enough",
     )
 
     /** Palavras em inglês que escaparam no texto (pra direção pedir português na próxima). */

@@ -949,7 +949,10 @@ private fun AbaPessoas(mundoId: String, e: MundoRepository.Estado, onMensagem: (
             val msgs = celulares[mundoId]?.conversas?.entries
                 ?.firstOrNull { it.key.substringBefore(' ').equals(nome.substringBefore(' '), ignoreCase = true) }
             val sabe = remember(noticias, nome) { MundoRepository.noticiasDe(mundoId, nome).map { (n, como) -> n.fato to como } }
-            CartaoGente(nome, ficha, relacaoDe(nome), nome in perto, msgs?.value.orEmpty(), sabe, onMensagem?.let { f -> { f(msgs?.key ?: nome) } })
+            CartaoGente(
+                nome, ficha, relacaoDe(nome), nome in perto, msgs?.value.orEmpty(), sabe, onMensagem?.let { f -> { f(msgs?.key ?: nome) } },
+                onLaco = { MundoRepository.definirVinculo(mundoId, nome, it) },
+            )
         }
     }
 }
@@ -1017,8 +1020,20 @@ private fun CartaoGente(
     msgs: List<MundoRepository.MsgCel>,
     sabe: List<Pair<String, String>>,
     onMensagem: (() -> Unit)?,
+    onLaco: (String) -> Unit = {},
 ) {
     var aberto by remember { mutableStateOf(false) }
+    var editandoLaco by remember { mutableStateOf(false) }
+    if (editandoLaco) {
+        DialogoEditarTexto(
+            titulo = "Laço com você",
+            inicial = p?.vinculo.orEmpty(),
+            dica = "Ex.: mãe da Isabella; sua sogra (você é o genro dela)",
+            linhas = 2,
+            onSalvar = { onLaco(it); editandoLaco = false },
+            onFechar = { editandoLaco = false },
+        )
+    }
     val forma = RoundedCornerShape(20.dp)
     val primeiro = nome.substringBefore(' ')
     Column(
@@ -1117,6 +1132,22 @@ private fun CartaoGente(
                     Text(titulo.uppercase(), color = OrbitTokens.textLowN, fontSize = 10.sp, letterSpacing = 0.8.sp)
                     Text(texto, color = OrbitTokens.textHiN, fontSize = 13.sp, lineHeight = 18.sp)
                 }
+            }
+            // O narrador usa isso pra não inverter quem é quem (sogra, namorada, chefe…). Dá pra corrigir.
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .orbitPressable(onClick = { editandoLaco = true })
+                    .padding(vertical = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text("LAÇO COM VOCÊ", color = OrbitTokens.textLowN, fontSize = 10.sp, letterSpacing = 0.8.sp)
+                Text(
+                    p.vinculo.ifBlank { "Ainda não definido. Toque pra escrever." },
+                    color = if (p.vinculo.isBlank()) OrbitTokens.textLowN else OrbitTokens.textHiN,
+                    fontSize = 13.sp, lineHeight = 18.sp,
+                )
             }
             bloco("Aparência", p.aparencia)
             bloco("Jeito", p.jeito)
