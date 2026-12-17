@@ -1876,6 +1876,8 @@ object MundoRepository {
             // «dinheiro» já é o saldo final: movimentos do mesmo turno não entram de novo.
         } else {
             val vida = Vida.de(mundoId)
+            // O que o usuário já fez pelo app (Pix, transferência, aplicação): se o narrador repetir, não conta de novo.
+            val doApp = c.extrato.takeLast(10).filter { MOV_DO_APP.containsMatchIn(it.descricao) }.toMutableList()
             novo.movimentos.forEach { linha ->
                 val valor = centavosDe(linha) ?: return@forEach
                 val t = linha.trim()
@@ -1884,6 +1886,8 @@ object MundoRepository {
                 // Salário e contas fixas são do app (Vida): o narrador não paga nem cobra de novo.
                 if (entrada && (vida.emprego?.centavos ?: 0L) > 0 && SALARIO.containsMatchIn(t)) return@forEach
                 if (!entrada && vida.custos.any { c -> c.nome.length >= 4 && t.contains(c.nome, ignoreCase = true) }) return@forEach
+                val igual = doApp.firstOrNull { kotlin.math.abs(it.centavos) == valor && (it.centavos > 0) == entrada }
+                if (igual != null) { doApp.remove(igual); return@forEach }
                 // Compra que o app já cobra pela tabela de preços.
                 if (!entrada && novo.compras.any { c ->
                         val chave = c.lowercase().split(' ').firstOrNull { it.length >= 4 } ?: return@any false
@@ -3208,6 +3212,8 @@ object MundoRepository {
         _estados.update { m -> m[mundoId]?.let { if (it.trabalho != t) m + (mundoId to it.copy(trabalho = t)) else m } ?: m }
     }
 
+    private val MOV_DO_APP = Regex("^(Pix enviado|Pix recebido|Transferência|Aplicação|Resgate)", RegexOption.IGNORE_CASE)
+
     /** Conta de onde sai e pra onde volta o dinheiro dos investimentos. */
     private fun contaPrincipal(c: Celular) = c.contas.firstOrNull { it.nome != "Carteira" && !ehLimite(it.nome) } ?: c.contas.firstOrNull { !ehLimite(it.nome) }
 
@@ -4257,6 +4263,10 @@ object MundoRepository {
                     append("\n\nSaldo EXATO do usuário agora (o app controla; se ele conferir o saldo, olhar o banco ou ")
                     append("perguntar quanto tem, use exatamente estes valores): ").append(textoDinheiro(cel.contas, moeda(mundo.id)))
                     append(". Não invente extrato nem transações antigas: o extrato de verdade fica no app do banco.")
+                    cel.extrato.takeLast(10).filter { MOV_DO_APP.containsMatchIn(it.descricao) }.takeLast(4).takeIf { it.isNotEmpty() }?.let { feitos ->
+                        append(" Já feito pelo usuário no app (JÁ ESTÁ no saldo; a cena pode comentar, mas NÃO ponha em «movimentos»): ")
+                        append(feitos.joinToString("; ") { it.descricao + " " + emReais(it.centavos, moeda(mundo.id)) }).append(".")
+                    }
                 } else {
                     append("\n\nSaldo do usuário: AINDA NÃO DEFINIDO. Defina já neste turno em «dinheiro», com números ")
                     append("exatos (nada de «uns» ou «cerca de»), coerente com a história, com quem ele é e com o que já foi dito ")
