@@ -58,6 +58,15 @@ object Vida {
         val horasNoPeriodo: Double = 0.0,
         /** Último aviso pra mostrar (pagamento, falta, conta), consumido pela tela. */
         val historico: List<String> = emptyList(),
+        /** Horas praticadas por área de carreira («Atendimento» → 86.0). */
+        val habilidades: Map<String, Double> = emptyMap(),
+        val advertencias: Int = 0,
+        /** Dia da última avaliação de desempenho. */
+        val ultimaAvaliacao: Int = 0,
+        /** O que o app decidiu e o narrador precisa contar (promoção, demissão, contratação). */
+        val eventos: List<String> = emptyList(),
+        /** Vagas em que ele já se candidatou (id). */
+        val candidaturas: List<String> = emptyList(),
     ) {
         /** Dia do mês (1 a 30) e quantos dias faltam pro pagamento. */
         val diaDoMes: Int get() = (dia - 1) % 30 + 1
@@ -73,7 +82,7 @@ object Vida {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var arquivo: File? = null
-    private val _vidas = MutableStateFlow<Map<String, EstadoVida>>(emptyMap())
+    internal val _vidas = MutableStateFlow<Map<String, EstadoVida>>(emptyMap())
     val vidas: StateFlow<Map<String, EstadoVida>> = _vidas.asStateFlow()
 
     fun de(mundoId: String): EstadoVida = _vidas.value[mundoId] ?: EstadoVida()
@@ -102,7 +111,7 @@ object Vida {
         gravar()
     }
 
-    private fun gravar() {
+    internal fun gravar() {
         val f = arquivo ?: return
         val copia = _vidas.value
         scope.launch {
@@ -145,8 +154,9 @@ object Vida {
         return Emprego(
             cargo = cargo,
             empresa = empresa,
-            centavos = centavos,
-            periodo = periodo,
+            // Mesmo emprego: o salário é do app (promoção e aumento vêm da avaliação), não do texto do narrador.
+            centavos = if (mesmo && antes!!.centavos > 0) antes.centavos else centavos,
+            periodo = if (mesmo && antes!!.centavos > 0) antes.periodo else periodo,
             dias = dias,
             inicio = inicio,
             fim = fim,
@@ -180,6 +190,41 @@ object Vida {
         Custo(nome.take(40), v, if (Regex("(?i)semana").containsMatchIn(l)) "semana" else "mes")
     }.distinctBy { it.nome.lowercase() }.take(10)
 
+    /** Narração entrou: os eventos já foram contados. */
+    fun limparEventos(mundoId: String) {
+        val v = de(mundoId)
+        if (v.eventos.isEmpty()) return
+        _vidas.update { it + (mundoId to v.copy(eventos = emptyList())) }
+        gravar()
+    }
+
+    /** «Cargo — Empresa — R$ 2.400,00/mês — seg a sex 09:00-18:00»: o texto do emprego como o app entende. */
+    fun textoDoEmprego(e: Emprego, moeda: String): String {
+        val nomes = listOf("dom", "seg", "ter", "qua", "qui", "sex", "sáb")
+        val d = e.dias.sorted()
+        val dias = when {
+            d.size == 7 -> "todo dia"
+            d.size > 2 && d.zipWithNext().all { (a, b) -> b == a + 1 } -> nomes[d.first()] + " a " + nomes[d.last()]
+            else -> d.joinToString(", ") { nomes[it] }
+        }
+        fun hm(m: Int) = "%02d:%02d".format(m / 60, m % 60)
+        val horas = if (e.inicio != null && e.fim != null) " ${hm(e.inicio)}-${hm(e.fim)}" else ""
+        val valor = if (e.centavos > 0) " — " + MundoRepository.emReais(e.centavos, moeda) + "/" + (if (e.periodo == "mes") "mês" else e.periodo) else ""
+        return e.cargo + (if (e.empresa.isNotBlank()) " — " + e.empresa else "") + valor + " — " + dias + horas
+    }
+
+    /** Depois que o app mudou o emprego: guarda o texto novo e devolve (null = sem emprego). */
+    fun sincronizarTexto(mundoId: String, moeda: String): String? {
+        val v = de(mundoId)
+        val e = v.emprego ?: return null
+        val t = textoDoEmprego(e, moeda)
+        if (t != e.texto) {
+            _vidas.update { it + (mundoId to v.copy(emprego = e.copy(texto = t))) }
+            gravar()
+        }
+        return t
+    }
+
     /** O narrador atualizou trabalho/custos neste turno. */
     fun aoNovoEstado(mundoId: String, trabalho: String?, custos: List<String>?) {
         val v = de(mundoId)
@@ -209,6 +254,7 @@ object Vida {
                 mundoId to v.copy(
                     diasTrabalhados = (v.diasTrabalhados + v.dia).distinct().takeLast(40),
                     horasNoPeriodo = v.horasNoPeriodo + h.coerceIn(0.0, 16.0),
+                    habilidades = Carreira.praticar(v.habilidades, Carreira.areaDe(e.cargo), h.coerceIn(0.0, 16.0)),
                     emprego = if (primeiraVezHoje) e.copy(desempenho = (e.desempenho + 3).coerceAtMost(100), faltasSeguidas = 0) else e,
                 )
                 )
@@ -276,6 +322,8 @@ object Vida {
                     v = v.copy(faltasNoPeriodo = 0, horasNoPeriodo = 0.0, diasTrabalhados = v.diasTrabalhados.filter { it >= v.dia - 1 })
                 }
             }
+            // Avaliação de desempenho a cada 30 dias de emprego.
+            v = Carreira.avaliar(v, avisos)
             // Contas fixas.
             v.custos.forEach { c ->
                 val cobra = if (c.periodo == "semana") v.dia % 7 == 1 else v.diaDoMes == DIA_CONTAS
@@ -308,6 +356,11 @@ object Vida {
                 append(". O SALÁRIO É PAGO PELO APP no dia certo: nunca escreva salário em «movimentos». ")
                 append("Se ele faltar muito, o chefe cobra; com desempenho alto, elogios e chance de crescer.")
             }
+            if (v.eventos.isNotEmpty()) {
+                append(" ACONTECEU AGORA (o app decidiu; narre isso nesta cena, com o chefe/RH/quem fizer sentido): ")
+                append(v.eventos.joinToString(" ")).append(" O texto em «trabalho» já foi atualizado pelo app: copie do estado.")
+            }
+            Carreira.resumo(v).takeIf { it.isNotBlank() }?.let { append(" ").append(it) }
             if (v.custos.isNotEmpty()) {
                 append(" Contas fixas (o app cobra todo dia ${DIA_CONTAS}): ")
                 append(v.custos.joinToString("; ") { "${it.nome} ${MundoRepository.emReais(it.centavos, moeda)}/${if (it.periodo == "mes") "mês" else "semana"}" })
@@ -323,6 +376,11 @@ object Vida {
         .put("faltasNoPeriodo", v.faltasNoPeriodo)
         .put("horasNoPeriodo", v.horasNoPeriodo)
         .put("diasTrabalhados", JSONArray(v.diasTrabalhados))
+        .put("habilidades", JSONObject(v.habilidades as Map<*, *>))
+        .put("advertencias", v.advertencias)
+        .put("ultimaAvaliacao", v.ultimaAvaliacao)
+        .put("eventos", JSONArray(v.eventos))
+        .put("candidaturas", JSONArray(v.candidaturas))
         .put("custos", JSONArray(v.custos.map { JSONObject().put("nome", it.nome).put("centavos", it.centavos).put("periodo", it.periodo) }))
         .apply {
             v.emprego?.let { e ->
@@ -362,6 +420,11 @@ object Vida {
             diasTrabalhados = ints(o.optJSONArray("diasTrabalhados")),
             faltasNoPeriodo = o.optInt("faltasNoPeriodo"),
             horasNoPeriodo = o.optDouble("horasNoPeriodo", 0.0),
+            habilidades = o.optJSONObject("habilidades")?.let { h -> h.keys().asSequence().associateWith { h.optDouble(it, 0.0) } }.orEmpty(),
+            advertencias = o.optInt("advertencias"),
+            ultimaAvaliacao = o.optInt("ultimaAvaliacao"),
+            eventos = o.optJSONArray("eventos")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty(),
+            candidaturas = o.optJSONArray("candidaturas")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty(),
         )
     }
 }

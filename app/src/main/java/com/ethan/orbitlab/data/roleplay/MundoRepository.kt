@@ -3169,6 +3169,7 @@ object MundoRepository {
         val atual = _mundos.value.firstOrNull { it.id == mundoId }?.epocaReal == Epoca.ATUAL
         val avisos = MundoVivo.novoDia(mundoId, Vida.de(mundoId).dia, atual) + avisosVida
         if (lancamentos.isNotEmpty()) lancarDaVida(mundoId, lancamentos, horaDepois)
+        sincronizarTrabalho(mundoId)
         if (avisos.isNotEmpty()) _aviso.value = avisos.take(3).joinToString(" · ")
     }
 
@@ -3183,6 +3184,32 @@ object MundoRepository {
             extrato += Movimento(novaId(), alvo.nome, v, desc, hora)
         }
         aplicarBanco(mundoId, contas, extrato)
+    }
+
+    /** O app mudou o emprego (promoção, demissão, contratação): o «trabalho» do estado passa a ser o texto do app. */
+    private fun sincronizarTrabalho(mundoId: String) {
+        val t = Vida.sincronizarTexto(mundoId, moeda(mundoId)).orEmpty()
+        _estados.update { m -> m[mundoId]?.let { if (it.trabalho != t) m + (mundoId to it.copy(trabalho = t)) else m } ?: m }
+    }
+
+    /** Quem pode indicar ele pra uma vaga: alguém com relação 70+. */
+    fun indicacao(mundoId: String): String? =
+        _estados.value[mundoId]?.relacoes.orEmpty().firstNotNullOfOrNull { r ->
+            val m = Regex("^(.+?)\\s+(\\d{1,3})\\b").find(r.trim()) ?: return@firstNotNullOfOrNull null
+            if ((m.groupValues[2].toIntOrNull() ?: 0) >= 70) m.groupValues[1].trim() else null
+        }
+
+    fun vagas(mundoId: String): List<Carreira.Vaga> {
+        val atual = _mundos.value.firstOrNull { it.id == mundoId }?.temCelular != false
+        return Carreira.vagas(mundoId, Vida.de(mundoId), atual)
+    }
+
+    /** Candidatura pelo app: o app rola a chance; o narrador conta o resultado na próxima cena. */
+    fun candidatar(mundoId: String, vaga: Carreira.Vaga) {
+        val frase = Carreira.candidatar(mundoId, vaga, indicacao(mundoId))
+        sincronizarTrabalho(mundoId)
+        _aviso.value = frase
+        gravar()
     }
 
     /** Minutos de jogo entre duas horas da história (contando viradas de dia). */
@@ -3223,6 +3250,7 @@ object MundoRepository {
 
     /** Depois de cada <estado>: emprego, custos, expediente, presença no trabalho e viradas de dia. */
     private fun atualizarVida(mundoId: String, novo: Estado, junto: Estado, anterior: Estado?) {
+        Vida.limparEventos(mundoId)
         val v = Vida.de(mundoId)
         val trabalho = novo.trabalho.ifBlank { if (v.emprego == null) junto.trabalho else "" }.takeIf { it.isNotBlank() }
         Vida.aoNovoEstado(mundoId, trabalho, novo.custos)
@@ -4130,7 +4158,7 @@ object MundoRepository {
                 append("\nrelacoes: Nome 0-100 como está; Nome 0-100 como está (pode passar de 100 só quando o vínculo foi além do máximo: confiança total, inseparáveis; nunca é erro)")
                 append("\nobjetivos: no máximo 5 ativos, o mais urgente primeiro; tire os concluídos ou esquecidos\nteste: Habilidade — N/20 — resultado (ou -)")
                 append("\nagenda: terça 14:00 aula de Cálculo; sexta 20:00 festa (ou -)")
-                append("\ntrabalho: Cargo — Empresa — quanto paga (ex.: ${if (mundo.temCelular) "R$ 2.400/mês" else moedaDaEpoca(mundo) + " 30/semana"}) — dias e horário (ex.: seg a sex 09:00-18:00) (ou -)")
+                append("\ntrabalho: copie do estado (contratação, promoção, aumento e demissão são do app). Só escreva um emprego novo se ele conseguiu um na história: Cargo — Empresa — quanto paga (ex.: ${if (mundo.temCelular) "R$ 2.400/mês" else moedaDaEpoca(mundo) + " 30/semana"}) — dias e horário (ex.: seg a sex 09:00-18:00) (ou -)")
                 append("\ncustos: contas fixas da vida dele, ex.: Aluguel — 1.200/mês; Internet — 99/mês (copie do estado; mude só quando a história mudar, ou -)")
                 append("\nexpediente: quantas horas ele trabalhou NESTE turno, ex.: 8 horas (quase sempre -)")
                 append("\ndeslocamento: se ele foi de um lugar a outro neste turno, meio e tempo, ex.: Ônibus — 25 min (ou -)")

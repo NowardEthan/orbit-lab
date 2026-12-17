@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.sp
 import com.ethan.orbitlab.data.roleplay.MundoRepository
 import com.ethan.orbitlab.data.roleplay.Vida
 import com.ethan.orbitlab.data.roleplay.Corpo
+import com.ethan.orbitlab.data.roleplay.Carreira
 import com.ethan.orbitlab.ui.theme.OrbitMetrics
 import com.ethan.orbitlab.ui.theme.OrbitTokens
 import com.ethan.orbitlab.ui.theme.orbitPressable
@@ -528,6 +529,7 @@ private fun AbaVida(
         CartaoTrabalho(e.trabalho, vida, MundoRepository.moeda(mundoId), onAcao)
         if (vida.custos.isNotEmpty()) CartaoCustos(vida.custos, MundoRepository.moeda(mundoId), vida)
     }
+    CarreiraEVagas(mundoId, vida)
     if (e.bens.isNotEmpty()) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             TituloSecao("Seus lugares e coisas")
@@ -687,6 +689,53 @@ private fun horarioDoEmprego(e: Vida.Emprego): String? {
     fun h(m: Int) = "%02d:%02d".format(m / 60, m % 60)
     val horas = if (e.inicio != null && e.fim != null) " · ${h(e.inicio)}–${h(e.fim)}" else ""
     return (textoDias + horas).ifBlank { null }
+}
+
+/** Experiência por área e as vagas da semana, com a chance que o app calcula. */
+@Composable
+private fun CarreiraEVagas(mundoId: String, vida: Vida.EstadoVida) {
+    val moeda = MundoRepository.moeda(mundoId)
+    val vagas = remember(vida.dia / 7, vida.habilidades, mundoId) { MundoRepository.vagas(mundoId) }
+    val indicacao = remember(vida.dia) { MundoRepository.indicacao(mundoId) }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        val exp = vida.habilidades.entries.sortedByDescending { it.value }.take(4)
+        if (exp.isNotEmpty()) {
+            TituloSecao("Experiência")
+            exp.forEach { (area, horas) ->
+                val nivel = (horas / Carreira.HORAS_POR_NIVEL).toInt()
+                val resto = ((horas % Carreira.HORAS_POR_NIVEL) / Carreira.HORAS_POR_NIVEL * 100).toInt()
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(area, color = OrbitTokens.textMidN, fontSize = 13.sp, modifier = Modifier.width(110.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    BarrinhaEnergia(resto, Modifier.weight(1f))
+                    Spacer(Modifier.width(10.dp))
+                    Text("nível $nivel", color = OrbitTokens.textHiN, fontSize = 12.sp)
+                }
+            }
+        }
+        TituloSecao("Vagas da semana")
+        if (indicacao != null) Text("$indicacao pode te indicar (+20% de chance).", color = OrbitTokens.textLowN, fontSize = 12.sp)
+        CartaoGrupo {
+            vagas.forEachIndexed { i, v ->
+                if (i > 0) FioGrupo()
+                val ja = v.id in vida.candidaturas
+                val chance = Carreira.chance(vida, v, indicacao != null)
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(v.cargo, color = OrbitTokens.textHiN, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text("${v.empresa} · ${MundoRepository.emReais(v.centavos, moeda)}/mês", color = OrbitTokens.textMidN, fontSize = 12.sp)
+                        Text("${v.area}${if (v.requisito > 0) " nível ${v.requisito}" else ", sem experiência"} · $chance% de chance", color = OrbitTokens.textLowN, fontSize = 11.5.sp)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    if (ja) {
+                        Text("Já tentou", color = OrbitTokens.textLowN, fontSize = 12.sp)
+                    } else {
+                        Chip("Candidatar") { MundoRepository.candidatar(mundoId, v) }
+                    }
+                }
+            }
+        }
+        Text("Novas vagas toda semana da história. O resultado sai na hora e o narrador conta na próxima cena.", color = OrbitTokens.textLowN, fontSize = 12.sp, lineHeight = 16.sp)
+    }
 }
 
 /** Contas fixas: o app cobra no dia certo. */
