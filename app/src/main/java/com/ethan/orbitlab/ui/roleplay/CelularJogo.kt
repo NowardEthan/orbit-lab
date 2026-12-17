@@ -140,6 +140,9 @@ import androidx.compose.material.icons.rounded.TravelExplore
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.LocalShipping
+import androidx.compose.material.icons.rounded.ShoppingCart
+import androidx.compose.material.icons.rounded.ShoppingBag
 import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.DirectionsWalk
@@ -195,6 +198,9 @@ private sealed interface TelaCel {
     data object Pistas : TelaCel
     data class Grupo(val id: String) : TelaCel
     data class InfoGrupo(val id: String) : TelaCel
+    data object Lojas : TelaCel
+    data class Loja(val id: String) : TelaCel
+    data object Pedidos : TelaCel
     data object NovoGrupo : TelaCel
 }
 
@@ -250,6 +256,7 @@ private val APPS = listOf(
     App("Agenda", Icons.Rounded.CalendarMonth, listOf(Color(0xFFE07A6A), Color(0xFFA9423A)), TelaCel.Agenda),
     App("Notas", Icons.Rounded.EditNote, listOf(Color(0xFFE8C25A), Color(0xFFB58A26)), TelaCel.Notas),
     App("Mapa", Icons.Rounded.Map, listOf(Color(0xFF52B5A6), Color(0xFF2A7A70)), TelaCel.Mapa),
+    App("Lojas", Icons.Rounded.ShoppingBag, listOf(Color(0xFFF2A65A), Color(0xFFC0602A)), TelaCel.Lojas),
     App("Por perto", Icons.Rounded.Storefront, listOf(Color(0xFF6CC3E0), Color(0xFF2F7FA0)), TelaCel.PorPerto),
     App("Busca", Icons.Rounded.TravelExplore, listOf(Color(0xFF7D8CF0), Color(0xFF4552B0)), TelaCel.Busca),
     App("Pistas", Icons.Rounded.PushPin, listOf(Color(0xFFE0B05A), Color(0xFFA0702A)), TelaCel.Pistas),
@@ -299,6 +306,7 @@ internal fun CelularJogo(
             is TelaCel.MuralPerfil, is TelaCel.MuralPost, is TelaCel.MuralNovo -> TelaCel.Mural
             is TelaCel.Grupo, TelaCel.NovoGrupo -> TelaCel.Mensagens
             is TelaCel.InfoGrupo -> TelaCel.Grupo(t.id)
+            is TelaCel.Loja, TelaCel.Pedidos -> TelaCel.Lojas
             else -> TelaCel.Inicio
         }
     }
@@ -349,6 +357,9 @@ internal fun CelularJogo(
                             TelaCel.NovoGrupo -> AppNovoGrupo(contatos, onVoltar = voltar) { nome, membros ->
                                 tela = TelaCel.Grupo(MundoRepository.criarGrupo(mundoId, nome, membros))
                             }
+                            TelaCel.Lojas -> AppLojas(mundoId, onVoltar = voltar, onLoja = { tela = TelaCel.Loja(it) }, onPedidos = { tela = TelaCel.Pedidos })
+                            is TelaCel.Loja -> AppLoja(mundoId, t.id, celular, onVoltar = voltar, onPedidos = { tela = TelaCel.Pedidos })
+                            TelaCel.Pedidos -> AppPedidos(mundoId, onVoltar = voltar)
                             TelaCel.PorPerto -> AppPorPerto(mundoId, estado, podeJogar, onVoltar = voltar) { onIr(it); onFechar() }
                             TelaCel.Busca -> AppBusca(mundoId, onVoltar = voltar) { tela = TelaCel.MuralPerfil(it) }
                             TelaCel.Pistas -> AppPistas(mundoId, onVoltar = voltar)
@@ -789,6 +800,10 @@ private fun AppMensagens(
     val andando by MundoRepository.cidadeAndando.collectAsState()
     val atualizando = "$mundoId|atualizar" in andando
     var confirmarAtualizar by remember { mutableStateOf(false) }
+    var novaConversa by remember { mutableStateOf(false) }
+    if (novaConversa) {
+        EscolherPessoa(mundoId, contatos, "Nova conversa", { novaConversa = false }) { novaConversa = false; abrir(it) }
+    }
     val gruposVisiveis = grupos
         .filter { busca.isBlank() || it.nome.contains(busca.trim(), ignoreCase = true) || it.membros.any { m -> m.contains(busca.trim(), ignoreCase = true) } }
         .filter { !soNaoLidas || it.naoLidas > 0 }
@@ -823,7 +838,8 @@ private fun AppMensagens(
             }
         }
         CampoBusca(busca, { busca = it }, "Buscar")
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 16.dp)) {
+        Box(Modifier.weight(1f)) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 88.dp)) {
             if (perto.isNotEmpty() && busca.isBlank()) {
                 item(key = "perto") {
                     Column(Modifier.padding(top = 8.dp)) {
@@ -976,6 +992,12 @@ private fun AppMensagens(
             }
             }
         }
+        Box(
+            Modifier.align(Alignment.BottomEnd).padding(20.dp).size(56.dp).clip(RoundedCornerShape(18.dp)).background(VerdeMsg)
+                .orbitPressable(onClick = { novaConversa = true }),
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Rounded.Edit, contentDescription = "Nova conversa", tint = TintaEscura, modifier = Modifier.size(24.dp)) }
+        }
     }
 }
 
@@ -1033,7 +1055,7 @@ private fun AppConversa(
         val total = msgs.size + (if (escrevendo) 1 else 0) + (if (motivoSemResposta != null) 1 else 0)
         if (total > 0) lista.animateScrollToItem(total - 1)
     }
-    Column(Modifier.fillMaxSize().background(Color(0xFF0E0F11))) {
+    Column(Modifier.fillMaxSize().fundoPapo()) {
         Row(Modifier.fillMaxWidth().background(BarraCel).padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onVoltar) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Voltar", tint = OrbitTokens.textHiN)
@@ -1050,12 +1072,16 @@ private fun AppConversa(
                         when {
                             escrevendo -> "digitando…"
                             perto -> "aqui do seu lado · conversa discreta"
-                            else -> "toque pra ver o perfil"
+                            else -> msgs.lastOrNull { !it.deMim }?.hora?.let { horaCurtaOuVazia(it) }?.takeIf { it.isNotBlank() }
+                                ?.let { "visto por último às $it" } ?: "toque pra ver o perfil"
                         },
                         color = if (escrevendo || perto) VerdeMsg else OrbitTokens.textLowN,
                         fontSize = 12.sp,
                     )
                 }
+            }
+            IconButton(onClick = onPix) {
+                Icon(Icons.Rounded.AccountBalance, contentDescription = "Mandar dinheiro", tint = OrbitTokens.textMidN, modifier = Modifier.size(21.dp))
             }
         }
         if (perto && gesto != null) {
@@ -1948,6 +1974,9 @@ private fun AppBanco(
     onTransferir: () -> Unit,
     onAjustar: () -> Unit,
 ) {
+    val nomeDono = nomeDono.ifBlank { remember(mundoId) { MundoRepository.nomeDoJogador(mundoId) } }
+    val propostas by MundoRepository.propostasBanco.collectAsState()
+    val proposta = propostas[mundoId]
     val moeda = LocalMoeda.current
     val ap = celular.aparencia
     val esconder = ap.esconderSaldo
@@ -1956,6 +1985,30 @@ private fun AppBanco(
     fun valor(c: Long) = if (esconder) "$moeda ••••" else MundoRepository.emReais(c, moeda)
     val limite = celular.contas.firstOrNull { MundoRepository.ehLimite(it.nome) }
     val finais = remember(mundoId) { ((mundoId.hashCode() and 0x7fffffff) % 9000 + 1000).toString() }
+    if (proposta != null) {
+        AlertDialog(
+            onDismissRequest = { MundoRepository.descartarPropostaBanco(mundoId) },
+            containerColor = OrbitTokens.graphiteRaised,
+            icon = { Icon(Icons.Rounded.Sync, contentDescription = null, tint = LilasBanco) },
+            title = { Text("O que a história diz", color = OrbitTokens.textHiN) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    proposta.contas.forEach { nova ->
+                        val atual = celular.contas.firstOrNull { it.nome.equals(nova.nome, ignoreCase = true) }
+                        Column {
+                            Text(nova.nome, color = OrbitTokens.textMidN, fontSize = 13.sp)
+                            Text(MundoRepository.emReais(nova.centavos, moeda), color = OrbitTokens.textHiN, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                            if (atual != null && atual.centavos != nova.centavos) Text("hoje no app: " + MundoRepository.emReais(atual.centavos, moeda), color = OrbitTokens.textLowN, fontSize = 12.sp)
+                        }
+                    }
+                    if (proposta.motivo.isNotBlank()) Text(proposta.motivo, color = OrbitTokens.textMidN, fontSize = 13.sp, lineHeight = 18.sp)
+                    Text("A diferença entra no extrato como «Ajuste pela história».", color = OrbitTokens.textLowN, fontSize = 12.sp)
+                }
+            },
+            confirmButton = { TextButton(onClick = { MundoRepository.aplicarPropostaBanco(mundoId) }) { Text("Usar esses saldos", color = LilasBanco) } },
+            dismissButton = { TextButton(onClick = { MundoRepository.descartarPropostaBanco(mundoId) }) { Text("Deixar como está", color = OrbitTokens.textMidN) } },
+        )
+    }
     LazyColumn(Modifier.fillMaxSize().background(Color(0xFF111214))) {
         item {
             Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1973,6 +2026,12 @@ private fun AppBanco(
                     if (esconder) "Mostrar saldo" else "Esconder saldo",
                     OrbitTokens.textMidN,
                 ) { MundoRepository.salvarAparencia(mundoId, ap.copy(esconderSaldo = !esconder)) }
+                Spacer(Modifier.width(8.dp))
+                if (mundoId in buscando) {
+                    Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = LilasBanco, strokeWidth = 2.dp, modifier = Modifier.size(18.dp)) }
+                } else {
+                    BotaoTopo(Icons.Rounded.Sync, "Atualizar pela história", LilasBanco) { MundoRepository.lerSaldoDaHistoria(mundoId) }
+                }
                 Spacer(Modifier.width(8.dp))
             }
         }
@@ -3740,6 +3799,31 @@ private fun rotuloDoAnexo(tipo: String, nome: String): String {
 }
 
 private val FundoPapo = Color(0xFF0D1311)
+
+/** Papel de parede das conversas: fundo escuro com desenhinhos bem apagados, como os apps de mensagem. */
+private fun Modifier.fundoPapo() = this.drawBehind {
+    drawRect(FundoPapo)
+    val passo = 46.dp.toPx()
+    val tinta = Color.White.copy(alpha = 0.035f)
+    var y = 0f
+    var linha = 0
+    while (y < size.height + passo) {
+        var x = if (linha % 2 == 0) 0f else passo / 2
+        var i = linha
+        while (x < size.width + passo) {
+            when (i % 4) {
+                0 -> drawCircle(tinta, radius = 5.dp.toPx(), center = Offset(x, y), style = androidx.compose.ui.graphics.drawscope.Stroke(1.2.dp.toPx()))
+                1 -> drawRoundRect(tinta, topLeft = Offset(x - 5.dp.toPx(), y - 4.dp.toPx()), size = androidx.compose.ui.geometry.Size(10.dp.toPx(), 8.dp.toPx()), cornerRadius = androidx.compose.ui.geometry.CornerRadius(2.dp.toPx()), style = androidx.compose.ui.graphics.drawscope.Stroke(1.2.dp.toPx()))
+                2 -> drawLine(tinta, Offset(x - 5.dp.toPx(), y + 3.dp.toPx()), Offset(x + 5.dp.toPx(), y - 3.dp.toPx()), strokeWidth = 1.2.dp.toPx())
+                else -> drawCircle(tinta, radius = 1.6.dp.toPx(), center = Offset(x, y))
+            }
+            x += passo
+            i++
+        }
+        y += passo * 0.8f
+        linha++
+    }
+}
 private val BolhaDeles = Color(0xFF1C2226)
 
 @Composable
@@ -3818,7 +3902,7 @@ private fun AppGrupo(
             )
         }
     }
-    Column(Modifier.fillMaxSize().background(FundoPapo)) {
+    Column(Modifier.fillMaxSize().fundoPapo()) {
         // Cabeçalho: foto do grupo, nome e participantes (ou quem está digitando).
         Row(
             Modifier.fillMaxWidth().background(BarraCel).padding(start = 4.dp, end = 6.dp, top = 4.dp, bottom = 6.dp),
@@ -4162,6 +4246,412 @@ private fun AppInfoGrupo(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(BarraCel)
                         .orbitPressable(onClick = { sair = true }).padding(14.dp),
                 )
+            }
+        }
+    }
+}
+
+// ───────────── Lojas ─────────────
+
+private val LaranjaLojas = Color(0xFFF2A65A)
+
+private fun prazo(min: Int): String = when {
+    min < 90 -> "$min min"
+    min < 60 * 24 -> "${(min + 30) / 60} h"
+    else -> "${(min + 720) / 1440} dia" + if ((min + 720) / 1440 > 1) "s" else ""
+}
+
+@Composable
+private fun EmojiQuadrado(emoji: String, semente: String, tamanho: Int, raio: Int = 14) {
+    val base = CORES_AVATAR[(semente.lowercase().hashCode() and 0x7fffffff) % CORES_AVATAR.size]
+    Box(
+        Modifier.size(tamanho.dp).clip(RoundedCornerShape(raio.dp)).background(Brush.linearGradient(listOf(lerp(base, Color.White, 0.18f), lerp(base, Color.Black, 0.3f)))),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (emoji.isNotBlank()) Text(emoji, fontSize = (tamanho * 0.46f).sp)
+        else Text(semente.trim().firstOrNull()?.uppercase() ?: "?", color = Color.White, fontSize = (tamanho * 0.4f).sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun Preco(p: Lojas.Produto, grande: Boolean = false) {
+    val moeda = LocalMoeda.current
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(MundoRepository.emReais(p.centavos, moeda), color = OrbitTokens.textHiN, fontSize = if (grande) 18.sp else 15.sp, fontWeight = FontWeight.SemiBold)
+        if (p.antes > p.centavos) {
+            Spacer(Modifier.width(6.dp))
+            Text(
+                MundoRepository.emReais(p.antes, moeda), color = OrbitTokens.textLowN, fontSize = 12.sp,
+                textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough,
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                "-${100 - (p.centavos * 100 / p.antes)}%", color = TintaEscura, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(LaranjaLojas).padding(horizontal = 5.dp, vertical = 1.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun AppLojas(mundoId: String, onVoltar: () -> Unit, onLoja: (String) -> Unit, onPedidos: () -> Unit) {
+    val todos by Lojas.dados.collectAsState()
+    val d = todos[mundoId] ?: Lojas.Dados()
+    val andando by MundoRepository.cidadeAndando.collectAsState()
+    val carregando = "$mundoId|lojas" in andando
+    var busca by remember { mutableStateOf("") }
+    val moeda = LocalMoeda.current
+    LaunchedEffect(mundoId) { MundoRepository.abrirLojas(mundoId) }
+    val aCaminho = d.pedidos.filter { !it.entregue }
+    val agora = MundoRepository.agoraNoJogo(mundoId)
+    Column(Modifier.fillMaxSize().background(Color(0xFF111214))) {
+        CabecalhoApp("Lojas", onVoltar, sub = if (carregando) "Abrindo lojas…" else null, corSub = LaranjaLojas) {
+            Box {
+                BotaoTopo(Icons.Rounded.LocalShipping, "Meus pedidos", LaranjaLojas, onPedidos)
+                if (aCaminho.isNotEmpty()) {
+                    Box(Modifier.align(Alignment.TopEnd).size(16.dp).clip(CircleShape).background(LaranjaLojas), contentAlignment = Alignment.Center) {
+                        Text("${aCaminho.size}", color = TintaEscura, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+        CampoBusca(busca, { busca = it }, "Buscar produto ou loja")
+        val q = busca.trim()
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (q.isNotBlank()) {
+                val achados = d.lojas.flatMap { l -> l.produtos.filter { it.nome.contains(q, true) || it.categoria.contains(q, true) || it.descricao.contains(q, true) }.map { l to it } }
+                items(achados.take(30), key = { "a" + it.second.id }) { (l, p) ->
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).orbitPressable(onClick = { onLoja(l.id) }).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        EmojiQuadrado(p.emoji, p.nome, 50)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(p.nome, color = OrbitTokens.textHiN, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(l.nome, color = OrbitTokens.textLowN, fontSize = 12.sp)
+                        }
+                        Preco(p)
+                    }
+                }
+                item(key = "procurar") {
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(CampoCel)
+                            .orbitPressable(onClick = { if (!carregando) MundoRepository.procurarLojas(mundoId, q) }).padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.TravelExplore, contentDescription = null, tint = LaranjaLojas, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Text(if (carregando) "Procurando lojas…" else "Procurar lojas que vendem «$q»", color = OrbitTokens.textHiN, fontSize = 14.sp)
+                    }
+                }
+                return@LazyColumn
+            }
+            if (aCaminho.isNotEmpty()) {
+                item(key = "caminho") {
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(CampoCel).orbitPressable(onClick = onPedidos).padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.LocalShipping, contentDescription = null, tint = LaranjaLojas, modifier = Modifier.size(24.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            val p = aCaminho.minByOrNull { it.chegaEm }!!
+                            Text(if (aCaminho.size == 1) "Pedido a caminho" else "${aCaminho.size} pedidos a caminho", color = OrbitTokens.textHiN, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Text("${p.lojaNome} · chega em ${prazo((p.chegaEm - agora).toInt().coerceAtLeast(1))}", color = OrbitTokens.textMidN, fontSize = 13.sp)
+                        }
+                    }
+                }
+            }
+            val ofertas = d.lojas.flatMap { l -> l.produtos.filter { it.antes > it.centavos && it.estoque > 0 }.map { l to it } }
+            if (ofertas.isNotEmpty()) {
+                item(key = "ofertas") {
+                    Column {
+                        Text("OFERTAS DO DIA", color = OrbitTokens.textLowN, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.2.sp, modifier = Modifier.padding(top = 6.dp, bottom = 8.dp))
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            ofertas.take(10).forEach { (l, p) ->
+                                Column(Modifier.width(140.dp).clip(RoundedCornerShape(16.dp)).background(CampoCel).orbitPressable(onClick = { onLoja(l.id) }).padding(10.dp)) {
+                                    EmojiQuadrado(p.emoji, p.nome, 120, 12)
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(p.nome, color = OrbitTokens.textHiN, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 16.sp)
+                                    Text(MundoRepository.emReais(p.centavos, moeda), color = LaranjaLojas, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(l.nome, color = OrbitTokens.textLowN, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (d.lojas.isNotEmpty()) {
+                item(key = "titulo-lojas") {
+                    Text("LOJAS", color = OrbitTokens.textLowN, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.2.sp, modifier = Modifier.padding(top = 8.dp))
+                }
+            } else if (!carregando) {
+                item(key = "vazio") {
+                    Column(Modifier.padding(vertical = 12.dp)) {
+                        Text("Nenhuma loja carregada.", color = OrbitTokens.textMidN, fontSize = 14.sp)
+                        Spacer(Modifier.height(10.dp))
+                        FiltroCel("Carregar lojas", true) { MundoRepository.procurarLojas(mundoId, "") }
+                    }
+                }
+            } else {
+                item(key = "carregando") {
+                    Row(Modifier.padding(vertical = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(color = LaranjaLojas, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Text("Montando as lojas do seu mundo…", color = OrbitTokens.textMidN, fontSize = 14.sp)
+                    }
+                }
+            }
+            items(d.lojas, key = { "l" + it.id }) { l ->
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).orbitPressable(onClick = { onLoja(l.id) }).padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    EmojiQuadrado(l.emoji, l.nome, 56, 16)
+                    Spacer(Modifier.width(13.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(l.nome, color = OrbitTokens.textHiN, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(l.sobre.ifBlank { l.tipo }, color = OrbitTokens.textLowN, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            "★ ${"%.1f".format(l.nota)} · ${prazo(l.entrega)} · " + if (l.frete == 0L) "frete grátis" else "frete ${MundoRepository.emReais(l.frete, moeda)}",
+                            color = OrbitTokens.textMidN, fontSize = 12.sp,
+                        )
+                    }
+                    if (l.produtos.any { it.antes > it.centavos }) {
+                        Text("oferta", color = LaranjaLojas, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+            if (d.lojas.isNotEmpty()) {
+                item(key = "mais") {
+                    Text(
+                        if (carregando) "Procurando…" else "Ver mais lojas",
+                        color = LaranjaLojas, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(top = 6.dp).clip(RoundedCornerShape(10.dp))
+                            .orbitPressable(onClick = { if (!carregando) MundoRepository.procurarLojas(mundoId, "outras lojas diferentes das que já existem") }).padding(8.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Contador(q: Int, max: Int, onMais: () -> Unit, onMenos: () -> Unit) {
+    if (q == 0) {
+        Text(
+            if (max <= 0) "Esgotado" else "Adicionar",
+            color = if (max <= 0) OrbitTokens.textLowN else TintaEscura, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.clip(RoundedCornerShape(99.dp)).background(if (max <= 0) CampoCel else LaranjaLojas)
+                .orbitPressable(onClick = { if (max > 0) onMais() }).padding(horizontal = 12.dp, vertical = 6.dp),
+        )
+    } else {
+        Row(Modifier.clip(RoundedCornerShape(99.dp)).background(CampoCel), verticalAlignment = Alignment.CenterVertically) {
+            Text("−", color = LaranjaLojas, fontSize = 18.sp, modifier = Modifier.orbitPressable(onClick = onMenos).padding(horizontal = 12.dp, vertical = 2.dp))
+            Text("$q", color = OrbitTokens.textHiN, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text("+", color = if (q < max) LaranjaLojas else OrbitTokens.textLowN, fontSize = 18.sp, modifier = Modifier.orbitPressable(onClick = { if (q < max) onMais() }).padding(horizontal = 12.dp, vertical = 2.dp))
+        }
+    }
+}
+
+@Composable
+private fun AppLoja(mundoId: String, lojaId: String, celular: MundoRepository.Celular, onVoltar: () -> Unit, onPedidos: () -> Unit) {
+    val todos by Lojas.dados.collectAsState()
+    val d = todos[mundoId] ?: Lojas.Dados()
+    val l = d.lojas.firstOrNull { it.id == lojaId }
+    val andando by MundoRepository.cidadeAndando.collectAsState()
+    val moeda = LocalMoeda.current
+    var categoria by remember { mutableStateOf("") }
+    var verProduto by remember { mutableStateOf<String?>(null) }
+    var carrinho by remember { mutableStateOf(false) }
+    var erro by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(lojaId) { MundoRepository.abrirLoja(mundoId, lojaId) }
+    if (l == null) {
+        Column(Modifier.fillMaxSize()) { TopoApp("Loja", onVoltar); Text("Essa loja não existe mais.", color = OrbitTokens.textLowN, modifier = Modifier.padding(24.dp)) }
+        return
+    }
+    val noCarrinho = if (d.carrinhoLoja == l.id) d.carrinho else emptyMap()
+    val itens = noCarrinho.values.sum()
+    val subtotal = l.produtos.sumOf { (noCarrinho[it.id] ?: 0) * it.centavos }
+    val conta = celular.contas.firstOrNull { it.nome != "Carteira" && !MundoRepository.ehLimite(it.nome) }
+    verProduto?.let { id ->
+        val p = l.produtos.firstOrNull { it.id == id }
+        if (p != null) {
+            AlertDialog(
+                onDismissRequest = { verProduto = null },
+                containerColor = OrbitTokens.graphiteRaised,
+                text = {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                        EmojiQuadrado(p.emoji, p.nome, 200, 18)
+                        Spacer(Modifier.height(12.dp))
+                        Text(p.nome, color = OrbitTokens.textHiN, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+                        if (p.categoria.isNotBlank()) Text(p.categoria, color = OrbitTokens.textLowN, fontSize = 12.sp)
+                        Spacer(Modifier.height(8.dp))
+                        Preco(p, grande = true)
+                        Spacer(Modifier.height(8.dp))
+                        Text(p.descricao, color = OrbitTokens.textMidN, fontSize = 14.sp, lineHeight = 20.sp)
+                        Spacer(Modifier.height(8.dp))
+                        Text(if (p.estoque <= 0) "Esgotado" else if (p.estoque <= 3) "Últimas ${p.estoque} unidades" else "Em estoque", color = if (p.estoque <= 3) LaranjaLojas else OrbitTokens.textLowN, fontSize = 12.sp)
+                    }
+                },
+                confirmButton = {
+                    Contador(noCarrinho[p.id] ?: 0, p.estoque, { Lojas.porNoCarrinho(mundoId, l.id, p.id, 1) }, { Lojas.porNoCarrinho(mundoId, l.id, p.id, -1) })
+                },
+                dismissButton = { TextButton(onClick = { verProduto = null }) { Text("Fechar", color = OrbitTokens.textMidN) } },
+            )
+        }
+    }
+    if (carrinho) {
+        AlertDialog(
+            onDismissRequest = { carrinho = false; erro = null },
+            containerColor = OrbitTokens.graphiteRaised,
+            title = { Text("Seu carrinho", color = OrbitTokens.textHiN) },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    l.produtos.filter { (noCarrinho[it.id] ?: 0) > 0 }.forEach { p ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            EmojiQuadrado(p.emoji, p.nome, 36, 10)
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(p.nome, color = OrbitTokens.textHiN, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(MundoRepository.emReais(p.centavos * (noCarrinho[p.id] ?: 0), moeda), color = OrbitTokens.textMidN, fontSize = 12.sp)
+                            }
+                            Contador(noCarrinho[p.id] ?: 0, p.estoque, { Lojas.porNoCarrinho(mundoId, l.id, p.id, 1) }, { Lojas.porNoCarrinho(mundoId, l.id, p.id, -1) })
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    LinhaValor("Subtotal", MundoRepository.emReais(subtotal, moeda))
+                    LinhaValor("Entrega (${prazo(l.entrega)})", if (l.frete == 0L) "grátis" else MundoRepository.emReais(l.frete, moeda))
+                    LinhaValor("Total", MundoRepository.emReais(subtotal + l.frete, moeda), forte = true)
+                    Text(
+                        conta?.let { "Paga com ${it.nome} · saldo ${MundoRepository.emReais(it.centavos, moeda)}" } ?: "Sem conta no banco ainda",
+                        color = OrbitTokens.textLowN, fontSize = 12.sp,
+                    )
+                    erro?.let { Text(it, color = Coral, fontSize = 13.sp) }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = itens > 0, onClick = {
+                    erro = MundoRepository.pagarCarrinho(mundoId)
+                    if (erro == null) { carrinho = false; onPedidos() }
+                }) { Text("Pagar ${MundoRepository.emReais(subtotal + l.frete, moeda)}", color = LaranjaLojas, fontWeight = FontWeight.SemiBold) }
+            },
+            dismissButton = { TextButton(onClick = { carrinho = false; erro = null }) { Text("Continuar comprando", color = OrbitTokens.textMidN) } },
+        )
+    }
+    val categorias = l.produtos.map { it.categoria }.filter { it.isNotBlank() }.distinct()
+    Column(Modifier.fillMaxSize().background(Color(0xFF111214))) {
+        TopoApp(l.nome, onVoltar)
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item(key = "topo") {
+                Row(Modifier.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    EmojiQuadrado(l.emoji, l.nome, 64, 18)
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(l.sobre.ifBlank { l.tipo }, color = OrbitTokens.textMidN, fontSize = 13.sp, lineHeight = 18.sp)
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "★ ${"%.1f".format(l.nota)} · chega em ${prazo(l.entrega)} · " + if (l.frete == 0L) "frete grátis" else "frete ${MundoRepository.emReais(l.frete, moeda)}",
+                            color = OrbitTokens.textLowN, fontSize = 12.sp,
+                        )
+                    }
+                }
+                if ("$mundoId|loja|$lojaId" in andando) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 6.dp)) {
+                        CircularProgressIndicator(color = LaranjaLojas, strokeWidth = 2.dp, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Chegaram produtos novos, atualizando…", color = LaranjaLojas, fontSize = 12.sp)
+                    }
+                }
+            }
+            if (categorias.size > 1) {
+                item(key = "cats") {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FiltroCel("Tudo", categoria.isBlank()) { categoria = "" }
+                        categorias.forEach { c -> FiltroCel(c, categoria == c) { categoria = c } }
+                    }
+                }
+            }
+            items(l.produtos.filter { categoria.isBlank() || it.categoria == categoria }, key = { it.id }) { p ->
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).orbitPressable(onClick = { verProduto = p.id }).padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    EmojiQuadrado(p.emoji, p.nome, 72, 14)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(p.nome, color = if (p.estoque > 0) OrbitTokens.textHiN else OrbitTokens.textLowN, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(p.descricao, color = OrbitTokens.textLowN, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 16.sp)
+                        Preco(p)
+                        if (p.estoque in 1..3) Text("Últimas ${p.estoque}", color = LaranjaLojas, fontSize = 11.sp)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Contador(noCarrinho[p.id] ?: 0, p.estoque, { Lojas.porNoCarrinho(mundoId, l.id, p.id, 1) }, { Lojas.porNoCarrinho(mundoId, l.id, p.id, -1) })
+                }
+            }
+        }
+        if (itens > 0) {
+            Row(
+                Modifier.padding(16.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(LaranjaLojas).orbitPressable(onClick = { carrinho = true }).padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.ShoppingCart, contentDescription = null, tint = TintaEscura, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+                Text("Ver carrinho · $itens " + if (itens == 1) "item" else "itens", color = TintaEscura, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                Text(MundoRepository.emReais(subtotal, moeda), color = TintaEscura, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun LinhaValor(rotulo: String, valor: String, forte: Boolean = false) {
+    Row {
+        Text(rotulo, color = if (forte) OrbitTokens.textHiN else OrbitTokens.textMidN, fontSize = 14.sp, fontWeight = if (forte) FontWeight.SemiBold else FontWeight.Normal, modifier = Modifier.weight(1f))
+        Text(valor, color = OrbitTokens.textHiN, fontSize = 14.sp, fontWeight = if (forte) FontWeight.Bold else FontWeight.Normal)
+    }
+}
+
+@Composable
+private fun AppPedidos(mundoId: String, onVoltar: () -> Unit) {
+    val todos by Lojas.dados.collectAsState()
+    val pedidos = todos[mundoId]?.pedidos.orEmpty().asReversed()
+    val moeda = LocalMoeda.current
+    val estados by MundoRepository.estados.collectAsState()
+    val agora = remember(estados[mundoId]?.hora) { MundoRepository.agoraNoJogo(mundoId) }
+    var cancelar by remember { mutableStateOf<Lojas.Pedido?>(null) }
+    cancelar?.let { p ->
+        AlertDialog(
+            onDismissRequest = { cancelar = null },
+            containerColor = OrbitTokens.graphiteRaised,
+            title = { Text("Cancelar o pedido?", color = OrbitTokens.textHiN) },
+            text = { Text("O dinheiro (${MundoRepository.emReais(p.centavos, moeda)}) volta pra sua conta.", color = OrbitTokens.textMidN) },
+            confirmButton = { TextButton(onClick = { MundoRepository.cancelarPedido(mundoId, p.id); cancelar = null }) { Text("Cancelar pedido", color = Coral) } },
+            dismissButton = { TextButton(onClick = { cancelar = null }) { Text("Voltar", color = OrbitTokens.textMidN) } },
+        )
+    }
+    Column(Modifier.fillMaxSize().background(Color(0xFF111214))) {
+        CabecalhoApp("Pedidos", onVoltar)
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (pedidos.isEmpty()) item { Text("Você ainda não comprou nada.", color = OrbitTokens.textMidN, fontSize = 14.sp) }
+            items(pedidos, key = { it.id }) { p ->
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(CampoCel).padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(p.lojaNome, color = OrbitTokens.textHiN, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        Text(MundoRepository.emReais(p.centavos, moeda), color = OrbitTokens.textHiN, fontSize = 14.sp)
+                    }
+                    Text(p.itens.joinToString(", "), color = OrbitTokens.textMidN, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(vertical = 4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (p.entregue) {
+                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = VerdeMsg, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Entregue · está no seu inventário", color = VerdeMsg, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                        } else {
+                            Icon(Icons.Rounded.LocalShipping, contentDescription = null, tint = LaranjaLojas, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("A caminho · chega em ${prazo((p.chegaEm - agora).toInt().coerceAtLeast(1))}", color = LaranjaLojas, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                            Text("Cancelar", color = OrbitTokens.textLowN, fontSize = 12.sp, modifier = Modifier.clip(RoundedCornerShape(8.dp)).orbitPressable(onClick = { cancelar = p }).padding(4.dp))
+                        }
+                    }
+                }
             }
         }
     }

@@ -460,6 +460,7 @@ object MundoRepository {
         Corpo.iniciar(context.applicationContext.filesDir)
         Investimentos.iniciar(context.applicationContext.filesDir)
         Cidade.iniciar(context.applicationContext.filesDir)
+        Lojas.iniciar(context.applicationContext.filesDir)
         carregarFichas()
         carregarPessoas()
         carregarNoticias()
@@ -903,6 +904,7 @@ object MundoRepository {
         Corpo.apagar(id)
         Investimentos.apagar(id)
         Cidade.apagar(id)
+        Lojas.apagar(id)
         esquecerControles(id)
         gravar()
     }
@@ -933,6 +935,7 @@ object MundoRepository {
         Corpo.apagar(id)
         Investimentos.apagar(id)
         Cidade.apagar(id)
+        Lojas.apagar(id)
         esquecerControles(id)
         instantaneos.remove(id)
         gravar()
@@ -3191,6 +3194,7 @@ object MundoRepository {
         passarDiasDaVida(mundoId, e.hora, nova, n)
         if (Vida.estaNoTrabalho(Vida.de(mundoId), e2.local, dia(nova), minutos(nova))) Vida.marcarTrabalho(mundoId, null)
         entregarCartas(mundoId)
+        entregarPedidos(mundoId)
         Corpo.passar(mundoId, n, agoraAbsoluto(mundoId))?.let { _aviso.value = it }
         // Agenda: avisa uma vez quando falta pouco.
         val agora = minutos(nova)
@@ -3302,7 +3306,7 @@ object MundoRepository {
         _estados.update { m -> m[mundoId]?.let { if (it.trabalho != t) m + (mundoId to it.copy(trabalho = t)) else m } ?: m }
     }
 
-    private val MOV_DO_APP = Regex("^(Pix enviado|Pix recebido|Transferência|Aplicação|Resgate)", RegexOption.IGNORE_CASE)
+    private val MOV_DO_APP = Regex("^(Pix enviado|Pix recebido|Transferência|Aplicação|Resgate|Compra ·|Estorno ·)", RegexOption.IGNORE_CASE)
 
     /** Conta de onde sai e pra onde volta o dinheiro dos investimentos. */
     private fun contaPrincipal(c: Celular) = c.contas.firstOrNull { it.nome != "Carteira" && !ehLimite(it.nome) } ?: c.contas.firstOrNull { !ehLimite(it.nome) }
@@ -3815,6 +3819,100 @@ object MundoRepository {
     private val _buscandoSaldo = MutableStateFlow<Set<String>>(emptySet())
     /** Mundos em que o app está lendo a história pra descobrir o saldo. */
     val buscandoSaldo: StateFlow<Set<String>> = _buscandoSaldo.asStateFlow()
+
+    /** Nome do jogador: o que ele pôs no celular; senão, o da ficha fixa («JOGADOR: Nome — …»). */
+    fun nomeDoJogador(mundoId: String): String {
+        celular(mundoId).aparencia.nomeDono.takeIf { it.isNotBlank() }?.let { return it }
+        val linha = _fichas.value[mundoId]?.texto?.lines()?.firstOrNull { it.trim().startsWith("JOGADOR", ignoreCase = true) } ?: return ""
+        val nome = linha.substringAfter(':').substringBefore(" — ").substringBefore(" - ").substringBefore(',').trim().trim('*', ' ')
+        return nome.takeIf { it.length in 2..40 && it.first().isUpperCase() && !Regex("(?i)^(n[aã]o|desconhecido|sem nome|nome)").containsMatchIn(it) }.orEmpty()
+    }
+
+    /** O que a releitura da história achou de dinheiro, esperando o usuário confirmar. */
+    data class PropostaBanco(val contas: List<Conta>, val motivo: String)
+
+    private val _propostasBanco = MutableStateFlow<Map<String, PropostaBanco>>(emptyMap())
+    val propostasBanco: StateFlow<Map<String, PropostaBanco>> = _propostasBanco.asStateFlow()
+
+    /** «Atualizar pela história» no banco: relê a história e a memória e propõe os saldos (o usuário confirma). */
+    fun lerSaldoDaHistoria(mundoId: String) {
+        if (mundoId in _buscandoSaldo.value) return
+        if (modeloDoMural() == null) { _aviso.value = "Precisa da chave do OpenRouter pra reler a história"; return }
+        _buscandoSaldo.update { it + mundoId }
+        val mundo = _mundos.value.firstOrNull { it.id == mundoId }
+        val falas = _sessoes.value[mundoId].orEmpty()
+        val chave = Regex("(?i)\\d|bilh|milh|mil\\b|saldo|conta|dinheiro|banco|fortuna|herança|heranca|rico|pagou|paguei|pix|cart[aã]o|\\$|reais|d[oó]lar")
+        val trechos = falas.flatMap { f ->
+            val t = if (f.doUsuario) "Usuário: " + f.texto else semEstado(f.texto)
+            t.lines().filter { chave.containsMatchIn(it) && Regex("(?i)bilh|milh|saldo|conta|dinheiro|banco|fortuna|heran|\\$|reais|d[oó]lar|pag|pix|rico").containsMatchIn(it) }
+        }.distinct().joinToString("\n").takeLast(7000)
+        val cel = celular(mundoId)
+        val moeda = moeda(mundoId)
+        val pedido = buildString {
+            append("Você confere o banco do usuário num roleplay. Pela história abaixo, quanto dinheiro ele tem AGORA em cada conta? ")
+            append("Use o que a história e a ficha dele afirmam (fortuna, herança, saldo dito, gastos grandes depois disso). ")
+            append("Não invente: se a história não diz um valor de uma conta, não a inclua. Cartão de crédito e limite não são saldo. ")
+            append("Moeda: ").append(moeda).append(". valor = número de unidades inteiras, sem texto (10 bilhões = 10000000000).\n")
+            append("Devolva SÓ um JSON: {\"contas\":[{\"nome\":\"Conta principal\",\"valor\":0}],\"motivo\":\"uma frase citando de onde veio\"}. ")
+            append("Use os nomes das contas atuais quando for a mesma conta. Português do Brasil.\n\n")
+            append("Contas atuais no app: ").append(cel.contas.joinToString("; ") { "${it.nome} = ${emReais(it.centavos, moeda)}" }.ifBlank { "nenhuma" }).append("\n")
+            if (mundo != null) {
+                append("\nPremissa: ").append(mundo.premissa.take(1500))
+                append("\nQuem é o usuário: ").append(mundo.voce.take(1200))
+            }
+            _fichas.value[mundoId]?.texto?.let { append("\n\nFicha fixa:\n").append(it.take(1500)) }
+            _memorias.value[mundoId]?.fatos.orEmpty().filter { chave.containsMatchIn(it) }.take(20).takeIf { it.isNotEmpty() }?.let { append("\n\nFatos da memória:\n").append(it.joinToString("\n")) }
+            append("\n\nTrechos da história sobre dinheiro (do mais antigo ao mais novo):\n").append(trechos)
+        }
+        scope.launch {
+            try {
+                val r = perguntarAoMural(pedido, 700)
+                val contas = r?.optJSONArray("contas")?.let { arr ->
+                    (0 until arr.length()).mapNotNull { i ->
+                        val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                        val nome = o.optString("nome").trim().take(40).ifBlank { "Conta principal" }
+                        val v = o.optDouble("valor", Double.NaN).takeIf { !it.isNaN() && it >= 0 && it < 9e15 }
+                            ?: centavosDe(o.optString("valor"))?.let { it / 100.0 } ?: return@mapNotNull null
+                        if (ehLimite(nome)) null else Conta(nome, Math.round(v * 100))
+                    }
+                }.orEmpty()
+                if (contas.isEmpty()) {
+                    _aviso.value = "A história não diz um valor certo. Ajuste à mão em «Ajustar»."
+                } else {
+                    _propostasBanco.update { it + (mundoId to PropostaBanco(contas, r?.optString("motivo").orEmpty().take(240))) }
+                }
+            } finally {
+                _buscandoSaldo.update { it - mundoId }
+            }
+        }
+    }
+
+    /** Aplica os saldos propostos: cada diferença vira um lançamento «Ajuste pela história» no extrato. */
+    fun aplicarPropostaBanco(mundoId: String) {
+        val p = _propostasBanco.value[mundoId] ?: return
+        _propostasBanco.update { it - mundoId }
+        val c = celular(mundoId)
+        var contas = c.contas
+        val extrato = c.extrato.toMutableList()
+        val hora = _estados.value[mundoId]?.hora.orEmpty()
+        p.contas.forEach { nova ->
+            val existente = contas.firstOrNull { mesmaConta(it.nome, nova.nome) }
+                ?: if (p.contas.size == 1) contas.firstOrNull { it.nome != "Carteira" && !ehLimite(it.nome) } else null
+            if (existente == null) {
+                contas = contas + nova
+                if (nova.centavos != 0L) extrato += Movimento(novaId(), nova.nome, nova.centavos, "Ajuste pela história", hora)
+            } else if (existente.centavos != nova.centavos) {
+                extrato += Movimento(novaId(), existente.nome, nova.centavos - existente.centavos, "Ajuste pela história", hora)
+                contas = contas.map { if (it.nome == existente.nome) it.copy(centavos = nova.centavos) else it }
+            }
+        }
+        aplicarBanco(mundoId, contas, extrato)
+        _aviso.value = "Saldo atualizado pela história"
+    }
+
+    fun descartarPropostaBanco(mundoId: String) = _propostasBanco.update { it - mundoId }
+
+    fun agoraNoJogo(mundoId: String): Long = agoraAbsoluto(mundoId)
 
     /** Banco vazio: lê a última narração pra achar quanto ele tem (e cai no estado, se nada). */
     fun atualizarBancoPelaHistoria(mundoId: String) {
@@ -4436,6 +4534,7 @@ object MundoRepository {
                 append(Corpo.paraNarrador(mundo.id, mundo.temCelular, moeda(mundo.id)))
                 append(Investimentos.paraNarrador(mundo.id, mundo.temCelular, moeda(mundo.id)))
                 if (mundo.temCelular) append(Cidade.paraNarrador(mundo.id, estado.local))
+                if (mundo.temCelular) append(Lojas.paraNarrador(mundo.id, agoraAbsoluto(mundo.id)))
                 append("\nINVENTÁRIO É A VERDADE: ele só usa o que está no inventário ou nas posses. Se tentar usar algo que não tem, ")
                 append("não tem (ele procura e não acha). O que ele vende, perde, come ou dá some do inventário.")
                 _progressos.value[mundo.id]?.let { p ->
@@ -5940,6 +6039,159 @@ object MundoRepository {
             _aviso.value = "Você entrou no grupo $nome"
             respostasDoGrupo(mundoId, id, iniciativa = true, modo = "chegada")
         }
+    }
+
+    // ───────────── Lojas virtuais ─────────────
+
+    private fun lojasDoJson(o: JSONObject?, dia: Long, manterId: String? = null): Lojas.Loja? {
+        if (o == null) return null
+        val nome = o.optString("nome").trim().take(40)
+        if (nome.length < 2) return null
+        val produtos = o.optJSONArray("produtos")?.let { arr ->
+            (0 until arr.length()).mapNotNull { i ->
+                val p = arr.optJSONObject(i) ?: return@mapNotNull null
+                val n = p.optString("nome").trim().take(60)
+                val v = centavosDe(p.optString("preco"))?.takeIf { it > 0 } ?: return@mapNotNull null
+                if (n.isBlank()) return@mapNotNull null
+                val promo = p.optInt("desconto").coerceIn(0, 70)
+                Lojas.Produto(
+                    Lojas.novaId(), n, p.optString("descricao").trim().take(220),
+                    if (promo > 0) v * (100 - promo) / 100 else v, if (promo > 0) v else 0,
+                    p.optInt("estoque", 8).coerceIn(0, 99), p.optString("emoji").trim().take(4), p.optString("categoria").trim().take(24),
+                )
+            }
+        }.orEmpty()
+        if (produtos.isEmpty()) return null
+        return Lojas.Loja(
+            manterId ?: Lojas.novaId(), nome, o.optString("tipo").trim().take(30), o.optString("sobre").trim().take(160),
+            o.optString("emoji").trim().take(4), o.optDouble("nota", 4.5).coerceIn(2.5, 5.0),
+            o.optInt("entrega_min", 60).coerceIn(15, 60 * 24 * 5), centavosDe(o.optString("frete"))?.coerceAtLeast(0) ?: 0L,
+            produtos, dia,
+        )
+    }
+
+    private fun pedidoDeLojas(mundoId: String, extra: String): String = buildString {
+        val mundo = _mundos.value.firstOrNull { it.id == mundoId }
+        append("Você cria lojas virtuais (apps e sites de compra) que existem no mundo de um roleplay. ")
+        append("Tudo coerente com o lugar, a época e a economia do mundo; preços realistas na moeda ").append(moeda(mundoId)).append(". ")
+        append("Misture lojas grandes e pequenas, nomes próprios inventados (nunca marcas reais). Produtos concretos e úteis pra história ")
+        append("(roupa, comida, eletrônico, ferramenta, presente, remédio, livro…), com descrição curta e viva. Algumas promoções. ")
+        append("entrega_min = minutos até chegar (delivery de comida 30–60; loja comum 120–1440; importado 2–5 dias). ")
+        append(extra)
+        append("\nDevolva SÓ um JSON: {\"lojas\":[{\"nome\":\"\",\"tipo\":\"\",\"sobre\":\"\",\"emoji\":\"\",\"nota\":4.6,\"entrega_min\":60,\"frete\":\"7,90\",")
+        append("\"produtos\":[{\"nome\":\"\",\"descricao\":\"\",\"preco\":\"49,90\",\"desconto\":0,\"estoque\":8,\"emoji\":\"\",\"categoria\":\"\"}]}]}. Português do Brasil.\n\n")
+        if (mundo != null) append(contextoDoMural(mundoId).take(3500))
+    }
+
+    /** Abriu o app Lojas: na primeira vez a IA monta as lojas do mundo. */
+    fun abrirLojas(mundoId: String) {
+        if (Lojas.de(mundoId).lojas.isNotEmpty()) return
+        procurarLojas(mundoId, "")
+    }
+
+    /** Novas lojas: vazio = as lojas do mundo; com termo = lojas que vendem aquilo. */
+    fun procurarLojas(mundoId: String, termo: String) {
+        val k = "$mundoId|lojas"
+        if (k in _cidadeAndando.value || modeloDoMural() == null) {
+            if (modeloDoMural() == null) _aviso.value = "As lojas precisam da chave do OpenRouter"
+            return
+        }
+        marcarAndando(k, true)
+        val ja = Lojas.de(mundoId).lojas.map { it.nome }
+        val extra = if (termo.isBlank()) "Crie 5 lojas variadas, cada uma com 6 a 8 produtos."
+        else "O usuário procurou «${termo.take(60)}». Crie 2 lojas que vendem isso (6 a 8 produtos cada, a maioria ligada à busca)." +
+            (if (ja.isNotEmpty()) " Já existem: ${ja.joinToString(", ")} (não repita)." else "")
+        scope.launch {
+            try {
+                val dia = agoraAbsoluto(mundoId) / 1440
+                val r = perguntarAoMural(pedidoDeLojas(mundoId, extra), 3200)
+                val novas = r?.optJSONArray("lojas")?.let { arr -> (0 until arr.length()).mapNotNull { lojasDoJson(arr.optJSONObject(it), dia) } }.orEmpty()
+                    .filter { n -> ja.none { it.equals(n.nome, ignoreCase = true) } }
+                novas.forEach { Lojas.guardarLoja(mundoId, it) }
+                if (novas.isEmpty()) _aviso.value = "Não deu pra carregar as lojas agora. Tente de novo."
+            } finally {
+                marcarAndando(k, false)
+            }
+        }
+    }
+
+    /** Abriu uma loja: se faz 3 dias (no jogo) que o catálogo não muda, ele se renova (produtos novos, promoções, estoque). */
+    fun abrirLoja(mundoId: String, lojaId: String) {
+        val l = Lojas.loja(mundoId, lojaId) ?: return
+        val dia = agoraAbsoluto(mundoId) / 1440
+        if (dia - l.dia < 3) return
+        val k = "$mundoId|loja|$lojaId"
+        if (k in _cidadeAndando.value || modeloDoMural() == null) return
+        marcarAndando(k, true)
+        val extra = "Renove o catálogo da loja «${l.nome}» (${l.tipo}; ${l.sobre}). Mantenha nome, tipo, emoji e jeito da loja; " +
+            "fique com uns 3 produtos de antes (preço pode mudar um pouco) e traga 4 novos; promoções novas. Produtos de antes: " +
+            l.produtos.joinToString("; ") { it.nome + " " + emReais(it.centavos, moeda(mundoId)) } + ". Devolva uma loja só na lista."
+        scope.launch {
+            try {
+                val r = perguntarAoMural(pedidoDeLojas(mundoId, extra), 1800)
+                val nova = lojasDoJson(r?.optJSONArray("lojas")?.optJSONObject(0), dia, manterId = l.id)
+                if (nova != null) {
+                    Lojas.guardarLoja(mundoId, nova.copy(nome = l.nome, emoji = l.emoji.ifBlank { nova.emoji }, nota = l.nota, entrega = l.entrega, frete = l.frete))
+                    if (Lojas.de(mundoId).carrinhoLoja == l.id) Lojas.limparCarrinho(mundoId)
+                } else {
+                    Lojas.guardarLoja(mundoId, l.copy(dia = dia))
+                }
+            } finally {
+                marcarAndando(k, false)
+            }
+        }
+    }
+
+    /** Paga o carrinho pelo banco e faz o pedido. Devolve o erro, se tiver. */
+    fun pagarCarrinho(mundoId: String): String? {
+        val d = Lojas.de(mundoId)
+        val l = Lojas.loja(mundoId, d.carrinhoLoja) ?: return "Carrinho vazio."
+        val total = Lojas.subtotal(mundoId) + l.frete
+        if (total <= 0) return "Carrinho vazio."
+        val c = celular(mundoId)
+        val conta = contaPrincipal(c) ?: return "Você ainda não tem conta. Defina o saldo no Banco, em «Ajustar»."
+        if (conta.centavos < total) return "Saldo insuficiente em ${conta.nome} (${emReais(conta.centavos, moeda(mundoId))})."
+        val hora = _estados.value[mundoId]?.hora.orEmpty()
+        val p = Lojas.fecharPedido(mundoId, agoraAbsoluto(mundoId), hora) ?: return "Carrinho vazio."
+        aplicarBanco(
+            mundoId,
+            c.contas.map { if (it.nome == conta.nome) it.copy(centavos = it.centavos - total) else it },
+            c.extrato + Movimento(novaId(), conta.nome, -total, "Compra · ${l.nome}", hora),
+        )
+        val chega = somarMinutos(hora, l.entrega)
+        _aviso.value = "Pedido feito na ${l.nome}" + (chega?.let { " · chega por volta de ${it.takeLast(5)}" } ?: "")
+        Lembrancas.guardar(
+            mundoId,
+            listOf(Lembrancas.nova("Comprou pelo celular na ${l.nome}: ${p.itens.joinToString(", ")} (${emReais(total, moeda(mundoId))})", emptyList(), hora, 1, _sessoes.value[mundoId].orEmpty().size, tipo = "celular")),
+        )
+        gravar()
+        return null
+    }
+
+    /** Cancelar antes de chegar: o dinheiro volta. */
+    fun cancelarPedido(mundoId: String, pedidoId: String) {
+        val p = Lojas.cancelar(mundoId, pedidoId) ?: return
+        val c = celular(mundoId)
+        val conta = contaPrincipal(c) ?: return
+        val hora = _estados.value[mundoId]?.hora.orEmpty()
+        aplicarBanco(
+            mundoId,
+            c.contas.map { if (it.nome == conta.nome) it.copy(centavos = it.centavos + p.centavos) else it },
+            c.extrato + Movimento(novaId(), conta.nome, p.centavos, "Estorno · ${p.lojaNome}", hora),
+        )
+        _aviso.value = "Pedido cancelado · ${emReais(p.centavos, moeda(mundoId))} de volta"
+        gravar()
+    }
+
+    /** No relógio: o que chegou vai pro inventário e aparece o aviso. */
+    private fun entregarPedidos(mundoId: String) {
+        val chegaram = Lojas.chegaram(mundoId, agoraAbsoluto(mundoId))
+        if (chegaram.isEmpty()) return
+        val e = _estados.value[mundoId] ?: return
+        val novos = chegaram.flatMap { it.itens }
+        _estados.update { it + (mundoId to e.copy(inventario = (e.inventario + novos).distinct())) }
+        _aviso.value = "Chegou sua entrega: " + chegaram.joinToString(" · ") { it.lojaNome }
+        gravar()
     }
 
     // ───────────── Mensagens de grupo na narração ─────────────
