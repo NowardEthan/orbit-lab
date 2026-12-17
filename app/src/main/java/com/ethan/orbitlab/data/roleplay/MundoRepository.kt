@@ -457,6 +457,7 @@ object MundoRepository {
         MundoVivo.iniciar(context.applicationContext.filesDir)
         Corpo.iniciar(context.applicationContext.filesDir)
         Investimentos.iniciar(context.applicationContext.filesDir)
+        Cidade.iniciar(context.applicationContext.filesDir)
         carregarFichas()
         carregarPessoas()
         carregarNoticias()
@@ -899,6 +900,7 @@ object MundoRepository {
         MundoVivo.apagar(id)
         Corpo.apagar(id)
         Investimentos.apagar(id)
+        Cidade.apagar(id)
         esquecerControles(id)
         gravar()
     }
@@ -928,6 +930,7 @@ object MundoRepository {
         MundoVivo.apagar(id)
         Corpo.apagar(id)
         Investimentos.apagar(id)
+        Cidade.apagar(id)
         esquecerControles(id)
         instantaneos.remove(id)
         gravar()
@@ -2317,6 +2320,7 @@ object MundoRepository {
     }
 
     private val LEMBRAR = Regex("\\[lembrar:\\s*(.+?)\\]", RegexOption.IGNORE_CASE)
+    private val COMBINADO = Regex("\\[combinado:\\s*(.+?)\\]", RegexOption.IGNORE_CASE)
 
     /** Quem é essa pessoa, pelo que o mundo sabe dela. */
     private fun quemE(mundo: Mundo, contato: String): String {
@@ -2568,6 +2572,8 @@ object MundoRepository {
                 append("(um plano, um detalhe da sua vida, um lugar, um horário), e aí elas viram verdade: registre cada ")
                 append("uma numa linha só, no fim: [lembrar: o fato, curto e concreto]. Se algo já estabelecido mudar, ")
                 append("registre a versão nova. Essas linhas não aparecem pro usuário.")
+                append("\n- Se vocês combinarem de se encontrar ou fazer algo com dia e hora, registre também numa linha só: ")
+                append("[combinado: dia da semana e hora — o quê e onde] (ex.: [combinado: sábado 15:00 — café com Lívia no Bean]).")
             }
             append("\n- As mensagens entre vocês são EXATAMENTE as do histórico desta conversa, todas mandadas pelo próprio ")
             append("usuário. Nunca suspeite de impostor, celular clonado ou «alguém fingindo ser ele»; se algo parecer não bater, ")
@@ -2633,6 +2639,8 @@ object MundoRepository {
         deNovoAgora: Boolean = false,
         /** Compromisso com essa pessoa que passou da hora sem o usuário aparecer. */
         furou: String? = null,
+        /** O que acabou de acontecer na rotina da pessoa (ex.: saiu da aula), pra iniciativa ter motivo. */
+        momento: String? = null,
     ) {
         val mundo = _mundos.value.firstOrNull { it.id == mundoId } ?: return
         val chave = PrefsRepository.roleplayChave()
@@ -2708,7 +2716,8 @@ object MundoRepository {
                 add(
                     ChatMessage(
                         "user",
-                        "[O usuário não escreveu nada. Agora é $hora. Se fizer sentido pra você, mande uma mensagem por " +
+                        "[O usuário não escreveu nada. Agora é $hora." + (momento?.let { " Na sua rotina: $it." } ?: "") +
+                            " Se fizer sentido pra você, mande uma mensagem por " +
                             "iniciativa própria: algo natural pro momento, pro que está rolando na sua vida ou pra algo que ficou " +
                             "pendente entre vocês. Nada de «oi sumido» genérico. Se não tiver motivo real pra escrever agora, " +
                             "responda só [nada].]",
@@ -2751,6 +2760,7 @@ object MundoRepository {
                 .map { it.trim().removePrefix("$contato:").trim().trim('"', '“', '”').trim() }
                 .filter { it.isNotBlank() && !it.startsWith("*") }
             todas.forEach { l -> LEMBRAR.findAll(l).forEach { lembrarFato(mundoId, contato, it.groupValues[1]) } }
+            todas.forEach { l -> COMBINADO.findAll(l).forEach { adicionarCompromisso(mundoId, it.groupValues[1]) } }
             // Reações: aplicadas na última mensagem minha, sem virar texto.
             val reacao = Regex("^\\[reage:\\s*(.+?)\\]$", RegexOption.IGNORE_CASE)
             todas.firstNotNullOfOrNull { reacao.find(it)?.groupValues?.get(1)?.trim()?.take(8) }?.let { emoji ->
@@ -2770,7 +2780,7 @@ object MundoRepository {
                 gravar()
             }
             val jaMandou = celular(mundoId).conversas[contato].orEmpty().filter { !it.deMim }.takeLast(12).map { it.texto }
-            val linhas = todas.map { gestoRe.replace(LEMBRAR.replace(it, ""), "").trim() }
+            val linhas = todas.map { gestoRe.replace(COMBINADO.replace(LEMBRAR.replace(it, ""), ""), "").trim() }
                 .filter { it.isNotBlank() && !reacao.matches(it) }
                 // Nada de repetir o que já mandou, nem a mesma linha duas vezes.
                 .fold(mutableListOf<String>()) { acc, l -> if (!repetida(l, jaMandou + acc)) acc += l; acc }
@@ -3210,6 +3220,7 @@ object MundoRepository {
                 _aviso.value = "Bateria do celular em ${b.inteiro}%"
             }
         }
+        if ((bateriaDoCelular(mundoId)?.inteiro ?: 100) > 0) iniciativaDaRotina(mundoId, e2)
         // De vez em quando alguém puxa conversa.
         semMensagemDesde += n
         if (PrefsRepository.roleplayIniciativa.value && semMensagemDesde >= 90 && random.nextInt(100) < 20) {
@@ -4401,6 +4412,7 @@ object MundoRepository {
                 )
                 append(Corpo.paraNarrador(mundo.id, mundo.temCelular, moeda(mundo.id)))
                 append(Investimentos.paraNarrador(mundo.id, mundo.temCelular, moeda(mundo.id)))
+                if (mundo.temCelular) append(Cidade.paraNarrador(mundo.id, estado.local))
                 append("\nINVENTÁRIO É A VERDADE: ele só usa o que está no inventário ou nas posses. Se tentar usar algo que não tem, ")
                 append("não tem (ele procura e não acha). O que ele vende, perde, come ou dá some do inventário.")
                 _progressos.value[mundo.id]?.let { p ->
@@ -5108,6 +5120,8 @@ object MundoRepository {
         val pessoa: String = "",
         val seguidores: Int = 0,
         val voceSegue: Boolean = false,
+        /** Já ganhou os posts antigos (gerados quando alguém abriu o perfil). */
+        val antigos: Boolean = false,
     )
 
     data class ComentarioMural(val id: String, val autor: String, val texto: String, val hora: String)
@@ -5178,7 +5192,7 @@ object MundoRepository {
                         ps.getJSONObject(i).let {
                             PerfilMural(
                                 it.optString("usuario"), it.optString("nome"), it.optString("bio"), it.optString("pessoa"),
-                                it.optInt("seguidores"), it.optBoolean("voceSegue"),
+                                it.optInt("seguidores"), it.optBoolean("voceSegue"), it.optBoolean("antigos"),
                             )
                         }
                     },
@@ -5217,7 +5231,8 @@ object MundoRepository {
                             m.perfis.takeLast(80).forEach {
                                 put(
                                     JSONObject().put("usuario", it.usuario).put("nome", it.nome).put("bio", it.bio)
-                                        .put("pessoa", it.pessoa).put("seguidores", it.seguidores).put("voceSegue", it.voceSegue),
+                                        .put("pessoa", it.pessoa).put("seguidores", it.seguidores).put("voceSegue", it.voceSegue)
+                                        .put("antigos", it.antigos),
                                 )
                             }
                         },
@@ -5339,7 +5354,7 @@ object MundoRepository {
     }
 
     /** O feed anda: gente da história e gente de fora posta. Sozinho a cada 3 narrações (se o app já foi aberto). */
-    fun atualizarMural(mundoId: String, forcar: Boolean = false) {
+    fun atualizarMural(mundoId: String, forcar: Boolean = false, perto: Boolean = false) {
         val m = mural(mundoId)
         val n = narracoesAte(mundoId)
         if (!forcar && (!m.usado || n - m.narracaoGerada < 3)) return
@@ -5367,8 +5382,15 @@ object MundoRepository {
             append("contradiga a história. Pode ter indireta pro usuário se combinar com a relação.\n")
             append("- O usuário NÃO posta aqui (os posts dele ele faz sozinho). Ele pode aparecer numa foto só se estava lá.\n")
             append("- curtidas realistas pro tamanho do perfil. 0 a 3 comentários por post, de outros perfis (podem ser da história).\n")
-            append("- Português do Brasil, como as pessoas escrevem na rede. Nomes próprios ficam como são.\n\n")
-            append(contextoDoMural(mundoId))
+            append("- Português do Brasil, como as pessoas escrevem na rede. Nomes próprios ficam como são.\n")
+            val aqui = nomesPerto(mundoId)
+            if (aqui.isNotEmpty()) {
+                append("- Perto do usuário agora: ").append(aqui.take(12).joinToString("; ")).append(". ")
+                append(if (perto) "TODOS os posts desta vez são de gente e lugares daqui (o «local» tem o nome exato de um deles): " +
+                    "o que está rolando no bairro, promoções, gente na rua, um aviso, algo curioso que dá pra investigar.\n"
+                else "Um ou dois posts devem ser daqui (use o nome exato em «local»).\n")
+            }
+            append("\n").append(contextoDoMural(mundoId))
         }
         scope.launch {
             try {
@@ -5600,6 +5622,284 @@ object MundoRepository {
                 if (cs.isNotEmpty()) append("; comentários: ").append(cs.joinToString(" / ") { nomeDe(it.autor) + ": «" + it.texto.take(100) + "»" })
             }
         }
+    }
+
+    // ───────────── Cidade no celular: Por perto, busca, pistas, grupos ─────────────
+
+    private val _cidadeAndando = MutableStateFlow<Set<String>>(emptySet())
+    /** «mundoId|o quê» em geração agora (bairro, busca, perfil, grupo). */
+    val cidadeAndando: StateFlow<Set<String>> = _cidadeAndando.asStateFlow()
+
+    private fun marcarAndando(k: String, sim: Boolean) = _cidadeAndando.update { if (sim) it + k else it - k }
+
+    /** Gera os lugares do bairro onde o usuário está (uma vez; depois ficam fixos). */
+    fun explorarRegiao(mundoId: String) {
+        val e = _estados.value[mundoId] ?: return
+        if (e.local.isBlank() || Cidade.bairroDe(mundoId, e.local) != null) return
+        val k = "$mundoId|bairro"
+        if (k in _cidadeAndando.value || modeloDoMural() == null) return
+        marcarAndando(k, true)
+        val conhecidos = _progressos.value[mundoId]?.lugares.orEmpty().takeLast(20)
+        val pedido = buildString {
+            append("Você monta o app «Por perto» do celular num roleplay: os estabelecimentos e lugares em volta de onde o ")
+            append("usuário está agora. Devolva SÓ um JSON:\n")
+            append("{\"bairro\":\"nome do bairro ou região\",\"lugares\":[{\"nome\":\"\",\"tipo\":\"café, farmácia, bar, loja, praça…\",")
+            append("\"descricao\":\"uma frase concreta\",\"endereco\":\"rua e número\",\"abre\":\"07:00\",\"fecha\":\"22:00\",")
+            append("\"preco\":2,\"nota\":4.3,\"minutos\":5}]}\n")
+            append("Regras: de 8 a 10 lugares variados (comer, comprar, serviços, lazer, um ou dois curiosos). Coerentes com a cidade, ")
+            append("a época e o clima da premissa; nomes próprios que soem reais pro lugar. Se a história já citou lugares desta região, ")
+            append("inclua com o mesmo nome. preco de 0 (grátis) a 4. abre igual a fecha = 24 horas. minutos = a pé de onde ele está (1 a 20). ")
+            append("Nada de mistério forçado; um ou outro lugar pode ter um detalhe que renda história. Português do Brasil.")
+            if (conhecidos.isNotEmpty()) append("\n\nLugares que a história já citou: ").append(conhecidos.joinToString("; "))
+            append("\n\nO usuário está em: ").append(e.local)
+            append("\n\n").append(contextoDoMural(mundoId))
+        }
+        scope.launch {
+            try {
+                val raiz = perguntarAoMural(pedido, 1800) ?: return@launch
+                val arr = raiz.optJSONArray("lugares") ?: return@launch
+                val lugares = (0 until minOf(arr.length(), 12)).mapNotNull { i ->
+                    val x = arr.optJSONObject(i) ?: return@mapNotNull null
+                    val nome = x.optString("nome").trim().take(60).ifBlank { return@mapNotNull null }
+                    Cidade.Lugar(
+                        Cidade.novaId(), nome, x.optString("tipo").trim().take(30), x.optString("descricao").trim().take(200),
+                        x.optString("endereco").trim().take(80),
+                        Cidade.lerHora(x.optString("abre")) ?: 8 * 60, Cidade.lerHora(x.optString("fecha")) ?: 22 * 60,
+                        x.optInt("preco", 2).coerceIn(0, 4), x.optDouble("nota", 4.2).coerceIn(1.0, 5.0), x.optInt("minutos", 5).coerceIn(1, 40),
+                    )
+                }
+                val bairro = raiz.optString("bairro").trim().take(50).ifBlank { lugarCurto(e.local) }
+                Cidade.salvarBairro(mundoId, bairro, e.local, lugares)
+            } finally {
+                marcarAndando(k, false)
+            }
+        }
+    }
+
+    /** Nomes que contam como «perto de você» no Mural: o bairro, os lugares dele e onde você está. */
+    fun nomesPerto(mundoId: String): List<String> {
+        val local = _estados.value[mundoId]?.local.orEmpty()
+        val b = Cidade.bairroDe(mundoId, local)
+        return (listOfNotNull(lugarCurto(local).takeIf { it.isNotBlank() }, b?.nome) + b?.lugares.orEmpty().map { it.nome }).distinct()
+    }
+
+    fun postPerto(mundoId: String, p: PostMural): Boolean {
+        val l = semAcento(p.local.lowercase()).trim()
+        if (l.length < 3) return false
+        return nomesPerto(mundoId).any { n -> val x = semAcento(n.lowercase()); x.length >= 3 && (l.contains(x) || x.contains(l)) }
+    }
+
+    /** Busca no celular: os resultados são gerados uma vez e ficam (pesquisar de novo dá o mesmo). */
+    fun buscar(mundoId: String, termo: String) {
+        val t = termo.trim().take(80).ifBlank { return }
+        if (Cidade.buscaFeita(mundoId, t) != null) return
+        val k = "$mundoId|busca"
+        if (k in _cidadeAndando.value || modeloDoMural() == null) return
+        marcarAndando(k, true)
+        val e = _estados.value[mundoId] ?: Estado()
+        val perfis = mural(mundoId).perfis.takeLast(30).joinToString("; ") { "@${it.usuario} (${it.nome})" }
+        val lugares = Cidade.de(mundoId).bairros.flatMap { b -> b.lugares.map { "${it.nome} (${b.nome})" } }.take(30)
+        val pedido = buildString {
+            append("Você é o buscador da internet dentro de um roleplay. O usuário pesquisou: «").append(t).append("». Devolva SÓ um JSON:\n")
+            append("{\"resultados\":[{\"titulo\":\"\",\"fonte\":\"site, jornal, perfil ou página\",\"trecho\":\"duas frases do que aparece\",")
+            append("\"perfil\":\"handle do Mural sem @ se o resultado for um perfil que já existe, senão vazio\"}]}\n")
+            append("Regras: de 3 a 6 resultados, do jeito que a internet mostraria: matérias, avaliações, perfis, páginas de ")
+            append("empresa, fóruns. Só informação PÚBLICA: segredo da história não aparece na internet. Tudo coerente com a ficha, ")
+            append("as pessoas, os lugares e o Mural (mesmos nomes e @). Se for uma pessoa da história, mostre a pegada pública dela ")
+            append("(perfil, matéria, trabalho), sem inventar escândalo. Se não houver nada sobre o termo, poucos resultados genéricos. ")
+            append("Um resultado pode trazer um detalhe útil que o usuário pode investigar. Português do Brasil.")
+            if (perfis.isNotBlank()) append("\n\nPerfis do Mural: ").append(perfis)
+            if (lugares.isNotEmpty()) append("\nLugares conhecidos: ").append(lugares.joinToString("; "))
+            if (e.local.isNotBlank()) append("\nO usuário está em: ").append(e.local)
+            append("\n\n").append(contextoDoMural(mundoId))
+        }
+        scope.launch {
+            try {
+                val raiz = perguntarAoMural(pedido, 1400) ?: return@launch
+                val arr = raiz.optJSONArray("resultados") ?: return@launch
+                val rs = (0 until minOf(arr.length(), 6)).mapNotNull { i ->
+                    val x = arr.optJSONObject(i) ?: return@mapNotNull null
+                    val titulo = x.optString("titulo").trim().take(120).ifBlank { return@mapNotNull null }
+                    val perfil = x.optString("perfil").removePrefix("@").trim().takeIf { u -> mural(mundoId).perfis.any { it.usuario.equals(u, ignoreCase = true) } }.orEmpty()
+                    Cidade.Resultado(titulo, x.optString("fonte").trim().take(60), x.optString("trecho").trim().take(300), perfil)
+                }
+                if (rs.isNotEmpty()) Cidade.guardarBusca(mundoId, Cidade.Busca(t, rs, e.hora))
+            } finally {
+                marcarAndando(k, false)
+            }
+        }
+    }
+
+    fun guardarPista(mundoId: String, texto: String, origem: String) {
+        Cidade.guardarPista(mundoId, texto, origem, _estados.value[mundoId]?.hora.orEmpty())
+        _aviso.value = "Guardado em Pistas"
+    }
+
+    /** Quem abre um perfil vê o passado dele: uns posts antigos, coerentes com a ficha (gerados uma vez). */
+    fun historicoDoPerfil(mundoId: String, usuario: String) {
+        if (usuario == VOCE_MURAL) return
+        val m = mural(mundoId)
+        val perfil = m.perfis.firstOrNull { it.usuario == usuario } ?: return
+        if (perfil.antigos || m.posts.count { it.autor == usuario } >= 6) return
+        val k = "$mundoId|perfil|$usuario"
+        if (k in _cidadeAndando.value || modeloDoMural() == null) return
+        marcarAndando(k, true)
+        mexerMural(mundoId) { mm -> mm.copy(perfis = mm.perfis.map { if (it.usuario == usuario) it.copy(antigos = true) else it }) }
+        val pedido = buildString {
+            append("Você é @").append(perfil.usuario).append(" (").append(perfil.nome).append(") no Mural, a rede social deste mundo.")
+            if (perfil.bio.isNotBlank()) append(" Bio: ").append(perfil.bio)
+            perfil.pessoa.takeIf { it.isNotBlank() }?.let { p -> pessoa(mundoId, p)?.let { append("\nVocê na história:\n").append(dossie(it, curto = true)) } }
+            append("\n\nCrie de 3 a 5 posts ANTIGOS seus (de semanas ou meses atrás, antes da história de agora), coerentes com quem ")
+            append("você é: rotina, lugares que frequenta, gente com quem anda, gostos. Só o que você postaria em público. Um deles ")
+            append("pode ter um detalhe que alguém atento repararia (um lugar, uma pessoa, uma data), sem segredo escancarado. ")
+            append("Nada que contradiga a ficha. Devolva SÓ um JSON:\n")
+            append("{\"posts\":[{\"quando\":\"há 3 semanas\",\"legenda\":\"\",\"foto\":\"o que aparece\",\"local\":\"\",\"pessoas\":[],\"curtidas\":0,")
+            append("\"comentarios\":[{\"autor\":\"handle\",\"texto\":\"\"}]}]}\nDo mais antigo pro mais recente. Português do Brasil.\n\n")
+            append(contextoDoMural(mundoId))
+        }
+        scope.launch {
+            try {
+                val raiz = perguntarAoMural(pedido, 1600) ?: return@launch
+                val arr = raiz.optJSONArray("posts") ?: return@launch
+                val velhos = (0 until minOf(arr.length(), 5)).mapNotNull { i ->
+                    val x = arr.optJSONObject(i) ?: return@mapNotNull null
+                    val legenda = x.optString("legenda").trim()
+                    if (legenda.isBlank() && x.optString("foto").isBlank()) return@mapNotNull null
+                    val cs = x.optJSONArray("comentarios") ?: JSONArray()
+                    val quando = x.optString("quando").trim().ifBlank { "há um tempo" }
+                    PostMural(
+                        novaId(), usuario, legenda, x.optString("foto").trim(), x.optString("local").trim(), quando,
+                        pessoas = lista(x.optJSONArray("pessoas")).take(5),
+                        curtidas = x.optInt("curtidas").coerceIn(0, 2_000_000),
+                        comentarios = (0 until minOf(cs.length(), 3)).mapNotNull { j ->
+                            val c = cs.optJSONObject(j) ?: return@mapNotNull null
+                            val tx = c.optString("texto").trim().ifBlank { return@mapNotNull null }
+                            val a = perfilPorAutor(mundoId, c.optString("autor"))?.usuario ?: c.optString("autor").removePrefix("@").trim().ifBlank { return@mapNotNull null }
+                            ComentarioMural(novaId(), a, tx, quando)
+                        },
+                        narracao = narracoesAte(mundoId) - 100,
+                        novo = false,
+                    )
+                }
+                // Antigos vão pro começo da lista (o feed mostra do mais novo pro mais velho).
+                if (velhos.isNotEmpty()) mexerMural(mundoId) { mm -> mm.copy(posts = velhos + mm.posts) }
+            } finally {
+                marcarAndando(k, false)
+            }
+        }
+    }
+
+    /** Mostra um post: quem está do lado vê na cena; quem está longe recebe por mensagem. */
+    fun mostrarPost(mundoId: String, postId: String, pessoa: String) {
+        val p = mural(mundoId).posts.firstOrNull { it.id == postId } ?: return
+        val autor = if (p.autor == VOCE_MURAL) "você" else "@" + p.autor
+        val resumo = "post de $autor no Mural: «${p.legenda.take(200)}»" + (if (p.foto.isNotBlank()) " [foto: ${p.foto.take(160)}]" else "")
+        if (pertoDeVoce(mundoId, pessoa)) {
+            enviar(mundoId, "*Mostro no celular pra ${pessoa.substringBefore(' ')} o $resumo*")
+        } else {
+            conversarPeloCelular(mundoId, pessoa, "↪ Olha esse $resumo")
+            _aviso.value = "Post enviado pra ${pessoa.substringBefore(' ')}"
+        }
+    }
+
+    // Grupos
+
+    fun criarGrupo(mundoId: String, nome: String, membros: List<String>): String = Cidade.criarGrupo(mundoId, nome, membros)
+
+    /** O usuário escreve no grupo; quem tem a ver responde (de 0 a 3, cada um no seu jeito). */
+    fun falarNoGrupo(mundoId: String, grupoId: String, texto: String) {
+        val t = texto.trim().ifBlank { return }
+        Cidade.adicionarMsg(mundoId, grupoId, "", t, _estados.value[mundoId]?.hora.orEmpty(), naoLida = false)
+        respostasDoGrupo(mundoId, grupoId, iniciativa = false)
+    }
+
+    private fun respostasDoGrupo(mundoId: String, grupoId: String, iniciativa: Boolean) {
+        val g = Cidade.grupo(mundoId, grupoId) ?: return
+        if (g.membros.isEmpty() || modeloDoMural() == null) return
+        val k = "$mundoId|grupo|$grupoId"
+        if (k in _cidadeAndando.value) return
+        marcarAndando(k, true)
+        val hora = _estados.value[mundoId]?.hora.orEmpty()
+        val pedido = buildString {
+            append("Você simula o grupo de mensagens «").append(g.nome).append("» num roleplay. Membros (além do usuário):\n")
+            g.membros.forEach { n -> append(pessoa(mundoId, n)?.let { dossie(it, curto = true) } ?: n).append("\n") }
+            append("\nÚltimas mensagens do grupo:\n")
+            g.msgs.takeLast(14).forEach { append(it.autor.ifBlank { "Usuário" }).append(": ").append(it.texto).append("\n") }
+            if (iniciativa) {
+                append("\nNinguém escreveu há um tempo. Agora é ").append(hora).append(". Se fizer sentido, alguém puxa assunto ")
+                append("(algo da vida, do que está rolando, um meme, um plano). Se não tiver motivo, devolva mensagens vazias.\n")
+            } else {
+                append("\nResponda à última mensagem do usuário como o grupo responderia: só quem tem a ver ou está online ")
+                append("(de 0 a 3 pessoas, podem conversar entre si). Cada um no seu jeito de escrever no celular, curto.\n")
+            }
+            append("Cada um só sabe o que viveu ou soube (veja o contexto). Quem não está no grupo não fala. Se marcarem algo com ")
+            append("dia e hora com o usuário, ponha em \"combinado\". Devolva SÓ um JSON: ")
+            append("{\"mensagens\":[{\"autor\":\"Nome\",\"texto\":\"\"}],\"combinado\":\"\"}\nPortuguês do Brasil.\n\n")
+            append(contextoDoMural(mundoId))
+        }
+        scope.launch {
+            try {
+                kotlinx.coroutines.delay(1500L + random.nextInt(2500))
+                val raiz = perguntarAoMural(pedido, 700) ?: return@launch
+                val arr = raiz.optJSONArray("mensagens") ?: JSONArray()
+                val ditas = mutableListOf<String>()
+                for (i in 0 until minOf(arr.length(), 4)) {
+                    val x = arr.optJSONObject(i) ?: continue
+                    val autor = g.membros.firstOrNull { mesmaPessoa(it, x.optString("autor")) } ?: continue
+                    val tx = RoleplayRepository.semOutrosAlfabetos(x.optString("texto")).trim()
+                    if (tx.isBlank()) continue
+                    if (i > 0) kotlinx.coroutines.delay((900L + tx.length * 30L).coerceAtMost(4000))
+                    Cidade.adicionarMsg(mundoId, grupoId, autor, tx, _estados.value[mundoId]?.hora.orEmpty(), naoLida = true)
+                    ditas += "$autor: $tx"
+                }
+                raiz.optString("combinado").trim().takeIf { it.length > 4 }?.let { adicionarCompromisso(mundoId, it) }
+                if (ditas.isNotEmpty()) {
+                    if (iniciativa) _aviso.value = "Novo no grupo ${g.nome}"
+                    Lembrancas.guardar(
+                        mundoId,
+                        listOf(Lembrancas.nova("No grupo «${g.nome}»: " + ditas.joinToString(" / ").take(400), g.membros, hora, 1, _sessoes.value[mundoId].orEmpty().size, tipo = "celular")),
+                    )
+                }
+            } finally {
+                marcarAndando(k, false)
+            }
+        }
+    }
+
+    /** Encontro combinado por mensagem vai pra agenda (sem repetir). */
+    fun adicionarCompromisso(mundoId: String, texto: String) {
+        val t = texto.trim().trim('.', ' ').take(120).ifBlank { return }
+        val e = _estados.value[mundoId] ?: return
+        if (repetida(t, e.compromissos)) return
+        _estados.update { it + (mundoId to e.copy(agenda = e.compromissos + t)) }
+        _aviso.value = "Na agenda: $t"
+        gravar()
+    }
+
+    /** Onde cada contato estava no último minuto do relógio (pra saber quando acabou a aula, o turno…). */
+    private val ondeEstava = mutableMapOf<String, String?>()
+
+    /** Mensagens no ritmo da rotina: quem acabou de sair de um compromisso às vezes escreve. */
+    private fun iniciativaDaRotina(mundoId: String, e: Estado) {
+        if (!PrefsRepository.roleplayIniciativa.value) return
+        val cel = celular(mundoId)
+        val d = dia(e.hora)
+        val m = minutos(e.hora) ?: return
+        for (c in cel.contatos) {
+            val k = "$mundoId|$c"
+            val agora = MundoVivo.ondeEsta(mundoId, c, d, m)
+            val antes = ondeEstava[k]
+            ondeEstava[k] = agora
+            if (antes == null || agora == antes || !antes.startsWith("em ")) continue
+            if (k in _digitando.value || pertoDeVoce(mundoId, c) || cel.conversas[c].orEmpty().isEmpty()) continue
+            if (random.nextInt(100) >= 35) continue
+            val lugar = antes.removePrefix("em ").substringBefore(" até ")
+            responderPeloCelular(mundoId, c, iniciativa = true, momento = "você acabou de sair de $lugar")
+            return
+        }
+        // Grupo parado há um tempo: às vezes alguém puxa assunto.
+        val grupos = Cidade.de(mundoId).grupos.filter { it.msgs.isNotEmpty() }
+        if (grupos.isNotEmpty() && random.nextInt(1000) < 8) respostasDoGrupo(mundoId, grupos[random.nextInt(grupos.size)].id, iniciativa = true)
     }
 
     // ───────────── Épocas ─────────────
