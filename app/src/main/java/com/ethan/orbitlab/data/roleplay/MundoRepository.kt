@@ -168,6 +168,8 @@ object MundoRepository {
         val ferimentos: List<String> = emptyList(),
         /** Compras comuns deste turno (o app cobra pela tabela): «Almoço; 2 cervejas». */
         val compras: List<String> = emptyList(),
+        /** Grupos de mensagem em que ele entrou neste turno: «Nome — 23 pessoas — Marcus, Rachel». */
+        val grupos: List<String> = emptyList(),
     ) {
         val vazio: Boolean get() = local.isBlank() && hora.isBlank() && clima.isBlank() && inventario.isEmpty() && relacoes.isEmpty()
 
@@ -3417,6 +3419,7 @@ object MundoRepository {
         if (anterior != null) passarDiasDaVida(mundoId, anterior.hora, horaFinal)
         entregarCartas(mundoId)
         atualizarCorpo(mundoId, novo, anterior?.hora, horaFinal, mundo?.epocaReal != Epoca.ATUAL && mundo?.epocaReal != Epoca.FUTURO)
+        if (mundo?.temCelular != false) novo.grupos.forEach { entrarEmGrupo(mundoId, it) }
         val horas = Regex("(\\d+(?:[.,]\\d+)?)\\s*h").find(novo.expediente.lowercase())?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull()
         if (novo.expediente.isNotBlank()) Vida.marcarTrabalho(mundoId, horas)
         else if (Vida.estaNoTrabalho(Vida.de(mundoId), junto.local, dia(junto.hora), minutos(junto.hora))) Vida.marcarTrabalho(mundoId, null)
@@ -3959,6 +3962,7 @@ object MundoRepository {
                 "presentes|na cena" to "presentes", "rotinas?" to "rotinas", "data" to "data",
                 "anivers[aá]rios?" to "aniversarios", "deslocamento|viagem" to "deslocamento",
                 "comeu" to "comeu", "dormiu" to "dormiu", "ferimentos?" to "ferimentos", "compras?" to "compras",
+                "grupos?" to "grupos",
             ),
         )
         if (p.isEmpty()) return null
@@ -4002,6 +4006,7 @@ object MundoRepository {
             dormiu = v("dormiu"),
             ferimentos = l("ferimentos").take(4),
             compras = l("compras").take(10),
+            grupos = l("grupos").take(3),
         )
     }
 
@@ -4360,6 +4365,7 @@ object MundoRepository {
                 append("\ncompras: coisas comuns que ele comprou neste turno, ex.: Almoço; 2 cervejas (o app cobra; ou -)")
                 append("\ncomeu: o que ele comeu neste turno (ou -)\ndormiu: quanto dormiu neste turno, ex.: 7 horas (ou -)")
                 append("\nferimentos: machucado novo e gravidade, ex.: Corte no braço — leve (ou -)")
+                if (mundo.temCelular) append("\ngrupos: grupo de mensagens em que ele entrou NESTE turno (alguém adicionou, ele escaneou um QR), ex.: Computação 2024/25 — 23 pessoas — Marcus, Rachel — sobre a turma de Computação (quase sempre -)")
                 append("\nposses: Coisa — detalhe; Coisa — detalhe (ou -)")
                 append("\nconquistas: título curto (quase sempre -)")
                 append("\nemails: Remetente — Assunto — texto (quase sempre -)")
@@ -5813,53 +5819,146 @@ object MundoRepository {
         respostasDoGrupo(mundoId, grupoId, iniciativa = false)
     }
 
-    private fun respostasDoGrupo(mundoId: String, grupoId: String, iniciativa: Boolean) {
+    /**
+     * O grupo conversa. [modo]: «resposta» (o usuário escreveu), «andou» (o que rolou enquanto ele não olhava,
+     * vários assuntos da rotina) ou «chegada» (ele acabou de entrar).
+     */
+    private fun respostasDoGrupo(mundoId: String, grupoId: String, iniciativa: Boolean, modo: String = if (iniciativa) "andou" else "resposta") {
         val g = Cidade.grupo(mundoId, grupoId) ?: return
-        if (g.membros.isEmpty() || modeloDoMural() == null) return
+        if (modeloDoMural() == null) return
         val k = "$mundoId|grupo|$grupoId"
         if (k in _cidadeAndando.value) return
         marcarAndando(k, true)
         val hora = _estados.value[mundoId]?.hora.orEmpty()
+        val conhecidos = g.membros.mapNotNull { n -> pessoa(mundoId, n) }
+        val anteriores = g.msgs.lastOrNull()?.hora.orEmpty()
         val pedido = buildString {
-            append("Você simula o grupo de mensagens «").append(g.nome).append("» num roleplay. Membros (além do usuário):\n")
-            g.membros.forEach { n -> append(pessoa(mundoId, n)?.let { dossie(it, curto = true) } ?: n).append("\n") }
-            append("\nÚltimas mensagens do grupo:\n")
-            g.msgs.takeLast(14).forEach { append(it.autor.ifBlank { "Usuário" }).append(": ").append(it.texto).append("\n") }
-            if (iniciativa) {
-                append("\nNinguém escreveu há um tempo. Agora é ").append(hora).append(". Se fizer sentido, alguém puxa assunto ")
-                append("(algo da vida, do que está rolando, um meme, um plano). Se não tiver motivo, devolva mensagens vazias.\n")
-            } else {
-                append("\nResponda à última mensagem do usuário como o grupo responderia: só quem tem a ver ou está online ")
-                append("(de 0 a 3 pessoas, podem conversar entre si). Cada um no seu jeito de escrever no celular, curto.\n")
+            append("Você simula o grupo de mensagens «").append(g.nome).append("» num roleplay (um app de mensagens como os de hoje).")
+            if (g.sobre.isNotBlank()) append(" O grupo é: ").append(g.sobre).append(".")
+            append(" Tem ").append(maxOf(g.total, g.membros.size + 1)).append(" participantes.")
+            if (conhecidos.isNotEmpty()) {
+                append("\nGente da história que está no grupo (cada um escreve do seu jeito):\n")
+                conhecidos.forEach { append(dossie(it, curto = true)).append("\n") }
             }
-            append("Cada um só sabe o que viveu ou soube (veja o contexto). Quem não está no grupo não fala. Se marcarem algo com ")
-            append("dia e hora com o usuário, ponha em \"combinado\". Devolva SÓ um JSON: ")
-            append("{\"mensagens\":[{\"autor\":\"Nome\",\"texto\":\"\"}],\"combinado\":\"\"}\nPortuguês do Brasil.\n\n")
+            val outros = g.membros.filter { n -> conhecidos.none { mesmaPessoa(it.nome, n) } }
+            if (outros.isNotEmpty()) append("Outros que já apareceram: ").append(outros.joinToString(", ")).append("\n")
+            append("\nÚltimas mensagens do grupo:\n")
+            if (g.msgs.isEmpty()) append("(nenhuma ainda)\n")
+            g.msgs.takeLast(16).forEach { m ->
+                append(m.autor.ifBlank { "Usuário" }).append(": ").append(m.texto)
+                if (m.anexoNome.isNotBlank()) append(" [").append(m.anexoTipo).append(": ").append(m.anexoNome).append("]")
+                append("\n")
+            }
+            append("\nAgora é ").append(hora).append(".\n")
+            when (modo) {
+                "chegada" -> append("O usuário acabou de entrar no grupo. Mostre o grupo vivo: de 2 a 4 mensagens (alguém nota que ele entrou ou não, e o assunto do grupo segue).\n")
+                "andou" -> append(
+                    "O usuário não olhou o grupo por um tempo" + (if (anteriores.isNotBlank()) " (a última mensagem foi às $anteriores)" else "") +
+                        ". Escreva o que o pessoal mandou nesse intervalo, de 3 a 7 mensagens, com a hora de cada uma (entre a última e agora). " +
+                        "Assuntos da rotina do grupo: aula, prova, trabalho, horário, dúvida, meme, combinado, fofoca leve. Se não faz sentido ter conversa agora " +
+                        "(madrugada, todo mundo ocupado), poucas ou nenhuma.\n",
+                )
+                else -> append("Responda à última mensagem do usuário como o grupo responderia: só quem tem a ver (de 0 a 3 pessoas, podem conversar entre si).\n")
+            }
+            append("Regras: cada um escreve curto, como no celular, no próprio jeito. Às vezes alguém manda um anexo: PDF ou documento ")
+            append("(lista de exercícios, slide, edital, planilha), link (site, vídeo, notícia) ou foto/print; aí ponha em \"anexo\" com tipo e ")
+            append("nome do arquivo realista (ex.: {\"tipo\":\"pdf\",\"nome\":\"Lista 3 - Estruturas de Dados.pdf\"}). Gente nova do grupo pode aparecer ")
+            append("(nome e sobrenome comuns pro lugar). Cada um só sabe o que viveu ou soube; segredo não vai pro grupo. Se marcarem algo com dia e ")
+            append("hora que envolva o usuário, ponha em \"combinado\". Devolva SÓ um JSON: ")
+            append("{\"mensagens\":[{\"autor\":\"Nome Sobrenome\",\"hora\":\"14:05\",\"texto\":\"\",\"anexo\":{\"tipo\":\"\",\"nome\":\"\"}}],\"combinado\":\"\"}\n")
+            append("Português do Brasil.\n\n")
             append(contextoDoMural(mundoId))
         }
         scope.launch {
             try {
-                kotlinx.coroutines.delay(1500L + random.nextInt(2500))
-                val raiz = perguntarAoMural(pedido, 700) ?: return@launch
+                if (modo == "resposta") kotlinx.coroutines.delay(1500L + random.nextInt(2500))
+                val raiz = perguntarAoMural(pedido, 1400) ?: return@launch
                 val arr = raiz.optJSONArray("mensagens") ?: JSONArray()
                 val ditas = mutableListOf<String>()
-                for (i in 0 until minOf(arr.length(), 4)) {
+                val dia = hora.substringBefore(',').takeIf { hora.contains(',') }
+                val podeNovos = g.total > g.membros.size + 1
+                for (i in 0 until minOf(arr.length(), 8)) {
                     val x = arr.optJSONObject(i) ?: continue
-                    val autor = g.membros.firstOrNull { mesmaPessoa(it, x.optString("autor")) } ?: continue
+                    val bruto = x.optString("autor").trim()
+                    if (bruto.isBlank() || ehVoce(bruto)) continue
+                    val autor = g.membros.firstOrNull { mesmaPessoa(it, bruto) }
+                        ?: if (podeNovos && bruto.length <= 40) bruto else continue
                     val tx = RoleplayRepository.semOutrosAlfabetos(x.optString("texto")).trim()
-                    if (tx.isBlank()) continue
-                    if (i > 0) kotlinx.coroutines.delay((900L + tx.length * 30L).coerceAtMost(4000))
-                    Cidade.adicionarMsg(mundoId, grupoId, autor, tx, _estados.value[mundoId]?.hora.orEmpty(), naoLida = true)
-                    ditas += "$autor: $tx"
+                    val an = x.optJSONObject("anexo")
+                    val anNome = an?.optString("nome")?.trim().orEmpty().take(80)
+                    val anTipo = an?.optString("tipo")?.trim()?.lowercase().orEmpty().take(10).takeIf { anNome.isNotBlank() }.orEmpty()
+                    if (tx.isBlank() && anNome.isBlank()) continue
+                    val h = x.optString("hora").trim().takeIf { modo == "andou" && Regex("^\\d{1,2}:\\d{2}$").matches(it) }
+                        ?.let { if (dia != null) "$dia, $it" else it } ?: _estados.value[mundoId]?.hora.orEmpty()
+                    if (modo == "resposta" && i > 0) kotlinx.coroutines.delay((900L + tx.length * 30L).coerceAtMost(4000))
+                    Cidade.adicionarMsg(mundoId, grupoId, autor, tx, h, naoLida = true, anexoTipo = anTipo, anexoNome = anNome)
+                    ditas += "$autor: $tx" + if (anNome.isNotBlank()) " [$anNome]" else ""
                 }
                 raiz.optString("combinado").trim().takeIf { it.length > 4 }?.let { adicionarCompromisso(mundoId, it) }
                 if (ditas.isNotEmpty()) {
-                    if (iniciativa) _aviso.value = "Novo no grupo ${g.nome}"
+                    if (modo != "resposta") _aviso.value = "${ditas.size} mensagens novas em ${g.nome}"
                     Lembrancas.guardar(
                         mundoId,
-                        listOf(Lembrancas.nova("No grupo «${g.nome}»: " + ditas.joinToString(" / ").take(400), g.membros, hora, 1, _sessoes.value[mundoId].orEmpty().size, tipo = "celular")),
+                        listOf(Lembrancas.nova("No grupo «${g.nome}»: " + ditas.joinToString(" / ").take(500), g.membros.take(8), hora, 1, _sessoes.value[mundoId].orEmpty().size, tipo = "celular")),
                     )
                 }
+                Cidade.mexerGrupo(mundoId, grupoId) { it.copy(ultimaVez = agoraAbsoluto(mundoId)) }
+            } finally {
+                marcarAndando(k, false)
+            }
+        }
+    }
+
+    /** A história pôs o usuário num grupo («grupos» no bloco de estado): o grupo aparece no celular, já com conversa. */
+    private fun entrarEmGrupo(mundoId: String, linha: String) {
+        val partes = linha.split(" — ", " - ").map { it.trim() }.filter { it.isNotBlank() }
+        val nome = partes.firstOrNull()?.trim('"', '«', '»')?.take(40) ?: return
+        if (nome.length < 2) return
+        val total = Regex("(\\d{1,4})\\s*(pessoas|participantes|membros)", RegexOption.IGNORE_CASE).find(linha)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+        val membros = partes.drop(1).filterNot { Regex("\\d+\\s*(pessoas|participantes|membros)", RegexOption.IGNORE_CASE).containsMatchIn(it) }
+            .flatMap { it.split(',', ';') }.map { it.trim() }.filter { it.isNotBlank() && it.length <= 40 && !ehVoce(it) && it.first().isUpperCase() }
+        val sobre = partes.drop(1).firstOrNull { it.lowercase().startsWith("sobre") }?.substringAfter(' ').orEmpty()
+        val (id, novo) = Cidade.garantirGrupo(mundoId, nome, total, membros, sobre)
+        if (novo) {
+            _aviso.value = "Você entrou no grupo $nome"
+            respostasDoGrupo(mundoId, id, iniciativa = true, modo = "chegada")
+        }
+    }
+
+    /** Abriu o grupo: se faz tempo (no relógio do jogo) que ninguém falava, aparece o que rolou nesse meio-tempo. */
+    fun abrirGrupo(mundoId: String, grupoId: String) {
+        val g = Cidade.grupo(mundoId, grupoId) ?: return
+        val agora = agoraAbsoluto(mundoId)
+        val passou = if (g.ultimaVez < 0) Long.MAX_VALUE else agora - g.ultimaVez
+        if (passou >= 75 && (g.msgs.isEmpty() || g.msgs.last().autor.isNotBlank() || passou >= 180)) {
+            respostasDoGrupo(mundoId, grupoId, iniciativa = true, modo = if (g.msgs.isEmpty()) "chegada" else "andou")
+        }
+    }
+
+    /** O que tem dentro de um anexo do grupo (gerado na primeira vez que alguém abre). */
+    fun abrirAnexo(mundoId: String, grupoId: String, msgId: String) {
+        val g = Cidade.grupo(mundoId, grupoId) ?: return
+        val m = g.msgs.firstOrNull { it.id == msgId } ?: return
+        if (m.anexoConteudo.isNotBlank() || m.anexoNome.isBlank()) return
+        val k = "$mundoId|anexo|$msgId"
+        if (k in _cidadeAndando.value || modeloDoMural() == null) return
+        marcarAndando(k, true)
+        val pedido = buildString {
+            append("Num roleplay, ").append(m.autor).append(" mandou no grupo «").append(g.nome).append("» um anexo: ")
+            append(m.anexoTipo.ifBlank { "arquivo" }).append(" «").append(m.anexoNome).append("»")
+            if (m.texto.isNotBlank()) append(", com a mensagem «").append(m.texto).append("»")
+            append(". Escreva o que aparece quando o usuário abre, como o conteúdo real do arquivo ou da página: título, e o texto ")
+            append("principal (uma lista tem as questões; um edital tem datas e regras; um slide tem tópicos; um link mostra a página; ")
+            append("uma foto/print, o que se vê). Até 180 palavras, concreto, coerente com o mundo e com o que o grupo conversava. ")
+            append("Pode ter um detalhe útil (uma data, um nome, um prazo). Sem comentar como IA. Devolva SÓ um JSON: {\"conteudo\":\"\"}. ")
+            append("Português do Brasil.\n\nConversa do grupo:\n")
+            g.msgs.takeLast(10).forEach { append(it.autor.ifBlank { "Usuário" }).append(": ").append(it.texto).append("\n") }
+            append("\n").append(contextoDoMural(mundoId))
+        }
+        scope.launch {
+            try {
+                val c = perguntarAoMural(pedido, 700)?.optString("conteudo")?.trim().orEmpty()
+                if (c.isNotBlank()) Cidade.mexerGrupo(mundoId, grupoId) { gg -> gg.copy(msgs = gg.msgs.map { if (it.id == msgId) it.copy(anexoConteudo = c) else it }) }
             } finally {
                 marcarAndando(k, false)
             }
@@ -5898,8 +5997,12 @@ object MundoRepository {
             return
         }
         // Grupo parado há um tempo: às vezes alguém puxa assunto.
-        val grupos = Cidade.de(mundoId).grupos.filter { it.msgs.isNotEmpty() }
-        if (grupos.isNotEmpty() && random.nextInt(1000) < 8) respostasDoGrupo(mundoId, grupos[random.nextInt(grupos.size)].id, iniciativa = true)
+        // Grupo parado há um tempo (no relógio do jogo): às vezes o pessoal conversa sozinho.
+        val agoraAbs = agoraAbsoluto(mundoId)
+        val grupos = Cidade.de(mundoId).grupos.filter { it.ultimaVez >= 0 && agoraAbs - it.ultimaVez >= 120 }
+        if (grupos.isNotEmpty() && m in 7 * 60..23 * 60 && random.nextInt(100) < 6) {
+            respostasDoGrupo(mundoId, grupos[random.nextInt(grupos.size)].id, iniciativa = true)
+        }
     }
 
     // ───────────── Épocas ─────────────

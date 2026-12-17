@@ -50,8 +50,19 @@ object Cidade {
 
     data class Busca(val termo: String, val resultados: List<Resultado>, val hora: String)
 
-    /** [autor] vazio = o usuário. */
-    data class MsgGrupo(val id: String, val autor: String, val texto: String, val hora: String)
+    /**
+     * [autor] vazio = o usuário. Anexo: [anexoTipo] pdf, doc, link, foto ou audio; [anexoNome] o que aparece;
+     * [anexoConteudo] o que tem dentro (gerado só quando alguém abre).
+     */
+    data class MsgGrupo(
+        val id: String,
+        val autor: String,
+        val texto: String,
+        val hora: String,
+        val anexoTipo: String = "",
+        val anexoNome: String = "",
+        val anexoConteudo: String = "",
+    )
 
     data class Grupo(
         val id: String,
@@ -59,6 +70,12 @@ object Cidade {
         val membros: List<String>,
         val msgs: List<MsgGrupo> = emptyList(),
         val naoLidas: Int = 0,
+        /** Quantos participantes o grupo tem (contando gente que ainda não apareceu). */
+        val total: Int = 0,
+        /** Minuto absoluto do jogo em que o grupo andou sozinho pela última vez. */
+        val ultimaVez: Long = -1,
+        /** Do que é o grupo (turma, trabalho, família…). */
+        val sobre: String = "",
     )
 
     data class Dados(
@@ -186,16 +203,55 @@ object Cidade {
         return id
     }
 
+    /** Grupo que a história criou ou em que o usuário entrou: junta com o que já existe (mesmo nome). */
+    fun garantirGrupo(mundoId: String, nome: String, total: Int, membros: List<String>, sobre: String): Pair<String, Boolean> {
+        val existente = de(mundoId).grupos.firstOrNull { parecido(it.nome, nome) }
+        if (existente != null) {
+            mexer(mundoId) { d ->
+                d.copy(grupos = d.grupos.map { g ->
+                    if (g.id != existente.id) g
+                    else g.copy(
+                        membros = (g.membros + membros).distinctBy { it.substringBefore(' ').lowercase() }.take(40),
+                        total = maxOf(g.total, total),
+                        sobre = g.sobre.ifBlank { sobre },
+                    )
+                })
+            }
+            return existente.id to false
+        }
+        val id = novaId()
+        mexer(mundoId) { d ->
+            d.copy(grupos = d.grupos + Grupo(id, nome.trim().take(40), membros.distinctBy { it.lowercase() }.take(40), total = total, sobre = sobre.take(200)))
+        }
+        return id to true
+    }
+
+    fun mexerGrupo(mundoId: String, id: String, f: (Grupo) -> Grupo) =
+        mexer(mundoId) { d -> d.copy(grupos = d.grupos.map { if (it.id == id) f(it) else it }) }
+
     fun apagarGrupo(mundoId: String, id: String) = mexer(mundoId) { d -> d.copy(grupos = d.grupos.filterNot { it.id == id }) }
 
     fun grupo(mundoId: String, id: String): Grupo? = de(mundoId).grupos.firstOrNull { it.id == id }
 
-    fun adicionarMsg(mundoId: String, grupoId: String, autor: String, texto: String, hora: String, naoLida: Boolean) {
+    fun adicionarMsg(
+        mundoId: String,
+        grupoId: String,
+        autor: String,
+        texto: String,
+        hora: String,
+        naoLida: Boolean,
+        anexoTipo: String = "",
+        anexoNome: String = "",
+    ) {
         mexer(mundoId) { d ->
             d.copy(
                 grupos = d.grupos.map { g ->
                     if (g.id != grupoId) g
-                    else g.copy(msgs = (g.msgs + MsgGrupo(novaId(), autor, texto, hora)).takeLast(200), naoLidas = g.naoLidas + if (naoLida) 1 else 0)
+                    else g.copy(
+                        msgs = (g.msgs + MsgGrupo(novaId(), autor, texto, hora, anexoTipo, anexoNome)).takeLast(300),
+                        naoLidas = g.naoLidas + if (naoLida) 1 else 0,
+                        membros = if (autor.isNotBlank() && g.membros.none { it.substringBefore(' ').equals(autor.substringBefore(' '), true) }) (g.membros + autor).take(40) else g.membros,
+                    )
                 },
             )
         }
@@ -228,7 +284,9 @@ object Cidade {
             append("\nGRUPOS NO CELULAR (só quem está no grupo leu):")
             ativos.forEach { g ->
                 append("\n- «").append(g.nome).append("» (").append(g.membros.joinToString(", ")).append("): ")
-                append(g.msgs.takeLast(3).joinToString(" / ") { (it.autor.ifBlank { "usuário" }) + ": " + it.texto.take(100) })
+                append(g.msgs.takeLast(4).joinToString(" / ") { m ->
+                    (m.autor.ifBlank { "usuário" }) + ": " + m.texto.take(100) + if (m.anexoNome.isNotBlank()) " [${m.anexoTipo}: ${m.anexoNome}]" else ""
+                })
             }
         }
     }
@@ -264,7 +322,11 @@ object Cidade {
         }))
         .put("grupos", JSONArray(d.grupos.map { g ->
             JSONObject().put("id", g.id).put("nome", g.nome).put("membros", JSONArray(g.membros)).put("naoLidas", g.naoLidas)
-                .put("msgs", JSONArray(g.msgs.map { JSONObject().put("id", it.id).put("autor", it.autor).put("texto", it.texto).put("hora", it.hora) }))
+                .put("total", g.total).put("ultimaVez", g.ultimaVez).put("sobre", g.sobre)
+                .put("msgs", JSONArray(g.msgs.map {
+                    JSONObject().put("id", it.id).put("autor", it.autor).put("texto", it.texto).put("hora", it.hora)
+                        .put("at", it.anexoTipo).put("an", it.anexoNome).put("ac", it.anexoConteudo)
+                }))
         }))
 
     private fun objs(a: JSONArray?) = a?.let { arr -> (0 until arr.length()).mapNotNull { arr.optJSONObject(it) } }.orEmpty()
@@ -295,8 +357,10 @@ object Cidade {
         grupos = objs(o.optJSONArray("grupos")).map { g ->
             Grupo(
                 g.optString("id"), g.optString("nome"), strs(g.optJSONArray("membros")),
-                objs(g.optJSONArray("msgs")).map { MsgGrupo(it.optString("id"), it.optString("autor"), it.optString("texto"), it.optString("hora")) },
-                g.optInt("naoLidas"),
+                objs(g.optJSONArray("msgs")).map {
+                    MsgGrupo(it.optString("id"), it.optString("autor"), it.optString("texto"), it.optString("hora"), it.optString("at"), it.optString("an"), it.optString("ac"))
+                },
+                g.optInt("naoLidas"), g.optInt("total"), g.optLong("ultimaVez", -1), g.optString("sobre"),
             )
         },
     )
