@@ -1277,7 +1277,40 @@ private fun CriadorConversando(
     val gerando by RoleplayRepository.criacaoGerando.collectAsState()
     val erro by RoleplayRepository.erro.collectAsState()
     var texto by remember { mutableStateOf("") }
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    var menuDe by remember { mutableStateOf<RoleplayRepository.Fala?>(null) }
+    // Conversa que ficou pela metade (rede caiu, app fechou): dá pra retomar.
+    val salva = remember { if (baseMundo?.premissa?.isNotBlank() == true) null else RoleplayRepository.criacaoSalva(criarMundo) }
     val lista = rememberLazyListState()
+    menuDe?.let { f ->
+        AlertDialog(
+            onDismissRequest = { menuDe = null },
+            containerColor = OrbitTokens.graphiteRaised,
+            title = { Text(if (f.doUsuario) "Sua fala" else "Resposta da IA", color = OrbitTokens.textHiN) },
+            text = {
+                Column {
+                    @Composable
+                    fun opcao(rotulo: String, perigo: Boolean = false, acao: () -> Unit) {
+                        Text(
+                            rotulo,
+                            color = if (perigo) Color(0xFFE8968A) else OrbitTokens.textHiN,
+                            fontSize = 15.sp,
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+                                .orbitPressable(onClick = { acao(); menuDe = null }).padding(vertical = 12.dp, horizontal = 4.dp),
+                        )
+                    }
+                    opcao("Copiar") { clipboard.setText(androidx.compose.ui.text.AnnotatedString(RoleplayRepository.semFicha(f.texto).ifBlank { f.texto })) }
+                    if (f.doUsuario) {
+                        opcao("Editar e mandar de novo") { RoleplayRepository.editarFalaCriacao(f.id)?.let { texto = it } }
+                    } else if (falas.lastOrNull()?.id == f.id) {
+                        opcao("Gerar outra resposta") { RoleplayRepository.tentarDeNovoCriacao() }
+                    }
+                    opcao("Apagar daqui pra frente", perigo = true) { RoleplayRepository.apagarCriacaoDaqui(f.id) }
+                }
+            },
+            confirmButton = { TextButton(onClick = { menuDe = null }) { Text("Fechar", color = OrbitTokens.textMidN) } },
+        )
+    }
     LaunchedEffect(falas.size, gerando != null, gerando?.length) {
         val total = falas.size + if (gerando != null) 1 else 0
         if (total > 0) lista.scrollToItem(total - 1, Int.MAX_VALUE / 2)
@@ -1347,6 +1380,11 @@ private fun CriadorConversando(
                         lineHeight = 20.sp,
                     )
                 }
+                if (salva != null) {
+                    item(key = "retomar") {
+                        Chip("Retomar a conversa anterior (${salva.size} falas)") { RoleplayRepository.retomarCriacao(salva) }
+                    }
+                }
             }
             items(falas, key = { it.id }) { f ->
                 val ficha = if (f.doUsuario || criarMundo) null else RoleplayRepository.extrairRascunho(f.texto)
@@ -1354,16 +1392,18 @@ private fun CriadorConversando(
                 // Só esconde o bloco da ficha quando ela foi lida; senão mostra tudo (nada some).
                 val visivel = if (f.doUsuario || (ficha == null && fichaMundo == null)) f.texto else RoleplayRepository.semFicha(f.texto)
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (visivel.isNotBlank()) FalaRp(texto = visivel, doUsuario = f.doUsuario, onLongClick = {})
+                    if (visivel.isNotBlank()) FalaRp(texto = visivel, doUsuario = f.doUsuario, onLongClick = { if (gerando == null) menuDe = f })
                     if (ficha != null) {
                         CartaoFicha(ficha) {
                             val mundo = RoleplayRepository.mundoCriacao.value
+                            RoleplayRepository.esquecerCriacao()
                             RoleplayRepository.limparCriacao()
                             onUsar(ficha, mundo)
                         }
                     }
                     if (fichaMundo != null) {
                         CartaoFichaMundo(fichaMundo) {
+                            RoleplayRepository.esquecerCriacao()
                             RoleplayRepository.limparCriacao()
                             RoleplayRepository.modoCriacaoMundo(false)
                             onUsarMundo?.invoke(fichaMundo)
@@ -1387,13 +1427,29 @@ private fun CriadorConversando(
                 }
             }
             val temFicha = if (criarMundo) RoleplayRepository.rascunhoMundoDaCriacao() != null else RoleplayRepository.rascunhoDaCriacao() != null
-            if (gerando == null && falas.isNotEmpty() && !temFicha) {
-                item(key = "finalizar") {
-                    Chip("Pode finalizar") { RoleplayRepository.finalizarCriacao() }
+            if (erro != null) {
+                item(key = "erro") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(erro.orEmpty(), color = Color(0xFFE8968A), fontSize = 13.sp, lineHeight = 18.sp)
+                        val tentando = erro.orEmpty().contains("Tentando de novo")
+                        if (gerando == null && falas.isNotEmpty() && !tentando) {
+                            Chip("Tentar de novo") { RoleplayRepository.tentarDeNovoCriacao() }
+                        }
+                    }
                 }
             }
-            if (erro != null) {
-                item(key = "erro") { Text(erro.orEmpty(), color = Color(0xFFE8968A), fontSize = 13.sp) }
+            if (gerando == null && falas.isNotEmpty() && erro == null) {
+                item(key = "atalhos") {
+                    // Atalhos: respostas rápidas pra destravar a conversa.
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (!temFicha) Chip("Pode finalizar") { RoleplayRepository.finalizarCriacao() }
+                        if (!falas.last().doUsuario) Chip("Outra resposta") { RoleplayRepository.tentarDeNovoCriacao() }
+                        Chip("Me dá 3 ideias") { RoleplayRepository.conversarCriacao("Me dá 3 ideias diferentes pro que falta, curtas, e eu escolho.") }
+                        Chip("Surpreenda-me") { RoleplayRepository.conversarCriacao("Decide você o que faltar, do jeito que achar mais interessante, e me conta o que escolheu.") }
+                        Chip("Resumo até aqui") { RoleplayRepository.conversarCriacao("Faz um resumo curto do que já combinamos e do que ainda falta.") }
+                        if (temFicha) Chip("Mudar algo na ficha") { texto = "Muda na ficha: " }
+                    }
+                }
             }
         }
         ComposerRp(

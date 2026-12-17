@@ -848,13 +848,107 @@ object RoleplayRepository {
         val t = texto.trim()
         if (t.isEmpty() || _criacaoGerando.value != null) return
         _criacao.update { it + Fala(novaId(), true, t) }
+        responderCriacao()
+    }
+
+    /** Erro de rede em português, sem o texto técnico. */
+    internal fun erroAmigavel(msg: String?): String {
+        val m = msg.orEmpty()
+        return when {
+            Regex("(?i)resolve host|no address|failed to connect|network is unreachable|connection reset|unreachable|ECONN|SocketException").containsMatchIn(m) ->
+                "Sem internet agora (não deu pra falar com o OpenRouter)."
+            Regex("(?i)timeout|timed out").containsMatchIn(m) -> "O OpenRouter demorou demais pra responder."
+            Regex("(?i)\\b(429|rate)").containsMatchIn(m) -> "Muitos pedidos seguidos. Espera uns segundos."
+            Regex("(?i)\\b(401|403)\\b|unauthorized|invalid api key").containsMatchIn(m) -> "A chave do OpenRouter não foi aceita. Confere em Configurar."
+            Regex("(?i)\\b402\\b|credit").containsMatchIn(m) -> "Acabaram os créditos no OpenRouter."
+            else -> m.ifBlank { "Algo deu errado." }
+        }
+    }
+
+    private fun erroDeRede(msg: String?) =
+        Regex("(?i)resolve host|no address|failed to connect|unreachable|connection reset|timeout|timed out|SocketException|\\b5\\d\\d\\b|429").containsMatchIn(msg.orEmpty())
+
+    /** Pede de novo a última resposta (depois de erro, ou pra trocar a última resposta da IA). */
+    fun tentarDeNovoCriacao() {
+        if (_criacaoGerando.value != null) return
+        val falas = _criacao.value
+        if (falas.isEmpty()) return
+        if (!falas.last().doUsuario) _criacao.value = falas.dropLast(1)
+        if (_criacao.value.lastOrNull()?.doUsuario == true) responderCriacao() else _erro.value = null
+    }
+
+    /** Volta pra uma fala sua: ela e o que veio depois somem, e o texto volta pro campo pra editar. */
+    fun editarFalaCriacao(id: String): String? {
+        if (_criacaoGerando.value != null) return null
+        val i = _criacao.value.indexOfFirst { it.id == id }
+        if (i < 0) return null
+        val texto = _criacao.value[i].texto
+        _criacao.value = _criacao.value.take(i)
+        _erro.value = null
+        return texto
+    }
+
+    /** Apaga esta fala e tudo que veio depois. */
+    fun apagarCriacaoDaqui(id: String) {
+        if (_criacaoGerando.value != null) return
+        val i = _criacao.value.indexOfFirst { it.id == id }
+        if (i >= 0) _criacao.value = _criacao.value.take(i)
+        _erro.value = null
+    }
+
+    // A conversa de criação fica salva: se a rede cair ou o app fechar, dá pra retomar.
+    private fun arquivoCriacao(): File? = arquivo?.parentFile?.let { File(it, "roleplay_criacao.json") }
+    private var vigiandoCriacao = false
+
+    private fun vigiarCriacao() {
+        if (vigiandoCriacao) return
+        vigiandoCriacao = true
+        scope.launch {
+            _criacao.collect { falas ->
+                if (falas.isEmpty()) return@collect
+                val f = arquivoCriacao() ?: return@collect
+                runCatching {
+                    f.writeText(
+                        JSONObject().put("mundo", _criandoMundo.value)
+                            .put("falas", JSONArray(falas.map { JSONObject().put("id", it.id).put("u", it.doUsuario).put("t", it.texto) }))
+                            .toString(),
+                    )
+                }
+            }
+        }
+    }
+
+    /** A conversa de criação que ficou pela metade (do mesmo tipo: mundo ou personagem). */
+    fun criacaoSalva(mundo: Boolean): List<Fala>? {
+        val f = arquivoCriacao()?.takeIf { it.exists() } ?: return null
+        return runCatching {
+            val o = JSONObject(f.readText())
+            if (o.optBoolean("mundo") != mundo) return null
+            val a = o.optJSONArray("falas") ?: return null
+            (0 until a.length()).map { i -> a.getJSONObject(i).let { Fala(it.optString("id"), it.optBoolean("u"), it.optString("t")) } }
+        }.getOrNull()?.takeIf { it.isNotEmpty() }
+    }
+
+    fun retomarCriacao(falas: List<Fala>) {
+        if (_criacaoGerando.value != null) return
+        _criacao.value = falas
+        _erro.value = null
+    }
+
+    /** A ficha foi usada: a conversa salva não precisa mais ser retomada. */
+    fun esquecerCriacao() {
+        runCatching { arquivoCriacao()?.delete() }
+    }
+
+    private fun responderCriacao(tentativa: Int = 0) {
+        vigiarCriacao()
         val chave = PrefsRepository.roleplayChave()
         val modelo = PrefsRepository.roleplayModelo.value
         if (chave.isBlank() || modelo.isBlank()) {
             _erro.value = "Cola a chave do OpenRouter e o modelo em Configurar."
             return
         }
-        _erro.value = null
+        if (tentativa == 0) _erro.value = null
         val mensagens = buildList {
             add(ChatMessage("system", if (_criandoMundo.value) SISTEMA_CRIACAO_MUNDO else SISTEMA_CRIACAO))
             contextoCriacao()?.let { add(it) }
@@ -863,6 +957,7 @@ object RoleplayRepository {
         _criacaoGerando.value = ""
         jobCriacao = scope.launch {
             val buf = StringBuilder()
+            var retentou = false
             OpenRouterClient.streamComChave(
                 chave,
                 modelo,
@@ -872,6 +967,7 @@ object RoleplayRepository {
             ).collect { ev ->
                 when (ev) {
                     is OpenRouterClient.StreamEvent.Delta -> {
+                        if (buf.isEmpty() && tentativa > 0) _erro.value = null
                         buf.append(ev.text)
                         _criacaoGerando.value = buf.toString()
                     }
@@ -881,13 +977,22 @@ object RoleplayRepository {
                         fecharCriacao(final, conferir = true)
                     }
                     is OpenRouterClient.StreamEvent.Error -> {
+                        // Caiu a rede antes de vir qualquer texto: tenta de novo sozinho, até 2 vezes.
+                        if (buf.isEmpty() && tentativa < 2 && erroDeRede(ev.message)) {
+                            retentou = true
+                            _criacaoGerando.value = null
+                            _erro.value = erroAmigavel(ev.message) + " Tentando de novo (${tentativa + 1}/2)…"
+                            kotlinx.coroutines.delay(2500L * (tentativa + 1))
+                            if (_criacaoGerando.value == null && _criacao.value.lastOrNull()?.doUsuario == true) responderCriacao(tentativa + 1)
+                            return@collect
+                        }
                         fecharCriacao(buf.toString())
-                        _erro.value = ev.message
+                        _erro.value = erroAmigavel(ev.message)
                     }
                     is OpenRouterClient.StreamEvent.Reasoning -> Unit
                 }
             }
-            fecharCriacao(buf.toString())
+            if (!retentou) fecharCriacao(buf.toString())
         }
     }
 
@@ -967,7 +1072,7 @@ object RoleplayRepository {
             if (f != null) {
                 _criacao.update { it + Fala(novaId(), false, "Pronto, aqui está a ficha.\n\n" + fichaEmTexto(f)) }
             } else {
-                _erro.value = "Não consegui montar a ficha" + (falha?.let { ": $it" } ?: ".") +
+                _erro.value = "Não consegui montar a ficha" + (falha?.let { ": ${erroAmigavel(it)}" } ?: ".") +
                     " Tenta de novo ou põe outro modelo em «Modelo da memória»."
             }
         }
@@ -998,7 +1103,7 @@ object RoleplayRepository {
                 val bloco = Regex("<mundo>[\\s\\S]*?(</mundo>|$)", RegexOption.IGNORE_CASE).find(t)?.value ?: t
                 _criacao.update { it + Fala(novaId(), false, "Pronto, aqui está o mundo.\n\n" + bloco) }
             } else {
-                _erro.value = "Não consegui montar a ficha do mundo" + (falha?.let { ": $it" } ?: ".") +
+                _erro.value = "Não consegui montar a ficha do mundo" + (falha?.let { ": ${erroAmigavel(it)}" } ?: ".") +
                     " Tenta de novo ou põe outro modelo em «Memória» nos ajustes."
             }
         }
