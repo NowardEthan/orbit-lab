@@ -456,6 +456,7 @@ object MundoRepository {
         FichaDoTurno.iniciar(context.applicationContext.filesDir)
         MundoVivo.iniciar(context.applicationContext.filesDir)
         Corpo.iniciar(context.applicationContext.filesDir)
+        Investimentos.iniciar(context.applicationContext.filesDir)
         carregarFichas()
         carregarPessoas()
         carregarNoticias()
@@ -897,6 +898,7 @@ object MundoRepository {
         FichaDoTurno.apagar(id)
         MundoVivo.apagar(id)
         Corpo.apagar(id)
+        Investimentos.apagar(id)
         esquecerControles(id)
         gravar()
     }
@@ -925,6 +927,7 @@ object MundoRepository {
         FichaDoTurno.apagar(id)
         MundoVivo.apagar(id)
         Corpo.apagar(id)
+        Investimentos.apagar(id)
         esquecerControles(id)
         instantaneos.remove(id)
         gravar()
@@ -3178,8 +3181,10 @@ object MundoRepository {
         if (n <= 0) return
         val (lancamentos, avisosVida) = Vida.virarDias(mundoId, n, dia(horaAntes))
         val atual = _mundos.value.firstOrNull { it.id == mundoId }?.epocaReal == Epoca.ATUAL
-        val avisos = MundoVivo.novoDia(mundoId, Vida.de(mundoId).dia, atual) + avisosVida
-        if (lancamentos.isNotEmpty()) lancarDaVida(mundoId, lancamentos, horaDepois)
+        val temCel = _mundos.value.firstOrNull { it.id == mundoId }?.temCelular != false
+        val (rendas, avisosInv) = Investimentos.virarDias(mundoId, Vida.de(mundoId).dia, n, temCel)
+        val avisos = MundoVivo.novoDia(mundoId, Vida.de(mundoId).dia, atual) + avisosVida + avisosInv
+        if (lancamentos.isNotEmpty() || rendas.isNotEmpty()) lancarDaVida(mundoId, lancamentos + rendas, horaDepois)
         sincronizarTrabalho(mundoId)
         if (avisos.isNotEmpty()) _aviso.value = avisos.take(3).joinToString(" · ")
     }
@@ -3201,6 +3206,45 @@ object MundoRepository {
     private fun sincronizarTrabalho(mundoId: String) {
         val t = Vida.sincronizarTexto(mundoId, moeda(mundoId)).orEmpty()
         _estados.update { m -> m[mundoId]?.let { if (it.trabalho != t) m + (mundoId to it.copy(trabalho = t)) else m } ?: m }
+    }
+
+    /** Conta de onde sai e pra onde volta o dinheiro dos investimentos. */
+    private fun contaPrincipal(c: Celular) = c.contas.firstOrNull { it.nome != "Carteira" && !ehLimite(it.nome) } ?: c.contas.firstOrNull { !ehLimite(it.nome) }
+
+    /** Aplica pelo app do banco. Devolve o erro, se tiver. */
+    fun aplicarInvestimento(mundoId: String, ativo: Investimentos.Ativo, valor: String): String? {
+        val v = centavosDe(valor)?.takeIf { it > 0 } ?: return "Valor inválido."
+        if (v < ativo.minimo) return "O mínimo é ${emReais(ativo.minimo, moeda(mundoId))}."
+        val c = celular(mundoId)
+        val conta = contaPrincipal(c) ?: return "Você ainda não tem conta. Defina o saldo em «Ajustar»."
+        if (conta.centavos < v) return "Saldo insuficiente em ${conta.nome} (${emReais(conta.centavos, moeda(mundoId))})."
+        val hora = _estados.value[mundoId]?.hora.orEmpty()
+        aplicarBanco(
+            mundoId,
+            c.contas.map { if (it.nome == conta.nome) it.copy(centavos = it.centavos - v) else it },
+            c.extrato + Movimento(novaId(), conta.nome, -v, "Aplicação · ${ativo.nome}", hora),
+        )
+        Investimentos.aplicar(mundoId, ativo, v)
+        _aviso.value = "Aplicado: ${emReais(v, moeda(mundoId))} em ${ativo.nome}"
+        return null
+    }
+
+    /** Resgata (valor vazio = tudo). Devolve o erro, se tiver. */
+    fun resgatarInvestimento(mundoId: String, ativo: Investimentos.Ativo, valor: String): String? {
+        val pedido = if (valor.isBlank()) Long.MAX_VALUE else centavosDe(valor)?.takeIf { it > 0 } ?: return "Valor inválido."
+        val sai = Investimentos.resgatar(mundoId, ativo.id, pedido)
+        if (sai <= 0) return "Nada aplicado aí."
+        val c = celular(mundoId)
+        val conta = contaPrincipal(c) ?: Conta(if (_mundos.value.firstOrNull { it.id == mundoId }?.temCelular != false) "Conta principal" else "Bolsa", 0)
+        val contas = if (c.contas.any { it.nome == conta.nome }) c.contas else c.contas + conta
+        val hora = _estados.value[mundoId]?.hora.orEmpty()
+        aplicarBanco(
+            mundoId,
+            contas.map { if (it.nome == conta.nome) it.copy(centavos = it.centavos + sai) else it },
+            c.extrato + Movimento(novaId(), conta.nome, sai, "Resgate · ${ativo.nome}", hora),
+        )
+        _aviso.value = "Resgatado: ${emReais(sai, moeda(mundoId))} de ${ativo.nome}"
+        return null
     }
 
     /** Quem pode indicar ele pra uma vaga: alguém com relação 70+. */
@@ -3376,6 +3420,7 @@ object MundoRepository {
         val ficha: FichaDoTurno.Dados?,
         val vivo: MundoVivo.Dados?,
         val corpo: Corpo.Dados?,
+        val investimentos: Investimentos.Dados?,
     )
 
     /** Por mundo: id da narração → como estava antes dela. Só as últimas, em memória. */
@@ -3389,6 +3434,7 @@ object MundoRepository {
             FichaDoTurno.dados.value[mundoId],
             MundoVivo.dados.value[mundoId],
             Corpo.dados.value[mundoId],
+            Investimentos.dados.value[mundoId],
         )
     }
 
@@ -3413,6 +3459,7 @@ object MundoRepository {
         FichaDoTurno.restaurar(mundoId, i.ficha)
         MundoVivo.restaurar(mundoId, i.vivo)
         Corpo.restaurar(mundoId, i.corpo)
+        Investimentos.restaurar(mundoId, i.investimentos)
     }
 
     fun refazer(mundoId: String) {
@@ -4226,6 +4273,7 @@ object MundoRepository {
                     ),
                 )
                 append(Corpo.paraNarrador(mundo.id, mundo.temCelular, moeda(mundo.id)))
+                append(Investimentos.paraNarrador(mundo.id, mundo.temCelular, moeda(mundo.id)))
                 append("\nINVENTÁRIO É A VERDADE: ele só usa o que está no inventário ou nas posses. Se tentar usar algo que não tem, ")
                 append("não tem (ele procura e não acha). O que ele vende, perde, come ou dá some do inventário.")
                 _progressos.value[mundo.id]?.let { p ->

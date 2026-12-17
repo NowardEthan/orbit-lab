@@ -1906,6 +1906,7 @@ private fun AppBanco(
                 if (!justo) AcaoBanco(Icons.Rounded.Tune, "Ajustar", onAjustar)
             }
         }
+        item { SecaoInvestimentos(mundoId, LocalEpocaAntiga.current, esconder) }
         item {
             Column(Modifier.padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 TituloSecao("Contas")
