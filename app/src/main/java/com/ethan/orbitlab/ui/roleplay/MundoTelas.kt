@@ -1083,6 +1083,7 @@ private fun CabecalhoMundo(
                 }
             }
         }
+        BotaoTrocarModelo()
         Box {
             IconButton(onClick = { menu = true }) {
                 Icon(Icons.Rounded.MoreVert, contentDescription = "Opções do mundo", tint = OrbitTokens.textHiN)
