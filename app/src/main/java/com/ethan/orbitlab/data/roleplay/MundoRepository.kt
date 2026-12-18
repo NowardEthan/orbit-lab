@@ -653,7 +653,15 @@ object MundoRepository {
     private fun lista(arr: JSONArray?): List<String> =
         if (arr == null) emptyList() else (0 until arr.length()).map { arr.optString(it).trim() }.filter { it.isNotBlank() }
 
+    private val gravador by lazy { GravadorEmFila(scope) { escreverTudo() } }
+
     private fun gravar() {
+        if (arquivo == null) return
+        gravador.pedir()
+    }
+
+    /** Grava o estado de agora (chamado pela fila, um de cada vez). */
+    private fun escreverTudo() {
         val f = arquivo ?: return
         val ms = _mundos.value
         val ss = _sessoes.value
@@ -663,7 +671,7 @@ object MundoRepository {
         val cs = _celulares.value
         val ps = _progressos.value
         val bs = _baterias.value
-        scope.launch {
+        run {
             val raiz = JSONObject()
             raiz.put(
                 "mundos",
@@ -3355,20 +3363,10 @@ object MundoRepository {
      * Separador de dia das conversas: «Hoje», «Ontem», «Terça» (até 6 dias) ou a data do jogo.
      * [quando] é o minuto absoluto da mensagem; null se ela não tem registro.
      */
-    fun rotuloDoDia(mundoId: String, quando: Long): String? {
-        if (quando < 0) return null
-        val agora = agoraAbsoluto(mundoId)
-        val diaMsg = quando / 1440
-        val diff = (agora / 1440 - diaMsg).toInt()
-        if (diff <= 0) return "Hoje"
-        if (diff == 1) return "Ontem"
-        val semanaHoje = dia(_estados.value[mundoId]?.hora.orEmpty())
-        if (diff < 7 && semanaHoje != null) {
-            return DIAS[((semanaHoje - diff) % 7 + 7) % 7].replaceFirstChar { it.uppercase() }
+    fun rotuloDoDia(mundoId: String, quando: Long): String? =
+        PapoRegras.rotuloDoDia(quando, agoraAbsoluto(mundoId), dia(_estados.value[mundoId]?.hora.orEmpty())) { d ->
+            MundoVivo.hoje(mundoId, d)?.let { MundoVivo.dataPorExtenso(it) }
         }
-        MundoVivo.hoje(mundoId, diaMsg.toInt())?.let { return MundoVivo.dataPorExtenso(it).replaceFirstChar { c -> c.uppercase() } }
-        return "Há $diff dias"
-    }
 
     private val DIAS = listOf("domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado")
 

@@ -166,6 +166,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ethan.orbitlab.data.roleplay.MundoRepository
 import com.ethan.orbitlab.data.roleplay.Cidade
+import com.ethan.orbitlab.data.roleplay.PapoRegras
 import com.ethan.orbitlab.data.roleplay.Lojas
 import com.ethan.orbitlab.ui.theme.OrbitTokens
 import com.ethan.orbitlab.ui.theme.orbitPressable
@@ -908,9 +909,9 @@ private fun AppMensagens(
                 }
             } else {
             // «Todas»: grupos e pessoas na mesma lista, quem falou por último em cima.
-            val misturada: List<Any> = (gruposVisiveis + ordem).sortedWith(
-                compareByDescending<Any> { if (it is Cidade.Grupo) it.naoLidas > 0 else naoLidas(it as String) > 0 }
-                    .thenByDescending { if (it is Cidade.Grupo) recenteGrupo(it) else recenteContato(it as String) },
+            val misturada: List<Any> = PapoRegras.ordenar(
+                gruposVisiveis.map { PapoRegras.Linha<Any>(it, it.naoLidas, recenteGrupo(it), it.msgs.size) } +
+                    ordem.map { PapoRegras.Linha<Any>(it, naoLidas(it), recenteContato(it), celular.conversas[it]?.size ?: 0) },
             )
             if (ordem.isEmpty() && gruposVisiveis.isEmpty()) {
                 item {

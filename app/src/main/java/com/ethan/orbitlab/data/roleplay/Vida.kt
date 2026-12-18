@@ -111,10 +111,18 @@ object Vida {
         gravar()
     }
 
+    private val gravador by lazy { GravadorEmFila(scope) { escreverTudo() } }
+
+    /** Pede pra gravar: a fila junta pedidos seguidos e grava um de cada vez, sempre o estado de agora. */
     internal fun gravar() {
+        if (arquivo == null) return
+        gravador.pedir()
+    }
+
+    private fun escreverTudo() {
         val f = arquivo ?: return
         val copia = _vidas.value
-        scope.launch {
+        run {
             runCatching {
                 val raiz = JSONObject()
                 copia.forEach { (id, v) -> raiz.put(id, vidaJson(v)) }

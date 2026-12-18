@@ -182,10 +182,18 @@ object Lojas {
 
     // ───────────── JSON ─────────────
 
+    private val gravador by lazy { GravadorEmFila(scope) { escreverTudo() } }
+
+    /** Pede pra gravar: a fila junta pedidos seguidos e grava um de cada vez, sempre o estado de agora. */
     private fun gravar() {
+        if (arquivo == null) return
+        gravador.pedir()
+    }
+
+    private fun escreverTudo() {
         val f = arquivo ?: return
         val copia = _dados.value
-        scope.launch {
+        run {
             runCatching {
                 val raiz = JSONObject()
                 copia.forEach { (id, d) -> raiz.put(id, escrever(d)) }
