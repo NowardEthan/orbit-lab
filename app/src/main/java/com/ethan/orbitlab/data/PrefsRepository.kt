@@ -40,6 +40,7 @@ object PrefsRepository {
     private const val KEY_LLM_PESSOAL_API_KEY = "orbit.lab.llm.pessoal.api_key"
     private const val KEY_LLM_PESSOAL_MODEL = "orbit.lab.llm.pessoal.model"
     private const val KEY_ROLEPLAY_API_KEY = "orbit.lab.roleplay.openrouter.key"
+    private const val KEY_ROLEPLAY_GROQ_KEY = "orbit.lab.roleplay.groq.key"
     private const val KEY_ROLEPLAY_MODELO = "orbit.lab.roleplay.modelo"
     private const val KEY_ROLEPLAY_LIBERADO = "orbit.lab.roleplay.liberado"
     private const val KEY_ROLEPLAY_MODELO_MEMORIA = "orbit.lab.roleplay.modelo.memoria"
@@ -134,7 +135,13 @@ object PrefsRepository {
     // Roleplay privado: chave OpenRouter colada pelo dono do aparelho (cifrada no Keystore,
     // nunca no APK nem no servidor) e o modelo que ele escolheu.
     private val _roleplayTemChave = MutableStateFlow(false)
+    /** Tem alguma chave (OpenRouter ou Groq): o roleplay já pode rodar. */
     val roleplayTemChave: StateFlow<Boolean> = _roleplayTemChave.asStateFlow()
+    private val _roleplayTemChaveOpenRouter = MutableStateFlow(false)
+    val roleplayTemChaveOpenRouter: StateFlow<Boolean> = _roleplayTemChaveOpenRouter.asStateFlow()
+    /** Chave da Groq (modelos com prefixo «groq:»), também cifrada no Keystore. */
+    private val _roleplayTemChaveGroq = MutableStateFlow(false)
+    val roleplayTemChaveGroq: StateFlow<Boolean> = _roleplayTemChaveGroq.asStateFlow()
     private val _roleplayModelo = MutableStateFlow("")
     /** Destravado à mão neste aparelho (5 toques em «Modelo pessoal» nos Ajustes). */
     private val _roleplayLiberado = MutableStateFlow(false)
@@ -191,7 +198,9 @@ object PrefsRepository {
         _llmPessoalApiKey.value = lerTextoSeguro(KEY_LLM_PESSOAL_API_KEY).orEmpty()
         _llmPessoalModel.value = prefs.getString(KEY_LLM_PESSOAL_MODEL, "claude-fable-5").orEmpty()
             .ifBlank { "claude-fable-5" }
-        _roleplayTemChave.value = !lerTextoSeguro(KEY_ROLEPLAY_API_KEY).isNullOrBlank()
+        _roleplayTemChaveOpenRouter.value = !lerTextoSeguro(KEY_ROLEPLAY_API_KEY).isNullOrBlank()
+        _roleplayTemChaveGroq.value = !lerTextoSeguro(KEY_ROLEPLAY_GROQ_KEY).isNullOrBlank()
+        _roleplayTemChave.value = _roleplayTemChaveOpenRouter.value || _roleplayTemChaveGroq.value
         _roleplayModelo.value = prefs.getString(KEY_ROLEPLAY_MODELO, "").orEmpty()
         _roleplayLiberado.value = prefs.getBoolean(KEY_ROLEPLAY_LIBERADO, false)
         _roleplayModeloMemoria.value = prefs.getString(KEY_ROLEPLAY_MODELO_MEMORIA, "").orEmpty()
@@ -380,14 +389,33 @@ object PrefsRepository {
         }
     }
 
-    /** A chave do roleplay, decifrada só na hora de chamar o OpenRouter. */
-    fun roleplayChave(): String = lerTextoSeguro(KEY_ROLEPLAY_API_KEY).orEmpty()
+    /**
+     * A chave de conexão do roleplay, decifrada só na hora de chamar. É a do OpenRouter; sem ela, a
+     * da Groq. O [com.ethan.orbitlab.data.openrouter.OpenRouterClient] troca pela certa conforme o
+     * modelo (prefixo «groq:» vai pra Groq), então aqui só importa «tem alguma chave».
+     */
+    fun roleplayChave(): String = roleplayChaveOpenRouter().ifBlank { roleplayChaveGroq() }
+
+    /** Só a do OpenRouter (embeddings da memória e imagens não existem na Groq). */
+    fun roleplayChaveOpenRouter(): String = lerTextoSeguro(KEY_ROLEPLAY_API_KEY).orEmpty()
+
+    fun roleplayChaveGroq(): String = lerTextoSeguro(KEY_ROLEPLAY_GROQ_KEY).orEmpty()
 
     fun salvarRoleplayChave(chave: String) {
         val limpa = chave.trim()
-        _roleplayTemChave.value = limpa.isNotBlank()
+        _roleplayTemChaveOpenRouter.value = limpa.isNotBlank()
+        _roleplayTemChave.value = _roleplayTemChaveOpenRouter.value || _roleplayTemChaveGroq.value
         if (::prefs.isInitialized) {
             prefs.edit().putString(KEY_ROLEPLAY_API_KEY, protegerTexto(limpa)).apply()
+        }
+    }
+
+    fun salvarRoleplayChaveGroq(chave: String) {
+        val limpa = chave.trim()
+        _roleplayTemChaveGroq.value = limpa.isNotBlank()
+        _roleplayTemChave.value = _roleplayTemChaveOpenRouter.value || _roleplayTemChaveGroq.value
+        if (::prefs.isInitialized) {
+            prefs.edit().putString(KEY_ROLEPLAY_GROQ_KEY, protegerTexto(limpa)).apply()
         }
     }
 
@@ -543,6 +571,8 @@ object PrefsRepository {
         _llmPessoalApiKey.value = ""
         _llmPessoalModel.value = "claude-fable-5"
         _roleplayTemChave.value = false
+        _roleplayTemChaveOpenRouter.value = false
+        _roleplayTemChaveGroq.value = false
         _roleplayModelo.value = ""
         _roleplayLiberado.value = false
         _roleplayModeloMemoria.value = ""

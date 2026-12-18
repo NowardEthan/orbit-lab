@@ -101,23 +101,13 @@ object OpenRouterClient {
             return@callbackFlow
         }
 
-        fun pedido(): Request {
-            val body = JSONObject().apply {
-                put("model", model)
-                put("stream", true)
-                put("temperature", temperatura)
-                extrasPara(model, extras).forEach { (k, v) -> put(k, v) }
-                put("messages", messagesToJson(messages))
-            }
-            return Request.Builder()
-                .url(OpenRouterConfig.CHAT_URL)
-                .header("Authorization", "Bearer $apiKey")
-                .header("Content-Type", "application/json")
-                .header("HTTP-Referer", "https://orbitlab.local")
-                .header("X-Title", "OrbitLab")
-                .post(body.toString().toRequestBody("application/json".toMediaType()))
-                .build()
+        val destino = runCatching { Groq.destino(apiKey, model) }.getOrElse { e ->
+            trySend(StreamEvent.Error(e.message ?: "Falta a chave."))
+            close()
+            return@callbackFlow
         }
+
+        fun pedido(): Request = montarPedido(destino, model, messages, temperatura, extras, stream = true)
 
         val full = StringBuilder()
         val factory = EventSources.createFactory(http)
@@ -165,19 +155,20 @@ object OpenRouterClient {
             ) {
                 val corpo = response?.let { r -> runCatching { r.body?.string() }.getOrNull().orEmpty() }.orEmpty()
                 // Modelo que não deixa desligar o raciocínio: tenta de novo, uma vez, com raciocínio curto.
-                if (response != null && !tentouDeNovo && full.isEmpty() && ehRaciocinioObrigatorio(response.code, corpo)) {
+                if (response != null && !destino.groq && !tentouDeNovo && full.isEmpty() && ehRaciocinioObrigatorio(response.code, corpo)) {
                     tentouDeNovo = true
                     raciocinioObrigatorio += model
                     source = factory.newEventSource(pedido(), this)
                     return
                 }
-                val detalhe = response?.let { r ->
+                val detalhe = response?.let { r -> if (destino.groq) Groq.erroAmigavel(r.code, corpo) else null }
+                    ?: response?.let { r ->
                     val erro = runCatching {
                         JSONObject(corpo).optJSONObject("error")?.optString("message")
                     }.getOrNull()
                     "HTTP ${r.code}" + (erro?.takeIf { it.isNotBlank() }?.let { ": $it" } ?: "")
                 }
-                val msg = detalhe ?: t?.message ?: "Falha no stream OpenRouter."
+                val msg = detalhe ?: t?.message ?: (if (destino.groq) "Falha no stream da Groq." else "Falha no stream OpenRouter.")
                 trySend(StreamEvent.Error(msg))
                 close()
             }
@@ -194,6 +185,33 @@ object OpenRouterClient {
         awaitClose { source?.cancel() }
     }
 
+    /** Corpo + cabeçalhos do pedido, pro OpenRouter ou pra Groq (modelo «groq:…»). */
+    private fun montarPedido(
+        destino: Groq.Destino,
+        model: String,
+        messages: List<ChatMessage>,
+        temperatura: Double,
+        extras: Map<String, Any>,
+        stream: Boolean,
+    ): Request {
+        val extrasFinais = if (destino.groq) Groq.extras(destino.modelo, extras) else extrasPara(model, extras)
+        val body = JSONObject().apply {
+            put("model", destino.modelo)
+            put("stream", stream)
+            put("temperature", temperatura)
+            extrasFinais.forEach { (k, v) -> put(k, v) }
+            put("messages", messagesToJson(messages))
+        }
+        val b = Request.Builder()
+            .url(destino.url)
+            .header("Authorization", "Bearer ${destino.chave}")
+            .header("Content-Type", "application/json")
+        if (!destino.groq) {
+            b.header("HTTP-Referer", "https://orbitlab.local").header("X-Title", "OrbitLab")
+        }
+        return b.post(body.toString().toRequestBody("application/json".toMediaType())).build()
+    }
+
     /** Chamada única (sem stream) com a chave do próprio usuário — usada pra memória do roleplay. */
     suspend fun chatComChave(
         apiKey: String,
@@ -202,27 +220,17 @@ object OpenRouterClient {
         temperatura: Double = 0.3,
         extras: Map<String, Any> = emptyMap(),
     ): String = withContext(Dispatchers.IO) {
-        val body = JSONObject().apply {
-            put("model", model)
-            put("stream", false)
-            put("temperature", temperatura)
-            extrasPara(model, extras).forEach { (k, v) -> put(k, v) }
-            put("messages", messagesToJson(messages))
-        }
-        val request = Request.Builder()
-            .url(OpenRouterConfig.CHAT_URL)
-            .header("Authorization", "Bearer $apiKey")
-            .header("Content-Type", "application/json")
-            .header("HTTP-Referer", "https://orbitlab.local")
-            .header("X-Title", "OrbitLab")
-            .post(body.toString().toRequestBody("application/json".toMediaType()))
-            .build()
+        val destino = runCatching { Groq.destino(apiKey, model) }.getOrElse { e -> throw IOException(e.message, e) }
+        val request = montarPedido(destino, model, messages, temperatura, extras, stream = false)
         http.newCall(request).execute().use { response ->
             val raw = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
-                if (model !in raciocinioObrigatorio && ehRaciocinioObrigatorio(response.code, raw)) {
+                if (!destino.groq && model !in raciocinioObrigatorio && ehRaciocinioObrigatorio(response.code, raw)) {
                     raciocinioObrigatorio += model
                     return@withContext chatComChave(apiKey, model, messages, temperatura, extras)
+                }
+                if (destino.groq) {
+                    throw IOException(Groq.erroAmigavel(response.code, raw) ?: "Groq HTTP ${response.code}: ${raw.take(200)}")
                 }
                 throw IOException("OpenRouter HTTP ${response.code}: ${raw.take(200)}")
             }

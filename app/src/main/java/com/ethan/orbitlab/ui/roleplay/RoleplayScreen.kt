@@ -288,7 +288,7 @@ private fun ListaPersonagens(
                     Cartao(onClick = onConfig) {
                         Text("Falta configurar", color = OrbitTokens.textHiN, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                         Text(
-                            "Cole sua chave do OpenRouter e escolha o modelo. Ficam só neste celular.",
+                            "Cole sua chave do OpenRouter ou da Groq e escolha o modelo. Ficam só neste celular.",
                             color = OrbitTokens.textMidN,
                             fontSize = 13.sp,
                         )
@@ -373,9 +373,11 @@ internal fun Cartao(onClick: () -> Unit, onLongClick: (() -> Unit)? = null, cont
 
 @Composable
 private fun ConfigRoleplay(onBack: () -> Unit) {
-    val temChave by PrefsRepository.roleplayTemChave.collectAsState()
+    val temChaveOr by PrefsRepository.roleplayTemChaveOpenRouter.collectAsState()
+    val temChaveGroq by PrefsRepository.roleplayTemChaveGroq.collectAsState()
     val modeloSalvo by PrefsRepository.roleplayModelo.collectAsState()
     var chave by remember { mutableStateOf("") }
+    var chaveGroq by remember { mutableStateOf("") }
     var modelo by remember(modeloSalvo) { mutableStateOf(modeloSalvo) }
     val modeloMemSalvo by PrefsRepository.roleplayModeloMemoria.collectAsState()
     var modeloMem by remember(modeloMemSalvo) { mutableStateOf(modeloMemSalvo) }
@@ -388,6 +390,7 @@ private fun ConfigRoleplay(onBack: () -> Unit) {
     ) {
         Cabecalho("Ajustes do roleplay", null, onBack)
         var trocandoChave by remember { mutableStateOf(false) }
+        var trocandoGroq by remember { mutableStateOf(false) }
         Column(
             Modifier.padding(start = OrbitMetrics.pagePadding, end = OrbitMetrics.pagePadding, top = 8.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
@@ -395,56 +398,40 @@ private fun ConfigRoleplay(onBack: () -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 TituloSecao("Conexão")
                 CartaoGrupo {
-                    Row(
+                    LinhaChave(
+                        provedor = "OpenRouter",
+                        conectado = temChaveOr,
+                        trocando = trocandoChave,
+                        onTrocar = { trocandoChave = !trocandoChave; chave = "" },
+                        valor = chave,
+                        onMudar = { chave = it },
+                        placeholder = "sk-or-…",
+                    )
+                    Box(
                         Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(
-                            Modifier
-                                .size(9.dp)
-                                .clip(CircleShape)
-                                .background(if (temChave) Color(0xFF6FCF97) else OrbitTokens.textLowN),
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                if (temChave) "OpenRouter conectado" else "Sem chave do OpenRouter",
-                                color = OrbitTokens.textHiN,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            Text(
-                                if (temChave) "Chave cifrada neste celular" else "Cole a sua pra começar",
-                                color = OrbitTokens.textMidN,
-                                fontSize = 12.5.sp,
-                            )
-                        }
-                        if (temChave) {
-                            Text(
-                                if (trocandoChave) "Cancelar" else "Trocar",
-                                color = Perola,
-                                fontSize = 14.sp,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(99.dp))
-                                    .orbitPressable(onClick = { trocandoChave = !trocandoChave; chave = "" })
-                                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                            )
-                        }
-                    }
-                    if (!temChave || trocandoChave) {
-                        Box(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) {
-                            Campo(
-                                rotulo = "Chave do OpenRouter",
-                                valor = chave,
-                                onMudar = { chave = it },
-                                placeholder = "sk-or-…",
-                                senha = true,
-                            )
-                        }
-                    }
+                            .padding(horizontal = 16.dp)
+                            .height(1.dp)
+                            .background(OrbitTokens.graphiteHair),
+                    )
+                    LinhaChave(
+                        provedor = "Groq",
+                        conectado = temChaveGroq,
+                        trocando = trocandoGroq,
+                        onTrocar = { trocandoGroq = !trocandoGroq; chaveGroq = "" },
+                        valor = chaveGroq,
+                        onMudar = { chaveGroq = it },
+                        placeholder = "gsk_…",
+                        opcional = true,
+                    )
                 }
+                Text(
+                    "Basta uma das duas. Modelo escrito como «groq:nome» usa a Groq (tem plano grátis, com limite " +
+                        "por minuto e por dia); o resto vai pelo OpenRouter. Lembranças e fotos só funcionam com o OpenRouter.",
+                    color = OrbitTokens.textLowN,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                )
             }
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 TituloSecao("Modelos")
@@ -452,14 +439,16 @@ private fun ConfigRoleplay(onBack: () -> Unit) {
                     rotulo = "Narração e personagens",
                     valor = modelo,
                     onMudar = { modelo = it },
-                    placeholder = "fornecedor/modelo, como aparece no OpenRouter",
+                    placeholder = "fornecedor/modelo do OpenRouter, ou groq:modelo",
                 )
+                if (temChaveGroq || chaveGroq.isNotBlank()) SugestoesGroq { modelo = it }
                 Campo(
                     rotulo = "Memória (opcional)",
                     valor = modeloMem,
                     onMudar = { modeloMem = it },
                     placeholder = "vazio = o mesmo de cima",
                 )
+                if (temChaveGroq || chaveGroq.isNotBlank()) SugestoesGroq { modeloMem = it }
                 Text(
                     "A memória é um resumo que o app pede de tempos em tempos. Um modelo bom em seguir " +
                         "formato (ex.: deepseek/deepseek-v4.1-flash-1017) erra menos aqui que um de roleplay.",
@@ -470,10 +459,13 @@ private fun ConfigRoleplay(onBack: () -> Unit) {
             }
             BotaoPilula("Salvar", cheio = true) {
                 if (chave.isNotBlank()) PrefsRepository.salvarRoleplayChave(chave)
+                if (chaveGroq.isNotBlank()) PrefsRepository.salvarRoleplayChaveGroq(chaveGroq)
                 PrefsRepository.salvarRoleplayModelo(modelo)
                 PrefsRepository.salvarRoleplayModeloMemoria(modeloMem)
                 chave = ""
+                chaveGroq = ""
                 trocandoChave = false
+                trocandoGroq = false
                 aviso = "Salvo."
             }
             if (aviso.isNotBlank()) Text(aviso, color = OrbitTokens.textMidN, fontSize = 13.sp)
@@ -487,19 +479,116 @@ private fun ConfigRoleplay(onBack: () -> Unit) {
                 Icon(Icons.Rounded.Lock, contentDescription = null, tint = OrbitTokens.textMidN, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(12.dp))
                 Text(
-                    "A chave e as conversas ficam só neste celular: não vão pro APK, pro Firebase nem pro luna-core. " +
-                        "O que o modelo aceita depende dele e do provedor no OpenRouter.",
+                    "As chaves e as conversas ficam só neste celular: não vão pro APK, pro Firebase nem pro luna-core. " +
+                        "O que o modelo aceita depende dele e do provedor.",
                     color = OrbitTokens.textMidN,
                     fontSize = 12.5.sp,
                     lineHeight = 18.sp,
                 )
             }
-            if (temChave) {
-                TextoApagar("Apagar chave") {
+            if (temChaveOr) {
+                TextoApagar("Apagar chave do OpenRouter") {
                     PrefsRepository.salvarRoleplayChave("")
-                    aviso = "Chave apagada."
+                    aviso = "Chave do OpenRouter apagada."
                 }
             }
+            if (temChaveGroq) {
+                TextoApagar("Apagar chave da Groq") {
+                    PrefsRepository.salvarRoleplayChaveGroq("")
+                    aviso = "Chave da Groq apagada."
+                }
+            }
+        }
+    }
+}
+
+/** Uma linha de provedor no cartão «Conexão»: status, «Trocar» e o campo da chave. */
+@Composable
+private fun LinhaChave(
+    provedor: String,
+    conectado: Boolean,
+    trocando: Boolean,
+    onTrocar: () -> Unit,
+    valor: String,
+    onMudar: (String) -> Unit,
+    placeholder: String,
+    opcional: Boolean = false,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(9.dp)
+                .clip(CircleShape)
+                .background(if (conectado) Color(0xFF6FCF97) else OrbitTokens.textLowN),
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                if (conectado) "$provedor conectado" else "Sem chave do $provedor",
+                color = OrbitTokens.textHiN,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                when {
+                    conectado -> "Chave cifrada neste celular"
+                    opcional -> "Opcional: modelos grátis com limite"
+                    else -> "Cole a sua pra começar"
+                },
+                color = OrbitTokens.textMidN,
+                fontSize = 12.5.sp,
+            )
+        }
+        if (conectado) {
+            Text(
+                if (trocando) "Cancelar" else "Trocar",
+                color = Perola,
+                fontSize = 14.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(99.dp))
+                    .orbitPressable(onClick = onTrocar)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+            )
+        }
+    }
+    if (!conectado || trocando) {
+        Box(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) {
+            Campo(
+                rotulo = "Chave do $provedor",
+                valor = valor,
+                onMudar = onMudar,
+                placeholder = placeholder,
+                senha = true,
+            )
+        }
+    }
+}
+
+/** Atalhos pros modelos da Groq: tocar preenche o campo com «groq:…». */
+@Composable
+private fun SugestoesGroq(onEscolher: (String) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        com.ethan.orbitlab.data.openrouter.Groq.sugestoes.forEach { (id, nome) ->
+            Text(
+                nome,
+                color = OrbitTokens.textHiN,
+                fontSize = 12.5.sp,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(99.dp))
+                    .border(1.dp, OrbitTokens.graphiteHair, RoundedCornerShape(99.dp))
+                    .orbitPressable(onClick = { onEscolher(id) })
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+            )
         }
     }
 }
