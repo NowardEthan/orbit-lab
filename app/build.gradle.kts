@@ -252,6 +252,8 @@ dependencies {
     implementation(libs.okhttp.sse)
 
     testImplementation(libs.junit)
+    // org.json de verdade nos testes de JVM (o do android.jar é só stub e quebra o JsonTolerante).
+    testImplementation("org.json:json:20240303")
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.espresso.core)
