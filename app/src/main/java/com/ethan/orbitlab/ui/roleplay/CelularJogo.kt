@@ -180,6 +180,22 @@ import com.ethan.orbitlab.data.roleplay.perfilMural
 import com.ethan.orbitlab.data.roleplay.postarNoMural
 import com.ethan.orbitlab.data.roleplay.seguirNoMural
 import com.ethan.orbitlab.data.roleplay.usuarioDono
+import com.ethan.orbitlab.data.roleplay.buscar
+import com.ethan.orbitlab.data.roleplay.criarGrupo
+import com.ethan.orbitlab.data.roleplay.explorarRegiao
+import com.ethan.orbitlab.data.roleplay.falarNoGrupo
+import com.ethan.orbitlab.data.roleplay.guardarPista
+import com.ethan.orbitlab.data.roleplay.historicoDoPerfil
+import com.ethan.orbitlab.data.roleplay.mostrarPost
+import com.ethan.orbitlab.data.roleplay.postPerto
+import com.ethan.orbitlab.data.roleplay.abrirLoja
+import com.ethan.orbitlab.data.roleplay.abrirLojas
+import com.ethan.orbitlab.data.roleplay.cancelarPedido
+import com.ethan.orbitlab.data.roleplay.pagarCarrinho
+import com.ethan.orbitlab.data.roleplay.procurarLojas
+import com.ethan.orbitlab.data.roleplay.abrirAnexo
+import com.ethan.orbitlab.data.roleplay.abrirGrupo
+import com.ethan.orbitlab.data.roleplay.atualizarCelularPelaHistoria
 
 /** Telas do celular do jogo. */
 private sealed interface TelaCel {

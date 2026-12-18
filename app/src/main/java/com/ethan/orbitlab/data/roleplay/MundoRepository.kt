@@ -420,7 +420,7 @@ object MundoRepository {
     internal val _sessoes = MutableStateFlow<Map<String, List<Fala>>>(emptyMap())
     val sessoes: StateFlow<Map<String, List<Fala>>> = _sessoes.asStateFlow()
 
-    private val _memorias = MutableStateFlow<Map<String, Memoria>>(emptyMap())
+    internal val _memorias = MutableStateFlow<Map<String, Memoria>>(emptyMap())
     val memorias: StateFlow<Map<String, Memoria>> = _memorias.asStateFlow()
 
     private val _gerando = MutableStateFlow<Gerando?>(null)
@@ -432,17 +432,17 @@ object MundoRepository {
     private val _jogadores = MutableStateFlow<Map<String, Jogador>>(emptyMap())
     val jogadores: StateFlow<Map<String, Jogador>> = _jogadores.asStateFlow()
 
-    private val _celulares = MutableStateFlow<Map<String, Celular>>(emptyMap())
+    internal val _celulares = MutableStateFlow<Map<String, Celular>>(emptyMap())
     val celulares: StateFlow<Map<String, Celular>> = _celulares.asStateFlow()
 
     private val _baterias = MutableStateFlow<Map<String, Baterias>>(emptyMap())
     val baterias: StateFlow<Map<String, Baterias>> = _baterias.asStateFlow()
 
-    private val _progressos = MutableStateFlow<Map<String, Progresso>>(emptyMap())
+    internal val _progressos = MutableStateFlow<Map<String, Progresso>>(emptyMap())
     val progressos: StateFlow<Map<String, Progresso>> = _progressos.asStateFlow()
 
     /** Aviso rápido pra tela (ex.: «Carisma subiu para +2»). */
-    private val _aviso = MutableStateFlow<String?>(null)
+    internal val _aviso = MutableStateFlow<String?>(null)
     val aviso: StateFlow<String?> = _aviso.asStateFlow()
 
     private val _lembrando = MutableStateFlow<Set<String>>(emptySet())
@@ -655,7 +655,7 @@ object MundoRepository {
 
     private val gravador by lazy { GravadorEmFila(scope) { escreverTudo() } }
 
-    private fun gravar() {
+    internal fun gravar() {
         if (arquivo == null) return
         gravador.pedir()
     }
@@ -1158,7 +1158,7 @@ object MundoRepository {
             .filter { nomeDeContatoValido(it) }
 
     /** Conserta agendas antigas: separa nomes grudados por vírgula e tira os que não têm letra. */
-    private fun Celular.limparContatos(): Celular {
+    internal fun Celular.limparContatos(): Celular {
         val novos = contatos.flatMap { separarNomesDeContato(it) }
             .fold(emptyList<String>()) { acc, n -> if (acc.any { it.equals(n, ignoreCase = true) }) acc else acc + n }
         val novasFotos = mutableListOf<Foto>()
@@ -1255,7 +1255,7 @@ object MundoRepository {
 
     // ───────────── Celular: conversa direta (sem narrador) ─────────────
 
-    private val _digitando = MutableStateFlow<Set<String>>(emptySet())
+    internal val _digitando = MutableStateFlow<Set<String>>(emptySet())
     /** «mundoId|contato» de quem está digitando uma resposta agora. */
     val digitando: StateFlow<Set<String>> = _digitando.asStateFlow()
 
@@ -2038,7 +2038,7 @@ object MundoRepository {
         return e.copy(dinheiro = textoDinheiro(contas, moeda(mundoId)))
     }
 
-    private fun aplicarBanco(mundoId: String, contas: List<Conta>, extrato: List<Movimento>) {
+    internal fun aplicarBanco(mundoId: String, contas: List<Conta>, extrato: List<Movimento>) {
         _celulares.update { it + (mundoId to celular(mundoId).copy(contas = contas, extrato = extrato)) }
         _estados.update { m -> m[mundoId]?.let { m + (mundoId to it.copy(dinheiro = textoDinheiro(contas, moeda(mundoId)))) } ?: m }
         gravar()
@@ -2743,7 +2743,7 @@ object MundoRepository {
     private fun praComparar(t: String): String =
         t.lowercase().replace(Regex("[^\\p{L}\\p{N} ]"), " ").replace(Regex("\\s+"), " ").trim()
 
-    private fun repetida(nova: String, antigas: List<String>): Boolean {
+    internal fun repetida(nova: String, antigas: List<String>): Boolean {
         val a = praComparar(nova)
         if (a.isBlank()) return false
         val pa = a.split(' ').toSet()
@@ -2755,7 +2755,7 @@ object MundoRepository {
         }
     }
 
-    private fun responderPeloCelular(
+    internal fun responderPeloCelular(
         mundoId: String,
         contato: String,
         iniciativa: Boolean = false,
@@ -3057,7 +3057,7 @@ object MundoRepository {
         _jogadores.update { it + (mundoId to novo) }
     }
 
-    private fun semAcento(x: String) = java.text.Normalizer.normalize(x, java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}"), "")
+    internal fun semAcento(x: String) = java.text.Normalizer.normalize(x, java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}"), "")
 
     // ───────────── Vida: conquistas e lugares ─────────────
 
@@ -3534,7 +3534,7 @@ object MundoRepository {
     private val MOV_DO_APP = Regex("^(Pix enviado|Pix recebido|Transferência|Aplicação|Resgate|Compra ·|Estorno ·)", RegexOption.IGNORE_CASE)
 
     /** Conta de onde sai e pra onde volta o dinheiro dos investimentos. */
-    private fun contaPrincipal(c: Celular) = c.contas.firstOrNull { it.nome != "Carteira" && !ehLimite(it.nome) } ?: c.contas.firstOrNull { !ehLimite(it.nome) }
+    internal fun contaPrincipal(c: Celular) = c.contas.firstOrNull { it.nome != "Carteira" && !ehLimite(it.nome) } ?: c.contas.firstOrNull { !ehLimite(it.nome) }
 
     /** Aplica pelo app do banco. Devolve o erro, se tiver. */
     fun aplicarInvestimento(mundoId: String, ativo: Investimentos.Ativo, valor: String): String? {
@@ -3676,7 +3676,7 @@ object MundoRepository {
         return h * 60 + (m.groupValues[2].toIntOrNull() ?: 0)
     }
 
-    private fun dia(texto: String): Int? {
+    internal fun dia(texto: String): Int? {
         val t = semAcento(texto.lowercase())
         return DIAS.indexOfFirst { t.contains(semAcento(it)) }.takeIf { it >= 0 }
     }
@@ -4262,7 +4262,7 @@ object MundoRepository {
     }
 
     /** «📱 **Nome:** texto» dentro da narração. */
-    private val MSG_NA_NARRACAO = Regex("^\\s*(?:📱|📲|💬)\\s*(?:\\*\\*)?([^*:\\n]{1,40}?)(?:\\*\\*)?\\s*:\\s*(?:\\*\\*)?\\s*(.+)$", RegexOption.MULTILINE)
+    internal val MSG_NA_NARRACAO = Regex("^\\s*(?:📱|📲|💬)\\s*(?:\\*\\*)?([^*:\\n]{1,40}?)(?:\\*\\*)?\\s*:\\s*(?:\\*\\*)?\\s*(.+)$", RegexOption.MULTILINE)
 
     /**
      * O celular é a verdade das mensagens: o que a narração mostra como mensagem (📱) e ainda não está
@@ -4657,7 +4657,7 @@ object MundoRepository {
         texto.lines().filter { FichaDoTurno.pensamentosDoUsuario(it).isEmpty() }.joinToString("\n")
 
     /** A história pronta pra saber quem viu e ouviu cada pedaço (presentes vêm do bloco de estado de cada narração). */
-    private fun trechos(falas: List<Fala>): List<Conhecimento.Trecho> = falas.map { f ->
+    internal fun trechos(falas: List<Fala>): List<Conhecimento.Trecho> = falas.map { f ->
         when {
             f.doUsuario -> Conhecimento.Trecho(Conhecimento.Tipo.USUARIO, semPensamentos(f.texto))
             f.falanteId == CELULAR -> Conhecimento.Trecho(Conhecimento.Tipo.CELULAR, f.texto)
@@ -5779,744 +5779,19 @@ object MundoRepository {
 
     // ───────────── Cidade no celular: Por perto, busca, pistas, grupos ─────────────
 
-    private val _cidadeAndando = MutableStateFlow<Set<String>>(emptySet())
+    internal val _cidadeAndando = MutableStateFlow<Set<String>>(emptySet())
     /** «mundoId|o quê» em geração agora (bairro, busca, perfil, grupo). */
     val cidadeAndando: StateFlow<Set<String>> = _cidadeAndando.asStateFlow()
 
-    private fun marcarAndando(k: String, sim: Boolean) = _cidadeAndando.update { if (sim) it + k else it - k }
-
-    /** Gera os lugares do bairro onde o usuário está (uma vez; depois ficam fixos). */
-    fun explorarRegiao(mundoId: String) {
-        val e = _estados.value[mundoId] ?: return
-        if (e.local.isBlank() || Cidade.bairroDe(mundoId, e.local) != null) return
-        val k = "$mundoId|bairro"
-        if (k in _cidadeAndando.value || modeloDoMural() == null) return
-        marcarAndando(k, true)
-        val conhecidos = _progressos.value[mundoId]?.lugares.orEmpty().takeLast(20)
-        val pedido = buildString {
-            append("Você monta o app «Por perto» do celular num roleplay: os estabelecimentos e lugares em volta de onde o ")
-            append("usuário está agora. Devolva SÓ um JSON:\n")
-            append("{\"bairro\":\"nome do bairro ou região\",\"lugares\":[{\"nome\":\"\",\"tipo\":\"café, farmácia, bar, loja, praça…\",")
-            append("\"descricao\":\"uma frase concreta\",\"endereco\":\"rua e número\",\"abre\":\"07:00\",\"fecha\":\"22:00\",")
-            append("\"preco\":2,\"nota\":4.3,\"minutos\":5}]}\n")
-            append("Regras: de 8 a 10 lugares variados (comer, comprar, serviços, lazer, um ou dois curiosos). Coerentes com a cidade, ")
-            append("a época e o clima da premissa; nomes próprios que soem reais pro lugar. Se a história já citou lugares desta região, ")
-            append("inclua com o mesmo nome. preco de 0 (grátis) a 4. abre igual a fecha = 24 horas. minutos = a pé de onde ele está (1 a 20). ")
-            append("Nada de mistério forçado; um ou outro lugar pode ter um detalhe que renda história. Português do Brasil.")
-            if (conhecidos.isNotEmpty()) append("\n\nLugares que a história já citou: ").append(conhecidos.joinToString("; "))
-            append("\n\nO usuário está em: ").append(e.local)
-            append("\n\n").append(contextoDoMural(mundoId))
-        }
-        scope.launch {
-            try {
-                val raiz = perguntarAoMural(pedido, 1800) ?: return@launch
-                val arr = raiz.optJSONArray("lugares") ?: return@launch
-                val lugares = (0 until minOf(arr.length(), 12)).mapNotNull { i ->
-                    val x = arr.optJSONObject(i) ?: return@mapNotNull null
-                    val nome = x.optString("nome").trim().take(60).ifBlank { return@mapNotNull null }
-                    Cidade.Lugar(
-                        Cidade.novaId(), nome, x.optString("tipo").trim().take(30), x.optString("descricao").trim().take(200),
-                        x.optString("endereco").trim().take(80),
-                        Cidade.lerHora(x.optString("abre")) ?: 8 * 60, Cidade.lerHora(x.optString("fecha")) ?: 22 * 60,
-                        x.optInt("preco", 2).coerceIn(0, 4), x.optDouble("nota", 4.2).coerceIn(1.0, 5.0), x.optInt("minutos", 5).coerceIn(1, 40),
-                    )
-                }
-                val bairro = raiz.optString("bairro").trim().take(50).ifBlank { lugarCurto(e.local) }
-                Cidade.salvarBairro(mundoId, bairro, e.local, lugares)
-            } finally {
-                marcarAndando(k, false)
-            }
-        }
-    }
-
-    /** Nomes que contam como «perto de você» no Mural: o bairro, os lugares dele e onde você está. */
-    fun nomesPerto(mundoId: String): List<String> {
-        val local = _estados.value[mundoId]?.local.orEmpty()
-        val b = Cidade.bairroDe(mundoId, local)
-        return (listOfNotNull(lugarCurto(local).takeIf { it.isNotBlank() }, b?.nome) + b?.lugares.orEmpty().map { it.nome }).distinct()
-    }
-
-    fun postPerto(mundoId: String, p: PostMural): Boolean {
-        val l = semAcento(p.local.lowercase()).trim()
-        if (l.length < 3) return false
-        return nomesPerto(mundoId).any { n -> val x = semAcento(n.lowercase()); x.length >= 3 && (l.contains(x) || x.contains(l)) }
-    }
-
-    /** Busca no celular: os resultados são gerados uma vez e ficam (pesquisar de novo dá o mesmo). */
-    fun buscar(mundoId: String, termo: String) {
-        val t = termo.trim().take(80).ifBlank { return }
-        if (Cidade.buscaFeita(mundoId, t) != null) return
-        val k = "$mundoId|busca"
-        if (k in _cidadeAndando.value || modeloDoMural() == null) return
-        marcarAndando(k, true)
-        val e = _estados.value[mundoId] ?: Estado()
-        val perfis = mural(mundoId).perfis.takeLast(30).joinToString("; ") { "@${it.usuario} (${it.nome})" }
-        val lugares = Cidade.de(mundoId).bairros.flatMap { b -> b.lugares.map { "${it.nome} (${b.nome})" } }.take(30)
-        val pedido = buildString {
-            append("Você é o buscador da internet dentro de um roleplay. O usuário pesquisou: «").append(t).append("». Devolva SÓ um JSON:\n")
-            append("{\"resultados\":[{\"titulo\":\"\",\"fonte\":\"site, jornal, perfil ou página\",\"trecho\":\"duas frases do que aparece\",")
-            append("\"perfil\":\"handle do Mural sem @ se o resultado for um perfil que já existe, senão vazio\"}]}\n")
-            append("Regras: de 3 a 6 resultados, do jeito que a internet mostraria: matérias, avaliações, perfis, páginas de ")
-            append("empresa, fóruns. Só informação PÚBLICA: segredo da história não aparece na internet. Tudo coerente com a ficha, ")
-            append("as pessoas, os lugares e o Mural (mesmos nomes e @). Se for uma pessoa da história, mostre a pegada pública dela ")
-            append("(perfil, matéria, trabalho), sem inventar escândalo. Se não houver nada sobre o termo, poucos resultados genéricos. ")
-            append("Um resultado pode trazer um detalhe útil que o usuário pode investigar. Português do Brasil.")
-            if (perfis.isNotBlank()) append("\n\nPerfis do Mural: ").append(perfis)
-            if (lugares.isNotEmpty()) append("\nLugares conhecidos: ").append(lugares.joinToString("; "))
-            if (e.local.isNotBlank()) append("\nO usuário está em: ").append(e.local)
-            append("\n\n").append(contextoDoMural(mundoId))
-        }
-        scope.launch {
-            try {
-                val raiz = perguntarAoMural(pedido, 1400) ?: return@launch
-                val arr = raiz.optJSONArray("resultados") ?: return@launch
-                val rs = (0 until minOf(arr.length(), 6)).mapNotNull { i ->
-                    val x = arr.optJSONObject(i) ?: return@mapNotNull null
-                    val titulo = x.optString("titulo").trim().take(120).ifBlank { return@mapNotNull null }
-                    val perfil = x.optString("perfil").removePrefix("@").trim().takeIf { u -> mural(mundoId).perfis.any { it.usuario.equals(u, ignoreCase = true) } }.orEmpty()
-                    Cidade.Resultado(titulo, x.optString("fonte").trim().take(60), x.optString("trecho").trim().take(300), perfil)
-                }
-                if (rs.isNotEmpty()) Cidade.guardarBusca(mundoId, Cidade.Busca(t, rs, e.hora))
-            } finally {
-                marcarAndando(k, false)
-            }
-        }
-    }
-
-    fun guardarPista(mundoId: String, texto: String, origem: String) {
-        Cidade.guardarPista(mundoId, texto, origem, _estados.value[mundoId]?.hora.orEmpty())
-        _aviso.value = "Guardado em Pistas"
-    }
-
-    /** Quem abre um perfil vê o passado dele: uns posts antigos, coerentes com a ficha (gerados uma vez). */
-    fun historicoDoPerfil(mundoId: String, usuario: String) {
-        if (usuario == VOCE_MURAL) return
-        val m = mural(mundoId)
-        val perfil = m.perfis.firstOrNull { it.usuario == usuario } ?: return
-        if (perfil.antigos || m.posts.count { it.autor == usuario } >= 6) return
-        val k = "$mundoId|perfil|$usuario"
-        if (k in _cidadeAndando.value || modeloDoMural() == null) return
-        marcarAndando(k, true)
-        mexerMural(mundoId) { mm -> mm.copy(perfis = mm.perfis.map { if (it.usuario == usuario) it.copy(antigos = true) else it }) }
-        val pedido = buildString {
-            append("Você é @").append(perfil.usuario).append(" (").append(perfil.nome).append(") no Mural, a rede social deste mundo.")
-            if (perfil.bio.isNotBlank()) append(" Bio: ").append(perfil.bio)
-            perfil.pessoa.takeIf { it.isNotBlank() }?.let { p -> pessoa(mundoId, p)?.let { append("\nVocê na história:\n").append(dossie(it, curto = true)) } }
-            append("\n\nCrie de 3 a 5 posts ANTIGOS seus (de semanas ou meses atrás, antes da história de agora), coerentes com quem ")
-            append("você é: rotina, lugares que frequenta, gente com quem anda, gostos. Só o que você postaria em público. Um deles ")
-            append("pode ter um detalhe que alguém atento repararia (um lugar, uma pessoa, uma data), sem segredo escancarado. ")
-            append("Nada que contradiga a ficha. Devolva SÓ um JSON:\n")
-            append("{\"posts\":[{\"quando\":\"há 3 semanas\",\"legenda\":\"\",\"foto\":\"o que aparece\",\"local\":\"\",\"pessoas\":[],\"curtidas\":0,")
-            append("\"comentarios\":[{\"autor\":\"handle\",\"texto\":\"\"}]}]}\nDo mais antigo pro mais recente. Português do Brasil.\n\n")
-            append(contextoDoMural(mundoId))
-        }
-        scope.launch {
-            try {
-                val raiz = perguntarAoMural(pedido, 1600) ?: return@launch
-                val arr = raiz.optJSONArray("posts") ?: return@launch
-                val velhos = (0 until minOf(arr.length(), 5)).mapNotNull { i ->
-                    val x = arr.optJSONObject(i) ?: return@mapNotNull null
-                    val legenda = x.optString("legenda").trim()
-                    if (legenda.isBlank() && x.optString("foto").isBlank()) return@mapNotNull null
-                    val cs = x.optJSONArray("comentarios") ?: JSONArray()
-                    val quando = x.optString("quando").trim().ifBlank { "há um tempo" }
-                    PostMural(
-                        novaId(), usuario, legenda, x.optString("foto").trim(), x.optString("local").trim(), quando,
-                        pessoas = lista(x.optJSONArray("pessoas")).take(5),
-                        curtidas = x.optInt("curtidas").coerceIn(0, 2_000_000),
-                        comentarios = (0 until minOf(cs.length(), 3)).mapNotNull { j ->
-                            val c = cs.optJSONObject(j) ?: return@mapNotNull null
-                            val tx = c.optString("texto").trim().ifBlank { return@mapNotNull null }
-                            val a = perfilPorAutor(mundoId, c.optString("autor"))?.usuario ?: c.optString("autor").removePrefix("@").trim().ifBlank { return@mapNotNull null }
-                            ComentarioMural(novaId(), a, tx, quando)
-                        },
-                        narracao = narracoesAte(mundoId) - 100,
-                        novo = false,
-                    )
-                }
-                // Antigos vão pro começo da lista (o feed mostra do mais novo pro mais velho).
-                if (velhos.isNotEmpty()) mexerMural(mundoId) { mm -> mm.copy(posts = velhos + mm.posts) }
-            } finally {
-                marcarAndando(k, false)
-            }
-        }
-    }
-
-    /** Mostra um post: quem está do lado vê na cena; quem está longe recebe por mensagem. */
-    fun mostrarPost(mundoId: String, postId: String, pessoa: String) {
-        val p = mural(mundoId).posts.firstOrNull { it.id == postId } ?: return
-        val autor = if (p.autor == VOCE_MURAL) "você" else "@" + p.autor
-        val resumo = "post de $autor no Mural: «${p.legenda.take(200)}»" + (if (p.foto.isNotBlank()) " [foto: ${p.foto.take(160)}]" else "")
-        if (pertoDeVoce(mundoId, pessoa)) {
-            enviar(mundoId, "*Mostro no celular pra ${pessoa.substringBefore(' ')} o $resumo*")
-        } else {
-            conversarPeloCelular(mundoId, pessoa, "↪ Olha esse $resumo")
-            _aviso.value = "Post enviado pra ${pessoa.substringBefore(' ')}"
-        }
-    }
-
-    // Grupos
-
-    fun criarGrupo(mundoId: String, nome: String, membros: List<String>): String = Cidade.criarGrupo(mundoId, nome, membros)
-
-    /** O usuário escreve no grupo; quem tem a ver responde (de 0 a 3, cada um no seu jeito). */
-    fun falarNoGrupo(mundoId: String, grupoId: String, texto: String) {
-        val t = texto.trim().ifBlank { return }
-        Cidade.adicionarMsg(mundoId, grupoId, "", t, _estados.value[mundoId]?.hora.orEmpty(), naoLida = false, quando = agoraAbsoluto(mundoId))
-        respostasDoGrupo(mundoId, grupoId, iniciativa = false)
-    }
-
-    /**
-     * O grupo conversa. [modo]: «resposta» (o usuário escreveu), «andou» (o que rolou enquanto ele não olhava,
-     * vários assuntos da rotina) ou «chegada» (ele acabou de entrar).
-     */
-    private fun respostasDoGrupo(mundoId: String, grupoId: String, iniciativa: Boolean, modo: String = if (iniciativa) "andou" else "resposta") {
-        val g = Cidade.grupo(mundoId, grupoId) ?: return
-        if (modeloDoMural() == null) return
-        val k = "$mundoId|grupo|$grupoId"
-        if (k in _cidadeAndando.value) return
-        marcarAndando(k, true)
-        val hora = _estados.value[mundoId]?.hora.orEmpty()
-        val conhecidos = g.membros.mapNotNull { n -> pessoa(mundoId, n) }
-        val anteriores = g.msgs.lastOrNull()?.hora.orEmpty()
-        val pedido = buildString {
-            append("Você simula o grupo de mensagens «").append(g.nome).append("» num roleplay (um app de mensagens como os de hoje).")
-            if (g.sobre.isNotBlank()) append(" O grupo é: ").append(g.sobre).append(".")
-            append(" Tem ").append(maxOf(g.total, g.membros.size + 1)).append(" participantes.")
-            if (conhecidos.isNotEmpty()) {
-                append("\nGente da história que está no grupo (cada um escreve do seu jeito):\n")
-                conhecidos.forEach { append(dossie(it, curto = true)).append("\n") }
-            }
-            val outros = g.membros.filter { n -> conhecidos.none { mesmaPessoa(it.nome, n) } }
-            if (outros.isNotEmpty()) append("Outros que já apareceram: ").append(outros.joinToString(", ")).append("\n")
-            append("\nÚltimas mensagens do grupo:\n")
-            if (g.msgs.isEmpty()) append("(nenhuma ainda)\n")
-            g.msgs.takeLast(16).forEach { m ->
-                append(m.autor.ifBlank { "Usuário" }).append(": ").append(m.texto)
-                if (m.anexoNome.isNotBlank()) append(" [").append(m.anexoTipo).append(": ").append(m.anexoNome).append("]")
-                append("\n")
-            }
-            append("\nAgora é ").append(hora).append(".\n")
-            when (modo) {
-                "chegada" -> append("O usuário acabou de entrar no grupo. Mostre o grupo vivo: de 2 a 4 mensagens (alguém nota que ele entrou ou não, e o assunto do grupo segue).\n")
-                "andou" -> append(
-                    "O usuário não olhou o grupo por um tempo" + (if (anteriores.isNotBlank()) " (a última mensagem foi às $anteriores)" else "") +
-                        ". Escreva o que o pessoal mandou nesse intervalo, de 3 a 7 mensagens, com a hora de cada uma (entre a última e agora). " +
-                        "Assuntos da rotina do grupo: aula, prova, trabalho, horário, dúvida, meme, combinado, fofoca leve. Se não faz sentido ter conversa agora " +
-                        "(madrugada, todo mundo ocupado), poucas ou nenhuma.\n",
-                )
-                else -> append("Responda à última mensagem do usuário como o grupo responderia: só quem tem a ver (de 0 a 3 pessoas, podem conversar entre si).\n")
-            }
-            append("Regras: cada um escreve curto, como no celular, no próprio jeito. Às vezes alguém manda um anexo: PDF ou documento ")
-            append("(lista de exercícios, slide, edital, planilha), link (site, vídeo, notícia) ou foto/print; aí ponha em \"anexo\" com tipo e ")
-            append("nome do arquivo realista (ex.: {\"tipo\":\"pdf\",\"nome\":\"Lista 3 - Estruturas de Dados.pdf\"}). Gente nova do grupo pode aparecer ")
-            append("(nome e sobrenome comuns pro lugar). Cada um só sabe o que viveu ou soube; segredo não vai pro grupo. Se marcarem algo com dia e ")
-            append("hora que envolva o usuário, ponha em \"combinado\". Devolva SÓ um JSON: ")
-            append("{\"mensagens\":[{\"autor\":\"Nome Sobrenome\",\"hora\":\"14:05\",\"texto\":\"\",\"anexo\":{\"tipo\":\"\",\"nome\":\"\"}}],\"combinado\":\"\"}\n")
-            append("Português do Brasil.\n\n")
-            append(contextoDoMural(mundoId))
-        }
-        scope.launch {
-            try {
-                if (modo == "resposta") kotlinx.coroutines.delay(1500L + random.nextInt(2500))
-                val raiz = perguntarAoMural(pedido, 1400) ?: return@launch
-                val arr = raiz.optJSONArray("mensagens") ?: JSONArray()
-                val ditas = mutableListOf<String>()
-                val dia = hora.substringBefore(',').takeIf { hora.contains(',') }
-                val podeNovos = g.total > g.membros.size + 1
-                for (i in 0 until minOf(arr.length(), 8)) {
-                    val x = arr.optJSONObject(i) ?: continue
-                    val bruto = x.optString("autor").trim()
-                    if (bruto.isBlank() || ehVoce(bruto)) continue
-                    val autor = g.membros.firstOrNull { mesmaPessoa(it, bruto) }
-                        ?: if (podeNovos && bruto.length <= 40) bruto else continue
-                    val tx = RoleplayRepository.semOutrosAlfabetos(x.optString("texto")).trim()
-                    val an = x.optJSONObject("anexo")
-                    val anNome = an?.optString("nome")?.trim().orEmpty().take(80)
-                    val anTipo = an?.optString("tipo")?.trim()?.lowercase().orEmpty().take(10).takeIf { anNome.isNotBlank() }.orEmpty()
-                    if (tx.isBlank() && anNome.isBlank()) continue
-                    val h = x.optString("hora").trim().takeIf { modo == "andou" && Regex("^\\d{1,2}:\\d{2}$").matches(it) }
-                        ?.let { if (dia != null) "$dia, $it" else it } ?: _estados.value[mundoId]?.hora.orEmpty()
-                    if (modo == "resposta" && i > 0) kotlinx.coroutines.delay((900L + tx.length * 30L).coerceAtMost(4000))
-                    Cidade.adicionarMsg(mundoId, grupoId, autor, limparTextoDeMensagem(tx), h, naoLida = true, anexoTipo = anTipo, anexoNome = anNome, quando = agoraAbsoluto(mundoId))
-                    ditas += "$autor: $tx" + if (anNome.isNotBlank()) " [$anNome]" else ""
-                }
-                raiz.optString("combinado").trim().takeIf { it.length > 4 }?.let { adicionarCompromisso(mundoId, it) }
-                if (ditas.isNotEmpty()) {
-                    if (modo != "resposta") _aviso.value = "${ditas.size} mensagens novas em ${g.nome}"
-                    Lembrancas.guardar(
-                        mundoId,
-                        listOf(Lembrancas.nova("No grupo «${g.nome}»: " + ditas.joinToString(" / ").take(500), g.membros.take(8), hora, 1, _sessoes.value[mundoId].orEmpty().size, tipo = "celular")),
-                    )
-                }
-                Cidade.mexerGrupo(mundoId, grupoId) { it.copy(ultimaVez = agoraAbsoluto(mundoId)) }
-            } finally {
-                marcarAndando(k, false)
-            }
-        }
-    }
-
-    /** A história pôs o usuário num grupo («grupos» no bloco de estado): o grupo aparece no celular, já com conversa. */
-    private fun entrarEmGrupo(mundoId: String, linha: String) {
-        val partes = linha.split(" — ", " - ").map { it.trim() }.filter { it.isNotBlank() }
-        val nome = partes.firstOrNull()?.trim('"', '«', '»')?.take(40) ?: return
-        if (nome.length < 2) return
-        val total = Regex("(\\d{1,4})\\s*(pessoas|participantes|membros)", RegexOption.IGNORE_CASE).find(linha)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-        val membros = partes.drop(1).filterNot { Regex("\\d+\\s*(pessoas|participantes|membros)", RegexOption.IGNORE_CASE).containsMatchIn(it) }
-            .flatMap { it.split(',', ';') }.map { it.trim() }.filter { it.isNotBlank() && it.length <= 40 && !ehVoce(it) && it.first().isUpperCase() }
-        val sobre = partes.drop(1).firstOrNull { it.lowercase().startsWith("sobre") }?.substringAfter(' ').orEmpty()
-        val (id, novo) = Cidade.garantirGrupo(mundoId, nome, total, membros, sobre)
-        if (novo) {
-            _aviso.value = "Você entrou no grupo $nome"
-            respostasDoGrupo(mundoId, id, iniciativa = true, modo = "chegada")
-        }
-    }
-
     // ───────────── Lojas virtuais ─────────────
-
-    private fun lojasDoJson(o: JSONObject?, dia: Long, manterId: String? = null): Lojas.Loja? {
-        if (o == null) return null
-        val nome = o.optString("nome").trim().take(40)
-        if (nome.length < 2) return null
-        val produtos = o.optJSONArray("produtos")?.let { arr ->
-            (0 until arr.length()).mapNotNull { i ->
-                val p = arr.optJSONObject(i) ?: return@mapNotNull null
-                val n = p.optString("nome").trim().take(60)
-                val v = centavosDe(p.optString("preco"))?.takeIf { it > 0 } ?: return@mapNotNull null
-                if (n.isBlank()) return@mapNotNull null
-                val promo = p.optInt("desconto").coerceIn(0, 70)
-                Lojas.Produto(
-                    Lojas.novaId(), n, p.optString("descricao").trim().take(220),
-                    if (promo > 0) v * (100 - promo) / 100 else v, if (promo > 0) v else 0,
-                    p.optInt("estoque", 8).coerceIn(0, 99), p.optString("emoji").trim().take(4), p.optString("categoria").trim().take(24),
-                )
-            }
-        }.orEmpty()
-        if (produtos.isEmpty()) return null
-        return Lojas.Loja(
-            manterId ?: Lojas.novaId(), nome, o.optString("tipo").trim().take(30), o.optString("sobre").trim().take(160),
-            o.optString("emoji").trim().take(4), o.optDouble("nota", 4.5).coerceIn(2.5, 5.0),
-            o.optInt("entrega_min", 60).coerceIn(15, 60 * 24 * 5), centavosDe(o.optString("frete"))?.coerceAtLeast(0) ?: 0L,
-            produtos, dia,
-        )
-    }
-
-    private fun pedidoDeLojas(mundoId: String, extra: String): String = buildString {
-        val mundo = _mundos.value.firstOrNull { it.id == mundoId }
-        append("Você cria lojas virtuais (apps e sites de compra) que existem no mundo de um roleplay. ")
-        append("Tudo coerente com o lugar, a época e a economia do mundo; preços realistas na moeda ").append(moeda(mundoId)).append(". ")
-        append("Misture lojas grandes e pequenas, nomes próprios inventados (nunca marcas reais). Produtos concretos e úteis pra história ")
-        append("(roupa, comida, eletrônico, ferramenta, presente, remédio, livro…), com descrição curta e viva. Algumas promoções. ")
-        append("entrega_min = minutos até chegar (delivery de comida 30–60; loja comum 120–1440; importado 2–5 dias). ")
-        append(extra)
-        append("\nDevolva SÓ um JSON: {\"lojas\":[{\"nome\":\"\",\"tipo\":\"\",\"sobre\":\"\",\"emoji\":\"\",\"nota\":4.6,\"entrega_min\":60,\"frete\":\"7,90\",")
-        append("\"produtos\":[{\"nome\":\"\",\"descricao\":\"\",\"preco\":\"49,90\",\"desconto\":0,\"estoque\":8,\"emoji\":\"\",\"categoria\":\"\"}]}]}. Português do Brasil.\n\n")
-        if (mundo != null) append(contextoDoMural(mundoId).take(3500))
-    }
-
-    /** Abriu o app Lojas: na primeira vez a IA monta as lojas do mundo. */
-    fun abrirLojas(mundoId: String) {
-        if (Lojas.de(mundoId).lojas.isNotEmpty()) return
-        procurarLojas(mundoId, "")
-    }
-
-    /** Novas lojas: vazio = as lojas do mundo; com termo = lojas que vendem aquilo. */
-    fun procurarLojas(mundoId: String, termo: String) {
-        val k = "$mundoId|lojas"
-        if (k in _cidadeAndando.value || modeloDoMural() == null) {
-            if (modeloDoMural() == null) _aviso.value = "As lojas precisam da chave do OpenRouter"
-            return
-        }
-        marcarAndando(k, true)
-        val ja = Lojas.de(mundoId).lojas.map { it.nome }
-        val extra = if (termo.isBlank()) "Crie 5 lojas variadas, cada uma com 6 a 8 produtos."
-        else "O usuário procurou «${termo.take(60)}». Crie 2 lojas que vendem isso (6 a 8 produtos cada, a maioria ligada à busca)." +
-            (if (ja.isNotEmpty()) " Já existem: ${ja.joinToString(", ")} (não repita)." else "")
-        scope.launch {
-            try {
-                val dia = agoraAbsoluto(mundoId) / 1440
-                val r = perguntarAoMural(pedidoDeLojas(mundoId, extra), 3200)
-                val novas = r?.optJSONArray("lojas")?.let { arr -> (0 until arr.length()).mapNotNull { lojasDoJson(arr.optJSONObject(it), dia) } }.orEmpty()
-                    .filter { n -> ja.none { it.equals(n.nome, ignoreCase = true) } }
-                novas.forEach { Lojas.guardarLoja(mundoId, it) }
-                if (novas.isEmpty()) _aviso.value = "Não deu pra carregar as lojas agora. Tente de novo."
-            } finally {
-                marcarAndando(k, false)
-            }
-        }
-    }
-
-    /** Abriu uma loja: se faz 3 dias (no jogo) que o catálogo não muda, ele se renova (produtos novos, promoções, estoque). */
-    fun abrirLoja(mundoId: String, lojaId: String) {
-        val l = Lojas.loja(mundoId, lojaId) ?: return
-        val dia = agoraAbsoluto(mundoId) / 1440
-        if (dia - l.dia < 3) return
-        val k = "$mundoId|loja|$lojaId"
-        if (k in _cidadeAndando.value || modeloDoMural() == null) return
-        marcarAndando(k, true)
-        val extra = "Renove o catálogo da loja «${l.nome}» (${l.tipo}; ${l.sobre}). Mantenha nome, tipo, emoji e jeito da loja; " +
-            "fique com uns 3 produtos de antes (preço pode mudar um pouco) e traga 4 novos; promoções novas. Produtos de antes: " +
-            l.produtos.joinToString("; ") { it.nome + " " + emReais(it.centavos, moeda(mundoId)) } + ". Devolva uma loja só na lista."
-        scope.launch {
-            try {
-                val r = perguntarAoMural(pedidoDeLojas(mundoId, extra), 1800)
-                val nova = lojasDoJson(r?.optJSONArray("lojas")?.optJSONObject(0), dia, manterId = l.id)
-                if (nova != null) {
-                    Lojas.guardarLoja(mundoId, nova.copy(nome = l.nome, emoji = l.emoji.ifBlank { nova.emoji }, nota = l.nota, entrega = l.entrega, frete = l.frete))
-                    if (Lojas.de(mundoId).carrinhoLoja == l.id) Lojas.limparCarrinho(mundoId)
-                } else {
-                    Lojas.guardarLoja(mundoId, l.copy(dia = dia))
-                }
-            } finally {
-                marcarAndando(k, false)
-            }
-        }
-    }
-
-    /** Paga o carrinho pelo banco e faz o pedido. Devolve o erro, se tiver. */
-    fun pagarCarrinho(mundoId: String): String? {
-        val d = Lojas.de(mundoId)
-        val l = Lojas.loja(mundoId, d.carrinhoLoja) ?: return "Carrinho vazio."
-        val total = Lojas.subtotal(mundoId) + l.frete
-        if (total <= 0) return "Carrinho vazio."
-        val c = celular(mundoId)
-        val conta = contaPrincipal(c) ?: return "Você ainda não tem conta. Defina o saldo no Banco, em «Ajustar»."
-        if (conta.centavos < total) return "Saldo insuficiente em ${conta.nome} (${emReais(conta.centavos, moeda(mundoId))})."
-        val hora = _estados.value[mundoId]?.hora.orEmpty()
-        val p = Lojas.fecharPedido(mundoId, agoraAbsoluto(mundoId), hora) ?: return "Carrinho vazio."
-        aplicarBanco(
-            mundoId,
-            c.contas.map { if (it.nome == conta.nome) it.copy(centavos = it.centavos - total) else it },
-            c.extrato + Movimento(novaId(), conta.nome, -total, "Compra · ${l.nome}", hora),
-        )
-        val chega = somarMinutos(hora, l.entrega)
-        _aviso.value = "Pedido feito na ${l.nome}" + (chega?.let { " · chega por volta de ${it.takeLast(5)}" } ?: "")
-        Lembrancas.guardar(
-            mundoId,
-            listOf(Lembrancas.nova("Comprou pelo celular na ${l.nome}: ${p.itens.joinToString(", ")} (${emReais(total, moeda(mundoId))})", emptyList(), hora, 1, _sessoes.value[mundoId].orEmpty().size, tipo = "celular")),
-        )
-        gravar()
-        return null
-    }
-
-    /** Cancelar antes de chegar: o dinheiro volta. */
-    fun cancelarPedido(mundoId: String, pedidoId: String) {
-        val p = Lojas.cancelar(mundoId, pedidoId) ?: return
-        val c = celular(mundoId)
-        val conta = contaPrincipal(c) ?: return
-        val hora = _estados.value[mundoId]?.hora.orEmpty()
-        aplicarBanco(
-            mundoId,
-            c.contas.map { if (it.nome == conta.nome) it.copy(centavos = it.centavos + p.centavos) else it },
-            c.extrato + Movimento(novaId(), conta.nome, p.centavos, "Estorno · ${p.lojaNome}", hora),
-        )
-        _aviso.value = "Pedido cancelado · ${emReais(p.centavos, moeda(mundoId))} de volta"
-        gravar()
-    }
-
-    /** No relógio: o que chegou vai pro inventário e aparece o aviso. */
-    private fun entregarPedidos(mundoId: String) {
-        val chegaram = Lojas.chegaram(mundoId, agoraAbsoluto(mundoId))
-        if (chegaram.isEmpty()) return
-        val e = _estados.value[mundoId] ?: return
-        val novos = chegaram.flatMap { it.itens }
-        _estados.update { it + (mundoId to e.copy(inventario = (e.inventario + novos).distinct())) }
-        _aviso.value = "Chegou sua entrega: " + chegaram.joinToString(" · ") { it.lojaNome }
-        gravar()
-    }
 
     // ───────────── Mensagens de grupo na narração ─────────────
 
     /** «📱 [Computação 2024/25] **Jin-Su:** texto» — o jeito certo de o narrador mostrar mensagem de grupo. */
-    private val GRUPO_NA_NARRACAO = Regex("^\\s*(?:📱|📲|💬)\\s*\\[([^\\]\\n]{2,50})\\]\\s*(?:\\*\\*)?([^*:\\n]{1,40}?)(?:\\*\\*)?\\s*:\\s*(?:\\*\\*)?\\s*(.+)$", RegexOption.MULTILINE)
-
-    /** Cara de nome de grupo: tem número/barra, emoji ou palavra de grupo («turma», «galera», «família»…). */
-    private fun pareceNomeDeGrupo(n: String): Boolean =
-        n.any { it.isDigit() } || '/' in n || n.any { Character.isSurrogate(it) } ||
-            Regex("(?i)\\b(grupo|turma|galera|fam[ií]lia|equipe|time|amigos|condom[ií]nio|trabalho|sala|turno|plant[aã]o|rep[uú]blica|class|squad|crew|fofoca|vizinhos|pais|m[aã]es|igreja|clube)\\b").containsMatchIn(n)
-
-    /**
-     * A linha de mensagem da narração é de grupo? Devolve (grupo, autor, texto). Autor vazio = não deu pra saber quem
-     * mandou (a linha é descartada, mas também não vira conversa solta). Entende «[Grupo] Autor», «Grupo — Autor»,
-     * o nome de um grupo que já existe e frases como «O celular vibra no grupo: 📱 Grupo — Autor: …».
-     */
-    private fun msgDeGrupo(mundoId: String, nome: String, texto: String, fundo: Int = 0): Triple<String, String, String>? {
-        val n = nome.trim().trim('*').trim()
-        Regex("^\\[([^\\]]{2,50})\\]\\s*(.*)$").find(n)?.let { m ->
-            return Triple(m.groupValues[1].trim(), m.groupValues[2].trim().trim('*', ' '), texto)
-        }
-        Regex("^(.{2,50}?)\\s+(?:—|–|›|»|>|\\||-)\\s+(.{2,40})$").find(n)?.let { m ->
-            val g = m.groupValues[1].trim()
-            val a = m.groupValues[2].trim().trim('*', ' ')
-            if (Cidade.grupoPorNome(mundoId, g) != null || pareceNomeDeGrupo(g)) return Triple(g, a, texto)
-        }
-        val autorNoTexto = Regex("^\\**([^*:\\n]{2,40}?)\\**\\s*:\\s*\\**\\s*(.+)$").find(texto.trim())
-        Cidade.grupoPorNome(mundoId, n)?.let { g ->
-            return if (autorNoTexto != null) Triple(g.nome, autorNoTexto.groupValues[1].trim(), autorNoTexto.groupValues[2].trim()) else Triple(g.nome, "", texto)
-        }
-        val frase = !nomeDeContatoValido(n) || Regex("(?i)\\bgrupo\\b").containsMatchIn(n)
-        if (!frase) return null
-        // A «mensagem» é outra linha de mensagem dentro de uma frase.
-        if (fundo == 0) {
-            val dentro = MSG_NA_NARRACAO.matchEntire("📱 " + texto.replace(Regex("^\\s*(?:📱|📲|💬)\\s*"), ""))
-            if (dentro != null && texto.contains(':')) {
-                msgDeGrupo(mundoId, dentro.groupValues[1], dentro.groupValues[2], 1)?.let { return it }
-            }
-        }
-        if (Regex("(?i)\\bgrupo\\b").containsMatchIn(n)) {
-            val ultimo = Cidade.de(mundoId).grupos.maxByOrNull { it.ultimaVez }
-            val nomeG = Regex("(?i)grupo\\s+(?:d[aoe]s?\\s+)?[«\"“]?([^«»\"“”]{2,40})[»\"”]?").find(n)?.groupValues?.get(1)?.trim()
-                ?.takeIf { it.first().isUpperCase() } ?: ultimo?.nome
-            if (nomeG != null && autorNoTexto != null) return Triple(nomeG, autorNoTexto.groupValues[1].trim(), autorNoTexto.groupValues[2].trim())
-            return Triple(nomeG ?: n, "", texto)
-        }
-        return null
-    }
-
-    /** Põe a mensagem no grupo (cria o grupo se a história ainda não tinha criado). Devolve se entrou. */
-    private fun guardarMsgDeGrupo(mundoId: String, grupo: String, autor: String, texto: String, hora: String, naoLida: Boolean): Boolean {
-        val a = autor.trim().trim('*', '"', ' ')
-        val t = texto.trim().trim('"', '“', '”', '«', '»').replace("**", "").trim()
-        if (a.isBlank() || ehVoce(a) || t.isBlank() || !nomeDeContatoValido(a)) return false
-        val nomeG = grupo.trim().trim('"', '«', '»', '[', ']').take(40)
-        if (nomeG.length < 2) return false
-        val (id, novo) = Cidade.garantirGrupo(mundoId, nomeG, 0, listOf(a), "")
-        val g = Cidade.grupo(mundoId, id) ?: return false
-        if (repetida(t, g.msgs.map { it.texto })) return false
-        Cidade.adicionarMsg(mundoId, id, a, t, hora, naoLida, quando = agoraAbsoluto(mundoId))
-        if (novo) _aviso.value = "Você está no grupo $nomeG"
-        Cidade.mexerGrupo(mundoId, id) { it.copy(ultimaVez = maxOf(it.ultimaVez, agoraAbsoluto(mundoId))) }
-        return true
-    }
-
-    /**
-     * Versões antigas guardavam mensagem de grupo como conversa com «Computação 2024/25 — Jin-Su» ou com a frase
-     * «O celular vibra no grupo». Aqui essas conversas viram mensagens do grupo certo e somem da lista. Devolve quantas mudou.
-     */
-    private fun migrarConversasDeGrupo(mundoId: String): Int {
-        val c = celular(mundoId)
-        val falsas = c.conversas.keys.filter { k ->
-            val r = msgDeGrupo(mundoId, k, "x")
-            r != null || !nomeDeContatoValido(k)
-        }
-        if (falsas.isEmpty() && c.contatos.all { nomeDeContatoValido(it) }) return 0
-        falsas.forEach { k ->
-            c.conversas[k].orEmpty().filter { !it.deMim }.forEach { m ->
-                val r = msgDeGrupo(mundoId, k, m.texto)
-                if (r != null) guardarMsgDeGrupo(mundoId, r.first, r.second, r.third, m.hora, naoLida = false)
-            }
-        }
-        val agora = celular(mundoId)
-        _celulares.update {
-            it + (mundoId to agora.copy(
-                conversas = agora.conversas - falsas.toSet(),
-                naoLidas = agora.naoLidas - falsas.toSet(),
-                contatos = agora.contatos.filter { n -> nomeDeContatoValido(n) && falsas.none { f -> f.equals(n, ignoreCase = true) } },
-            ))
-        }
-        gravar()
-        return falsas.size
-    }
-
-    /**
-     * «Atualizar pela história»: relê as narrações e a memória e refaz o celular — grupos (nome, quem está, sobre o
-     * que é, mensagens que apareceram na história), contatos que o usuário tem de fato, e tira o que não é gente.
-     */
-    fun atualizarCelularPelaHistoria(mundoId: String) {
-        val k = "$mundoId|atualizar"
-        if (k in _cidadeAndando.value) return
-        marcarAndando(k, true)
-        val mudou = migrarConversasDeGrupo(mundoId)
-        // Mensagens de grupo que já estavam na história e não chegaram no celular.
-        var doTexto = 0
-        _sessoes.value[mundoId].orEmpty().filter { ehNarracao(it) }.forEach { f ->
-            val t = semEstado(f.texto)
-            GRUPO_NA_NARRACAO.findAll(t).forEach { m ->
-                if (guardarMsgDeGrupo(mundoId, m.groupValues[1], m.groupValues[2], m.groupValues[3], "", false)) doTexto++
-            }
-            MSG_NA_NARRACAO.findAll(t).forEach { m ->
-                val r = msgDeGrupo(mundoId, m.groupValues[1], m.groupValues[2]) ?: return@forEach
-                if (guardarMsgDeGrupo(mundoId, r.first, r.second, r.third, "", false)) doTexto++
-            }
-        }
-        if (modeloDoMural() == null) {
-            marcarAndando(k, false)
-            _aviso.value = if (mudou + doTexto > 0) "Celular arrumado: $mudou conversas viraram grupo, $doTexto mensagens recuperadas"
-            else "Nada pra arrumar sem a IA (falta a chave do OpenRouter)"
-            return
-        }
-        val cel = celular(mundoId)
-        val falas = _sessoes.value[mundoId].orEmpty()
-        val chave = Regex("(?i)grupo|📱|n[uú]mero|contato|whats|zap|mensag|adicion|qr|celular|telefone|insta|@")
-        val trechos = buildList {
-            falas.forEachIndexed { i, f ->
-                val t = if (f.doUsuario) "Usuário: " + f.texto else semEstado(f.texto)
-                val linhas = t.lines()
-                linhas.forEachIndexed { j, l -> if (chave.containsMatchIn(l)) add((if (j > 0) linhas[j - 1] + "\n" else "") + l) }
-            }
-        }.distinct().joinToString("\n").takeLast(9000)
-        val mem = _memorias.value[mundoId]
-        val pedido = buildString {
-            append("Você arruma o celular do usuário num roleplay, relendo a história. Devolva SÓ um JSON:\n")
-            append("{\"grupos\":[{\"nome\":\"\",\"sobre\":\"\",\"total\":0,\"membros\":[\"Nome\"],\"mensagens\":[{\"autor\":\"\",\"texto\":\"\"}]}],")
-            append("\"contatos\":[\"Nome\"],\"remover\":[\"nome da lista atual\"],\"renomear\":[{\"de\":\"\",\"para\":\"\"}]}\n")
-            append("Regras: grupos = grupos de mensagem em que a história diz que o usuário ENTROU ou foi adicionado (nome exato, ")
-            append("quem está nele pelo nome, total de pessoas se a história disser, sobre o que é em poucas palavras, e as mensagens ")
-            append("de grupo que apareceram na história, na ordem, com o autor certo; nada inventado). contatos = pessoas cujo número ")
-            append("o usuário tem de verdade (trocou número, já mandou ou recebeu mensagem direta). remover = itens da lista atual de ")
-            append("conversas/contatos que NÃO são uma pessoa (nome de grupo, pedaço de frase, «O celular vibra…»). renomear = ")
-            append("contato com nome cortado ou errado («Jin» → «Jin-Su Park»). Não remova gente de verdade. Português do Brasil.\n\n")
-            append("Lista atual de conversas e contatos: ").append((cel.conversas.keys + cel.contatos).distinct().joinToString(" | ")).append("\n")
-            val gs = Cidade.de(mundoId).grupos
-            if (gs.isNotEmpty()) append("Grupos que o celular já tem: ").append(gs.joinToString(" | ") { it.nome + " (" + it.membros.joinToString(", ") + ")" }).append("\n")
-            mem?.personagens.orEmpty().takeIf { it.isNotEmpty() }?.let { append("\nGente da história:\n").append(it.take(25).joinToString("\n").take(2500)).append("\n") }
-            mem?.fatos.orEmpty().filter { chave.containsMatchIn(it) }.takeIf { it.isNotEmpty() }?.let { append("\nFatos da memória:\n").append(it.take(20).joinToString("\n")).append("\n") }
-            append("\nTrechos da história que falam de celular, grupo e contato:\n").append(trechos)
-        }
-        scope.launch {
-            try {
-                val r = perguntarAoMural(pedido, 2200)
-                if (r == null) {
-                    _aviso.value = "Não deu pra reler a história agora. Tente de novo."
-                    return@launch
-                }
-                var nGrupos = 0
-                var nMsgs = doTexto
-                r.optJSONArray("grupos")?.let { arr ->
-                    for (i in 0 until arr.length()) {
-                        val o = arr.optJSONObject(i) ?: continue
-                        val nome = o.optString("nome").trim().take(40)
-                        if (nome.length < 2) continue
-                        val membros = lista(o.optJSONArray("membros")).filter { nomeDeContatoValido(it) && !ehVoce(it) }
-                        val (id, novo) = Cidade.garantirGrupo(mundoId, nome, o.optInt("total"), membros, o.optString("sobre").trim())
-                        if (novo) nGrupos++
-                        val msgs = o.optJSONArray("mensagens")
-                        if (msgs != null) for (j in 0 until msgs.length()) {
-                            val mo = msgs.optJSONObject(j) ?: continue
-                            if (guardarMsgDeGrupo(mundoId, nome, mo.optString("autor"), mo.optString("texto"), "", false)) nMsgs++
-                        }
-                        Cidade.mexerGrupo(mundoId, id) { if (it.ultimaVez < 0) it.copy(ultimaVez = agoraAbsoluto(mundoId)) else it }
-                    }
-                }
-                val existentes = (celular(mundoId).conversas.keys + celular(mundoId).contatos).toList()
-                r.optJSONArray("renomear")?.let { arr ->
-                    for (i in 0 until arr.length()) {
-                        val o = arr.optJSONObject(i) ?: continue
-                        val de = existentes.firstOrNull { it.equals(o.optString("de").trim(), ignoreCase = true) } ?: continue
-                        val para = o.optString("para").trim()
-                        if (nomeDeContatoValido(para)) renomearContato(mundoId, de, para)
-                    }
-                }
-                val remover = lista(r.optJSONArray("remover")).mapNotNull { n -> existentes.firstOrNull { it.equals(n, ignoreCase = true) } }
-                    .filterNot { n -> _pessoas.value[mundoId].orEmpty().any { p -> p.nome.equals(n, ignoreCase = true) } }
-                if (remover.isNotEmpty()) {
-                    val c = celular(mundoId)
-                    _celulares.update {
-                        it + (mundoId to c.copy(
-                            conversas = c.conversas.filterKeys { k2 -> remover.none { n -> n.equals(k2, ignoreCase = true) } },
-                            naoLidas = c.naoLidas.filterKeys { k2 -> remover.none { n -> n.equals(k2, ignoreCase = true) } },
-                            contatos = c.contatos.filter { k2 -> remover.none { n -> n.equals(k2, ignoreCase = true) } },
-                        ))
-                    }
-                }
-                var nContatos = 0
-                lista(r.optJSONArray("contatos")).filter { nomeDeContatoValido(it) && !ehVoce(it) }.forEach { n ->
-                    val antes = celular(mundoId).contatos.size
-                    salvarContato(mundoId, n)
-                    if (celular(mundoId).contatos.size > antes) nContatos++
-                }
-                gravar()
-                _aviso.value = buildList {
-                    if (nGrupos > 0) add("$nGrupos grupo(s)")
-                    if (nMsgs > 0) add("$nMsgs mensagem(ns) de grupo")
-                    if (nContatos > 0) add("$nContatos contato(s)")
-                    if (remover.size + mudou > 0) add("${remover.size + mudou} conversa(s) errada(s) arrumada(s)")
-                }.let { if (it.isEmpty()) "Seu celular já estava em dia com a história" else "Celular atualizado: " + it.joinToString(", ") }
-            } finally {
-                marcarAndando(k, false)
-            }
-        }
-    }
-
-    /** Abriu o grupo: se faz tempo (no relógio do jogo) que ninguém falava, aparece o que rolou nesse meio-tempo. */
-    fun abrirGrupo(mundoId: String, grupoId: String) {
-        val g = Cidade.grupo(mundoId, grupoId) ?: return
-        val agora = agoraAbsoluto(mundoId)
-        val passou = if (g.ultimaVez < 0) Long.MAX_VALUE else agora - g.ultimaVez
-        if (passou >= 75 && (g.msgs.isEmpty() || g.msgs.last().autor.isNotBlank() || passou >= 180)) {
-            respostasDoGrupo(mundoId, grupoId, iniciativa = true, modo = if (g.msgs.isEmpty()) "chegada" else "andou")
-        }
-    }
-
-    /** O que tem dentro de um anexo do grupo (gerado na primeira vez que alguém abre). */
-    fun abrirAnexo(mundoId: String, grupoId: String, msgId: String) {
-        val g = Cidade.grupo(mundoId, grupoId) ?: return
-        val m = g.msgs.firstOrNull { it.id == msgId } ?: return
-        if (m.anexoConteudo.isNotBlank() || m.anexoNome.isBlank()) return
-        val k = "$mundoId|anexo|$msgId"
-        if (k in _cidadeAndando.value || modeloDoMural() == null) return
-        marcarAndando(k, true)
-        val pedido = buildString {
-            append("Num roleplay, ").append(m.autor).append(" mandou no grupo «").append(g.nome).append("» um anexo: ")
-            append(m.anexoTipo.ifBlank { "arquivo" }).append(" «").append(m.anexoNome).append("»")
-            if (m.texto.isNotBlank()) append(", com a mensagem «").append(m.texto).append("»")
-            append(". Escreva o que aparece quando o usuário abre, como o conteúdo real do arquivo ou da página: título, e o texto ")
-            append("principal (uma lista tem as questões; um edital tem datas e regras; um slide tem tópicos; um link mostra a página; ")
-            append("uma foto/print, o que se vê). Até 180 palavras, concreto, coerente com o mundo e com o que o grupo conversava. ")
-            append("Pode ter um detalhe útil (uma data, um nome, um prazo). Sem comentar como IA. Devolva SÓ um JSON: {\"conteudo\":\"\"}. ")
-            append("Português do Brasil.\n\nConversa do grupo:\n")
-            g.msgs.takeLast(10).forEach { append(it.autor.ifBlank { "Usuário" }).append(": ").append(it.texto).append("\n") }
-            append("\n").append(contextoDoMural(mundoId))
-        }
-        scope.launch {
-            try {
-                val c = perguntarAoMural(pedido, 700)?.optString("conteudo")?.trim().orEmpty()
-                if (c.isNotBlank()) Cidade.mexerGrupo(mundoId, grupoId) { gg -> gg.copy(msgs = gg.msgs.map { if (it.id == msgId) it.copy(anexoConteudo = c) else it }) }
-            } finally {
-                marcarAndando(k, false)
-            }
-        }
-    }
-
-    /** Encontro combinado por mensagem vai pra agenda (sem repetir). */
-    fun adicionarCompromisso(mundoId: String, texto: String) {
-        val t = texto.trim().trim('.', ' ').take(120).ifBlank { return }
-        val e = _estados.value[mundoId] ?: return
-        if (repetida(t, e.compromissos)) return
-        _estados.update { it + (mundoId to e.copy(agenda = e.compromissos + t)) }
-        _aviso.value = "Na agenda: $t"
-        gravar()
-    }
+    internal val GRUPO_NA_NARRACAO = Regex("^\\s*(?:📱|📲|💬)\\s*\\[([^\\]\\n]{2,50})\\]\\s*(?:\\*\\*)?([^*:\\n]{1,40}?)(?:\\*\\*)?\\s*:\\s*(?:\\*\\*)?\\s*(.+)$", RegexOption.MULTILINE)
 
     /** Onde cada contato estava no último minuto do relógio (pra saber quando acabou a aula, o turno…). */
-    private val ondeEstava = mutableMapOf<String, String?>()
-
-    /** Mensagens no ritmo da rotina: quem acabou de sair de um compromisso às vezes escreve. */
-    private fun iniciativaDaRotina(mundoId: String, e: Estado) {
-        if (!PrefsRepository.roleplayIniciativa.value) return
-        val cel = celular(mundoId)
-        val d = dia(e.hora)
-        val m = minutos(e.hora) ?: return
-        for (c in cel.contatos) {
-            val k = "$mundoId|$c"
-            val agora = MundoVivo.ondeEsta(mundoId, c, d, m)
-            val antes = ondeEstava[k]
-            ondeEstava[k] = agora
-            if (antes == null || agora == antes || !antes.startsWith("em ")) continue
-            if (k in _digitando.value || pertoDeVoce(mundoId, c) || cel.conversas[c].orEmpty().isEmpty()) continue
-            if (random.nextInt(100) >= 35) continue
-            val lugar = antes.removePrefix("em ").substringBefore(" até ")
-            responderPeloCelular(mundoId, c, iniciativa = true, momento = "você acabou de sair de $lugar")
-            return
-        }
-        // Grupo parado há um tempo: às vezes alguém puxa assunto.
-        // Grupo parado há um tempo (no relógio do jogo): às vezes o pessoal conversa sozinho.
-        val agoraAbs = agoraAbsoluto(mundoId)
-        val grupos = Cidade.de(mundoId).grupos.filter { it.ultimaVez >= 0 && agoraAbs - it.ultimaVez >= 120 }
-        if (grupos.isNotEmpty() && m in 7 * 60..23 * 60 && random.nextInt(100) < 6) {
-            respostasDoGrupo(mundoId, grupos[random.nextInt(grupos.size)].id, iniciativa = true)
-        }
-    }
+    internal val ondeEstava = mutableMapOf<String, String?>()
 
     // ───────────── Épocas ─────────────
 
