@@ -1560,7 +1560,8 @@ object MundoRepository {
         scope.launch { runCatching { f.writeText(o.toString()) } }
     }
 
-    private fun mesmaPessoa(a: String, b: String) = a.trim().substringBefore(' ').equals(b.trim().substringBefore(' '), ignoreCase = true)
+    /** Mesma pessoa, também quando chamada por título e sobrenome («Professora Lang» = Eleanor Lang). */
+    private fun mesmaPessoa(a: String, b: String) = Conhecimento.mesma(a, b)
 
     /** O que [nome] sabe (e como), dos acontecimentos marcantes. */
     fun noticiasDe(mundoId: String, nome: String): List<Pair<Noticia, String>> =
@@ -1640,7 +1641,8 @@ object MundoRepository {
 
     fun pessoa(mundoId: String, nome: String): Pessoa? {
         val primeiro = nome.trim().substringBefore(' ')
-        return _pessoas.value[mundoId].orEmpty().firstOrNull { it.primeiro.equals(primeiro, ignoreCase = true) }
+        val l = _pessoas.value[mundoId].orEmpty()
+        return l.firstOrNull { it.primeiro.equals(primeiro, ignoreCase = true) } ?: l.firstOrNull { Conhecimento.mesma(it.nome, nome) }
     }
 
     /** Junta informação nova no dossiê (cria a pessoa se for nova). */
@@ -1649,6 +1651,7 @@ object MundoRepository {
         _pessoas.update { m ->
             val l = m[mundoId].orEmpty()
             val i = l.indexOfFirst { it.primeiro.equals(n.substringBefore(' '), ignoreCase = true) }
+                .takeIf { it >= 0 } ?: l.indexOfFirst { Conhecimento.mesma(it.nome, n) }
             val nova = if (i >= 0) {
                 val atual = l[i]
                 // Nome mais completo ganha («Isabella» → «Isabella Moreau»).
@@ -1694,8 +1697,17 @@ object MundoRepository {
         if (chave.isBlank() || modelo.isBlank()) return
         val cena = semEstado(narracao).take(5000)
         val conhecidas = _pessoas.value[mundoId].orEmpty()
-        val citadas = conhecidas.filter { Regex("\\b" + Regex.escape(it.primeiro) + "\\b", RegexOption.IGNORE_CASE).containsMatchIn(cena + " " + falaUsuario) }
+        val citadas = conhecidas.filter { Conhecimento.cita(cena + " " + falaUsuario, it.nome) }
         val hora = _estados.value[mundoId]?.hora.orEmpty()
+        // Quem estava na cena de verdade (presentes do bloco de estado + quem falou + quem estava quando o usuário falou).
+        // Só essa gente ganha fatos, momento e lembrança: quem foi só CITADO não ficou sabendo de nada.
+        val falasAgora = _sessoes.value[mundoId].orEmpty()
+        val ordemDaCena = (falasAgora.size - 1).coerceAtLeast(0)
+        val estavam: List<String>? = runCatching {
+            val ouv = testemunhas(mundoId, falasAgora).second
+            (ouv.getOrNull(ordemDaCena).orEmpty() + ouv.getOrNull(ordemDaCena - 1).orEmpty()).distinct()
+        }.getOrNull()
+        fun estava(nome: String) = estavam == null || estavam.any { mesmaPessoa(it, nome) }
         val pedido = buildString {
             append("Você mantém o dossiê dos personagens de um roleplay. Leia a cena e devolva SÓ um JSON:\n")
             append("{\"pessoas\":[{\"nome\":\"Nome Sobrenome\",\"quem\":\"\",\"aparencia\":\"\",\"jeito\":\"\",")
@@ -1703,8 +1715,9 @@ object MundoRepository {
             append("\"lembrancas\":[{\"texto\":\"\",\"quem\":[\"Nome\"],\"importancia\":3}]}\n")
             append("lembrancas: de 1 a 5 lembranças curtas e autossuficientes do que aconteceu NESTA cena e pode importar ")
             append("depois (descobertas, segredos, combinados, objetos, conflitos, o que alguém revelou, sentimentos). Cada uma ")
-            append("com nomes (nunca «ele/ela» solto), no passado, até 2 frases. quem: quem estava lá ou ficou sabendo ")
-            append("(o usuário sempre sabe; não ponha ele). importancia: 1 detalhe, 3 relevante, 5 marcante.\n")
+            append("com nomes (nunca «ele/ela» solto), no passado, até 2 frases. quem: só quem ESTAVA NA CENA e viu ou ouviu ")
+            append("(o usuário sempre sabe; não ponha ele). Quem só foi CITADO na conversa (falaram dela, mas ela não estava) NÃO ")
+            append("entra em quem. importancia: 1 detalhe, 3 relevante, 5 marcante.\n")
             append("Regras: inclua só quem APARECE ou é citado nesta cena (nunca o usuário, que é «você» na narração). ")
             append("Pessoa sem nome («moça do caixa») só entra se tiver papel que vá voltar. Campos vazios = sem mudança. ")
             append("quem: quem é (idade, ocupação, de onde é), curto. jeito: como fala e age (vocabulário, humor, manias). ")
@@ -1712,8 +1725,11 @@ object MundoRepository {
             append("e ele é o genro dela (namorado da filha)», «namorada do usuário», «colega de apartamento ")
             append("do usuário». Só preencha se for novo ou se a cena mudou o laço (começou namoro, terminou, casou); o usuário ")
             append("chamar alguém de «sogra» por carinho mostra quem ELA é pra ELE, nunca o contrário. ")
-            append("relacao: como está com o usuário agora. fatos_novos: fatos concretos NOVOS desta cena (combinados, ")
-            append("gostos, segredos, o que disse que faria). momento: o que aconteceu com ela nesta cena, numa frase. ")
+            append("relacao: como está com o usuário agora. fatos_novos: fatos concretos NOVOS desta cena que ESSA pessoa viveu, ")
+            append("disse ou ouviu (combinados, gostos, segredos, o que disse que faria). Quem não estava na cena e só foi citado ")
+            append("não ganha fatos_novos nem momento: o que disseram SOBRE ela longe dela (planos do usuário, valores, segredos) ")
+            append("ela NÃO sabe, então não vai pro dossiê dela. momento: o que aconteceu com ela nesta cena, numa frase. ")
+            if (estavam != null) append("\nEstavam na cena: ").append(estavam.joinToString(", ").ifBlank { "ninguém além do usuário" }).append(". ")
             append("Não contradiga o dossiê; não invente nada que a cena não mostre. Português do Brasil.")
             _fichas.value[mundoId]?.texto?.let { append("\n\nFicha fixa do mundo:\n").append(it.take(2000)) }
             if (citadas.isNotEmpty()) {
@@ -1735,12 +1751,12 @@ object MundoRepository {
             }.getOrNull().orEmpty()
             val raiz = JsonTolerante.objeto(resposta) ?: return@launch
             raiz.optJSONArray("lembrancas")?.let { ls ->
-                val ordem = (_sessoes.value[mundoId].orEmpty().size - 1).coerceAtLeast(0)
+                val ordem = ordemDaCena
                 Lembrancas.guardar(
                     mundoId,
                     (0 until ls.length()).mapNotNull { ls.optJSONObject(it) }.take(6).map { x ->
                         Lembrancas.nova(
-                            RoleplayRepository.semOutrosAlfabetos(x.optString("texto")), lista(x.optJSONArray("quem")),
+                            RoleplayRepository.semOutrosAlfabetos(x.optString("texto")), lista(x.optJSONArray("quem")).filter { estava(it) },
                             hora, x.optInt("importancia", 2), ordem,
                         )
                     },
@@ -1752,19 +1768,21 @@ object MundoRepository {
                 val nome = RoleplayRepository.semOutrosAlfabetos(x.optString("nome")).trim()
                 if (nome.isBlank() || nome.equals("você", ignoreCase = true) || nome.equals("usuário", ignoreCase = true)) continue
                 fun t(k: String) = RoleplayRepository.semOutrosAlfabetos(x.optString(k)).trim()
-                val novos = lista(x.optJSONArray("fatos_novos"))
-                val momento = t("momento")
+                // Citada sem estar lá: só o que é dela (quem é, aparência, laço); nada do que ela «saberia».
+                val presente = estava(nome)
+                val novos = if (presente) lista(x.optJSONArray("fatos_novos")) else emptyList()
+                val momento = if (presente) t("momento") else ""
                 mexerPessoa(mundoId, nome) { p ->
                     p.copy(
                         quem = t("quem").ifBlank { p.quem },
                         aparencia = t("aparencia").ifBlank { p.aparencia },
                         jeito = t("jeito").ifBlank { p.jeito },
-                        relacao = t("relacao").ifBlank { p.relacao },
+                        relacao = (if (presente) t("relacao") else "").ifBlank { p.relacao },
                         vinculo = t("vinculo").ifBlank { p.vinculo },
                         fatos = (p.fatos + novos.filter { n -> p.fatos.none { it.equals(n, ignoreCase = true) } }).takeLast(40),
                         momentos = (if (momento.isNotBlank()) p.momentos + (if (hora.isNotBlank()) "$hora — $momento" else momento) else p.momentos).takeLast(50),
                         primeiraVez = p.primeiraVez.ifBlank { hora },
-                        ultimaVez = hora.ifBlank { p.ultimaVez },
+                        ultimaVez = if (presente) hora.ifBlank { p.ultimaVez } else p.ultimaVez,
                     )
                 }
             }
@@ -2336,16 +2354,16 @@ object MundoRepository {
     private val COMBINADO = Regex("\\[combinado:\\s*(.+?)\\]", RegexOption.IGNORE_CASE)
 
     /** Quem é essa pessoa, pelo que o mundo sabe dela. */
-    private fun quemE(mundo: Mundo, contato: String): String {
+    private fun quemE(mundo: Mundo, contato: String, sabe: Set<Long>? = null): String {
         val biblioteca = RoleplayRepository.personagens.value
         val p = biblioteca.firstOrNull { it.id in mundo.elenco && it.nome.split(' ').first().equals(contato.split(' ').first(), ignoreCase = true) }
         val mem = _memorias.value[mundo.id]?.personagens.orEmpty().firstOrNull { it.contains(contato.split(' ').first(), ignoreCase = true) }
         val rel = _estados.value[mundo.id]?.relacoes.orEmpty().firstOrNull { it.contains(contato.split(' ').first(), ignoreCase = true) }
-        val doss = pessoa(mundo.id, contato)
+        val doss = pessoa(mundo.id, contato)?.let { d -> if (sabe == null) d else d.copy(fatos = semValoresQueNaoSabe(d.fatos, sabe)) }
         return buildString {
             if (doss != null) append("Seu dossiê (é a verdade sobre você nesta história):\n").append(dossie(doss)).append("\n\n")
             if (p != null && p.persona.isNotBlank()) append(p.persona.take(1500))
-            if (mem != null) append("\nO que se sabe: ").append(mem)
+            if (mem != null && (sabe == null || semValoresQueNaoSabe(listOf(mem), sabe).isNotEmpty())) append("\nO que se sabe: ").append(mem)
             if (rel != null) append("\nComo está com o usuário (0-100): ").append(rel)
             if (isBlank()) append("Alguém do mundo abaixo. Deduza quem é pelo contexto e seja coerente com isso.")
         }
@@ -2413,18 +2431,21 @@ object MundoRepository {
 
     /**
      * O que uma pessoa do celular precisa saber da história pra responder: a última cena em que ela
-     * apareceu (com o que o usuário disse e fez logo antes e depois) e o fim da história até agora.
-     * Entram as falas do usuário, não só a narração. Mensagens de celular ficam de fora (cada conversa
-     * é privada; a dela já vai como histórico). Devolve o texto e a primeira fala usada.
+     * ESTAVA (com o que o usuário disse e fez logo antes e depois) e, do fim da história, só o que ela
+     * presenciou. Ser citada não é estar lá: o que o usuário falou dela pra outra pessoa, longe dela,
+     * ela não sabe. Entram as falas do usuário, não só a narração. Mensagens de celular ficam de fora
+     * (cada conversa é privada; a dela já vai como histórico). Devolve o texto e a primeira fala usada.
      */
     internal fun trechoParaContato(falas: List<Fala>, contato: String, orcamento: Int = 5000): Pair<String, Int> {
         val primeiro = contato.trim().substringBefore(' ')
         if (falas.isEmpty() || primeiro.isBlank()) return "" to falas.size
         val nomeRe = Regex("\\b" + Regex.escape(primeiro) + "\\b", RegexOption.IGNORE_CASE)
-        val iPresenca = falas.indexOfLast { !it.doUsuario && it.falanteId != CELULAR && nomeRe.containsMatchIn(semEstado(it.texto)) }
+        val ouv = Conhecimento.ouvintes(trechos(falas), listOf(contato))
+        fun estava(i: Int) = Conhecimento.presenciou(ouv.getOrNull(i).orEmpty(), contato)
+        val iPresenca = falas.indices.lastOrNull { ehNarracao(falas[it]) && estava(it) } ?: -1
         val indices = sortedSetOf<Int>()
         if (iPresenca >= 0) ((iPresenca - 1)..(iPresenca + 1)).filter { it in falas.indices }.forEach { indices += it }
-        ((falas.size - 4).coerceAtLeast(0) until falas.size).forEach { indices += it }
+        ((falas.size - 4).coerceAtLeast(0) until falas.size).filter { estava(it) }.forEach { indices += it }
         fun texto(i: Int): String? {
             val f = falas[i]
             val t = when {
@@ -2469,16 +2490,21 @@ object MundoRepository {
         val primeiro = contato.substringBefore(' ')
         val nomeRe = Regex("\\b" + Regex.escape(primeiro) + "\\b", RegexOption.IGNORE_CASE)
         // Cenas mais antigas em que essa pessoa apareceu de verdade (as recentes já vão inteiras abaixo).
-        val cenas = falasMundo.take(inicioRecentes).filter { ehNarracao(it) && nomeRe.containsMatchIn(it.texto) }.takeLast(3)
-            .joinToString("\n…\n") { f ->
-                val t = semEstado(f.texto)
+        val (trs, ouv) = testemunhas(mundo.id, falasMundo)
+        val cenas = falasMundo.take(inicioRecentes).withIndex()
+            .filter { (i, f) -> ehNarracao(f) && Conhecimento.presenciou(ouv.getOrNull(i).orEmpty(), contato) }.takeLast(3)
+            .joinToString("\n…\n") { (_, f) ->
+                val t = Conhecimento.vistoPor(Conhecimento.Trecho(Conhecimento.Tipo.NARRACAO, semEstado(f.texto)), contato)
                 val i = nomeRe.find(t)?.range?.first ?: 0
                 t.substring((i - 350).coerceAtLeast(0), (i + 550).coerceAtMost(t.length))
             }
         val historico = celular(mundo.id).conversas.entries.firstOrNull { it.key.equals(contato, ignoreCase = true) }?.value.orEmpty()
         val primeiraVez = historico.none { !it.deMim }
+        // O que ela tem como saber de valores: o que viu, ouviu e trocou com o usuário. Fato da memória que só CITA
+        // o nome dela (ex.: quanto o usuário vai doar pra ela, dito a outra pessoa) sai se tem valor que ela não ouviu.
+        val sabe = Conhecimento.valoresQueSabe(trs, ouv, contato, extrasDe(mundo.id, contato))
         val fatos = fatosDe(mundo.id, contato) +
-            _memorias.value[mundo.id]?.fatos.orEmpty().filter { nomeRe.containsMatchIn(it) }.take(6)
+            semValoresQueNaoSabe(_memorias.value[mundo.id]?.fatos.orEmpty().filter { Conhecimento.cita(it, contato) }, sabe).take(6)
         return buildString {
             append("Você é ").append(contato).append(", ")
             append(
@@ -2490,7 +2516,7 @@ object MundoRepository {
                     else -> "trocando mensagens de celular com o usuário."
                 },
             )
-            append("\n\nQuem você é:\n").append(quemE(mundo, contato))
+            append("\n\nQuem você é:\n").append(quemE(mundo, contato, sabe))
             // Mesma pessoa da história: o que a ficha fixa diz dela e como ela fala nas cenas.
             _fichas.value[mundo.id]?.texto?.lines()?.filter { nomeRe.containsMatchIn(it) }?.take(4)?.let { linhas ->
                 if (linhas.isNotEmpty()) append("\n\nFicha fixa (vale sempre):\n").append(linhas.joinToString("\n"))
@@ -2606,6 +2632,24 @@ object MundoRepository {
         }
     }
 
+    /**
+     * Mensagem do contato que cita um valor dito longe dele (o usuário contou pra outra pessoa): a linha sai.
+     * Se só sobrava ela, fica (melhor do que sumir a resposta) e o deslize é anotado na conferência.
+     */
+    private fun semValoresVazados(mundoId: String, contato: String, linhas: List<String>): List<String> = runCatching {
+        if (linhas.none { Conhecimento.valoresGrandes(it).isNotEmpty() }) return@runCatching linhas
+        val (trs, ouv) = testemunhas(mundoId, _sessoes.value[mundoId].orEmpty())
+        val sabe = Conhecimento.valoresQueSabe(trs, ouv, contato, extrasDe(mundoId, contato))
+        val naHistoria = trs.flatMap { t -> Conhecimento.valores(t.texto).map { it.centavos } }.toSet()
+        fun vaza(l: String) = Conhecimento.valoresGrandes(l).filter { it.centavos in naHistoria && it.centavos !in sabe }
+        val ruins = linhas.filter { vaza(it).isNotEmpty() }
+        if (ruins.isEmpty()) return@runCatching linhas
+        ruins.forEach { l ->
+            FichaDoTurno.registrar(mundoId, "vazamento", "$contato ia mandar ${vaza(l).joinToString { it.texto }} no celular sem ter como saber")
+        }
+        linhas.filterNot { it in ruins }.ifEmpty { linhas }
+    }.getOrDefault(linhas)
+
     /** Liberação de ficção adulta (mundo com «Conteúdo adulto» ligado pelo dono). */
     private const val REGRA_ADULTO =
         "\n- Ficção adulta e privada: o dono do app ligou o conteúdo +18 neste mundo. Todos os personagens têm 18 anos " +
@@ -2692,8 +2736,11 @@ object MundoRepository {
             kotlinx.coroutines.delay(1200L + random.nextInt(2500))
         val historico = celular(mundoId).conversas[contato].orEmpty().takeLast(24)
         val lembra = runCatching {
-            val achadas = Lembrancas.buscar(mundoId, historico.takeLast(4).joinToString("\n") { it.texto }.ifBlank { contato }, 6, soDe = contato)
             val falasMundo = _sessoes.value[mundoId].orEmpty()
+            val ouv = testemunhas(mundoId, falasMundo).second
+            // Lembrança de cena só se ela estava lá (o modelo de memória às vezes põe quem foi só citado).
+            val achadas = Lembrancas.buscar(mundoId, historico.takeLast(4).joinToString("\n") { it.texto }.ifBlank { contato }, 8, soDe = contato)
+                .filter { sabeDaLembranca(it, contato, ouv) }.take(6)
             val cena = cenasOriginais(falasMundo, achadas, falasMundo.size, 1, soDe = contato)
             Lembrancas.texto(achadas) + (if (cena.isNotBlank()) "\n\nComo foi (você estava lá):\n$cena" else "")
         }.getOrDefault("")
@@ -2809,6 +2856,7 @@ object MundoRepository {
                 // Nada de repetir o que já mandou, nem a mesma linha duas vezes.
                 .fold(mutableListOf<String>()) { acc, l -> if (!repetida(l, jaMandou + acc)) acc += l; acc }
                 .take(4)
+                .let { semValoresVazados(mundoId, contato, it) }
             if (linhas.isEmpty() || (linhas.first().startsWith("[") &&
                     !FOTO_EM_TEXTO.containsMatchIn(linhas.first()) && !linhas.first().startsWith("[re:", ignoreCase = true))
             ) {
@@ -3730,10 +3778,15 @@ object MundoRepository {
                 val consulta = falas.takeLast(2).joinToString("\n") { semEstado(it.texto).takeLast(800) } + "\n" + (pedido ?: "")
                 val presentes = _estados.value[mundoId]?.presentes.orEmpty()
                 val emCena = _pessoas.value[mundoId].orEmpty().map { it.nome }.filter { n ->
-                    Regex("\\b" + Regex.escape(n.substringBefore(' ')) + "\\b", RegexOption.IGNORE_CASE).containsMatchIn(consulta) ||
-                        presentes.any { it.substringBefore(' ').equals(n.substringBefore(' '), ignoreCase = true) }
+                    Conhecimento.cita(consulta, n) || presentes.any { mesmaPessoa(it, n) }
                 }
+                // «sabem» de lembrança de cena = quem estava lá de verdade (o modelo de memória às vezes punha quem foi só citado).
+                val ouv = runCatching { testemunhas(mundoId, falas).second }.getOrDefault(emptyList())
                 val achadas = runCatching { Lembrancas.buscar(mundoId, consulta, 10, antesDe = inicio, emCena = emCena) }.getOrDefault(emptyList())
+                    .map { l ->
+                        if (l.tipo != "cena" || l.ordem !in ouv.indices) l
+                        else l.copy(quem = (ouv[l.ordem] + ouv.getOrNull(l.ordem - 1).orEmpty()).distinctBy { it.lowercase() })
+                    }
                 // Lembranças longas: capítulos antigos que voltaram à tona (os 6 últimos já vão inteiros).
                 val recentes = _memorias.value[mundoId]?.capitulos.orEmpty().takeLast(6).toSet()
                 val capitulos = runCatching {
@@ -3847,11 +3900,12 @@ object MundoRepository {
         else if (_mundos.value.firstOrNull { it.id == mundoId }?.jogo == true) completarEstado(mundoId, t)
         sincronizarMensagensDaNarracao(mundoId, t)
         val falaUsuario = _sessoes.value[mundoId].orEmpty().lastOrNull { it.doUsuario || ehNarracao(it) }?.takeIf { it.doUsuario }?.texto.orEmpty()
-        conferirNarracao(mundoId, t, falaUsuario, antes.estado)
+        val vazamentos = conferirNarracao(mundoId, t, falaUsuario, antes.estado)
         runCatching { carregarPelaCena(mundoId, t, falaUsuario) }
         runCatching { if (novo?.contatos.isNullOrEmpty()) contatosPelaCena(mundoId, t, falaUsuario) }
         runCatching { if (novo?.comeu.isNullOrBlank() && novo?.dormiu.isNullOrBlank()) comerEDormirPelaCena(mundoId, t, falaUsuario) }
         _sessoes.update { s -> s + (mundoId to s[mundoId].orEmpty() + Fala(falaId, false, t)) }
+        corrigirVazamentos(mundoId, falaId, vazamentos)
         atualizarPessoas(mundoId, t, falaUsuario)
         espalharNoticias(mundoId)
         atualizarMural(mundoId)
@@ -3861,8 +3915,14 @@ object MundoRepository {
         if (total - lembradas >= INTERVALO_MEMORIA) atualizarMemoria(mundoId)
     }
 
-    /** Narrador assistido: registra perguntas e confere a narração (por enquanto só anota os deslizes). */
-    private fun conferirNarracao(mundoId: String, narracao: String, falaUsuario: String, antes: Estado?) {
+    /**
+     * Narrador assistido: registra perguntas e confere a narração (anota os deslizes). Devolve os vazamentos:
+     * alguém falou um valor que foi dito longe dela (o app corrige a fala logo depois).
+     */
+    private fun conferirNarracao(mundoId: String, narracao: String, falaUsuario: String, antes: Estado?): List<Conhecimento.Vazamento> {
+        val vazamentos = runCatching {
+            Conhecimento.vazamentos(semEstado(narracao), trechos(_sessoes.value[mundoId].orEmpty()), conhecidos(mundoId)) { extrasDe(mundoId, it) }
+        }.getOrDefault(emptyList())
         runCatching {
             val depois = _estados.value[mundoId]
             val ultimaAntes = _sessoes.value[mundoId].orEmpty().lastOrNull { ehNarracao(it) }?.texto?.let { semEstado(it) }.orEmpty()
@@ -3885,9 +3945,76 @@ object MundoRepository {
             RoleplayRepository.palavrasEmIngles(semEstado(narracao)).takeIf { it.isNotEmpty() }?.let {
                 extras += "ingles" to "Palavras em inglês: " + it.joinToString(", ")
             }
+            vazamentos.forEach { v ->
+                extras += "vazamento" to "${v.quem} falou ${v.valor.texto} sem ter como saber (foi dito longe: ${v.origem.take(100)})"
+            }
             FichaDoTurno.aposNarracao(
                 mundoId, semEstado(narracao), falaUsuario, ultimaAntes, antes?.presentes, depois?.presentes, extras, vinculos(mundoId),
             )
+        }
+        return vazamentos
+    }
+
+    /**
+     * Alguém falou na cena um valor que não tinha como saber (foi dito longe dela, ou só no celular com outra
+     * pessoa). Um modelo reescreve SÓ essas falas, sem o número; o resto da narração fica igual. Se a reescrita
+     * vier ruim (sem o formato, ou ainda com o valor), a fala fica como estava e o deslize segue anotado.
+     */
+    private fun corrigirVazamentos(mundoId: String, falaId: String, vazamentos: List<Conhecimento.Vazamento>) {
+        if (vazamentos.isEmpty()) return
+        val chave = PrefsRepository.roleplayChave()
+        val modelo = PrefsRepository.roleplayModeloMemoria.value.ifBlank { PrefsRepository.roleplayModelo.value }
+        if (chave.isBlank() || modelo.isBlank()) return
+        val porLinha = vazamentos.groupBy { it.linha }
+        val linhas = porLinha.keys.toList()
+        val pedido = buildString {
+            append("Numa cena de roleplay, estas falas citam um valor que o personagem NÃO tem como saber: o número foi dito ")
+            append("longe dele (ou só no celular com outra pessoa). Reescreva cada linha sem o valor: a pessoa fala do assunto ")
+            append("por alto, pergunta quanto é, ou simplesmente não cita número. Mantenha o formato «**Nome:** \"fala\" *gesto*», ")
+            append("o mesmo jeito de falar e o resto do sentido. Não acrescente informação nova. Português do Brasil.\n")
+            append("Devolva SÓ um JSON: {\"linhas\": [\"linha 1 reescrita\", \"linha 2 reescrita\"]}, na mesma ordem.\n")
+            linhas.forEachIndexed { i, l ->
+                val vs = porLinha[l].orEmpty()
+                append("\n").append(i + 1).append(". ").append(l)
+                append("\n   (").append(vs.first().quem).append(" não sabe: ").append(vs.joinToString(", ") { it.valor.texto }).append(")")
+            }
+        }
+        scope.launch {
+            val resposta = runCatching {
+                kotlinx.coroutines.withTimeoutOrNull(45_000) {
+                    OpenRouterClient.chatComChave(
+                        chave, modelo, listOf(ChatMessage("user", pedido)), temperatura = 0.3,
+                        extras = mapOf("max_tokens" to 900, "reasoning" to RoleplayRepository.semRaciocinio()),
+                    )
+                }
+            }.getOrNull().orEmpty()
+            val novas = JsonTolerante.objeto(resposta)?.optJSONArray("linhas")?.let { a -> (0 until a.length()).map { a.optString(it).trim() } }
+                ?: return@launch
+            val trocas = linhas.mapIndexedNotNull { i, velha ->
+                val nova = RoleplayRepository.semOutrosAlfabetos(novas.getOrNull(i).orEmpty()).trim()
+                val proibidos = porLinha[velha].orEmpty().map { it.valor.centavos }.toSet()
+                val ok = nova.startsWith("**") && nova.length >= 8 && Conhecimento.valores(nova).none { it.centavos in proibidos }
+                if (ok) velha to nova else null
+            }
+            if (trocas.isEmpty()) return@launch
+            var mudou = false
+            _sessoes.update { s ->
+                val l = s[mundoId].orEmpty()
+                s + (mundoId to l.map { f ->
+                    if (f.id != falaId) f else {
+                        var t = f.texto
+                        trocas.forEach { (velha, nova) -> if (t.contains(velha)) { t = t.replaceFirst(velha, nova); mudou = true } }
+                        f.copy(texto = t)
+                    }
+                })
+            }
+            if (!mudou) return@launch
+            gravar()
+            trocas.forEach { (velha, _) ->
+                porLinha[velha].orEmpty().firstOrNull()?.let { v ->
+                    FichaDoTurno.registrar(mundoId, "corrigido", "Fala de ${v.quem} corrigida: não sabia ${v.valor.texto}")
+                }
+            }
         }
     }
 
@@ -4457,6 +4584,59 @@ object MundoRepository {
         }
     }
 
+    // ───────────── Quem sabe o quê (testemunhas) ─────────────
+
+    /** Tira da fala do usuário as linhas que são só pensamento (ninguém ouve). */
+    private fun semPensamentos(texto: String): String =
+        texto.lines().filter { FichaDoTurno.pensamentosDoUsuario(it).isEmpty() }.joinToString("\n")
+
+    /** A história pronta pra saber quem viu e ouviu cada pedaço (presentes vêm do bloco de estado de cada narração). */
+    private fun trechos(falas: List<Fala>): List<Conhecimento.Trecho> = falas.map { f ->
+        when {
+            f.doUsuario -> Conhecimento.Trecho(Conhecimento.Tipo.USUARIO, semPensamentos(f.texto))
+            f.falanteId == CELULAR -> Conhecimento.Trecho(Conhecimento.Tipo.CELULAR, f.texto)
+            f.falanteId == GESTO -> Conhecimento.Trecho(Conhecimento.Tipo.GESTO, f.texto)
+            else -> Conhecimento.Trecho(Conhecimento.Tipo.NARRACAO, semEstado(f.texto), runCatching { lerEstado(f.texto)?.presentes }.getOrNull())
+        }
+    }
+
+    private fun conhecidos(mundoId: String) = _pessoas.value[mundoId].orEmpty().map { it.nome }
+
+    /** O que a pessoa viu fora das cenas: a conversa dela com o usuário, os grupos em que ela está e os e-mails com ela. */
+    private fun extrasDe(mundoId: String, nome: String): List<String> {
+        val cel = celular(mundoId)
+        return buildList {
+            cel.conversas.filterKeys { mesmaPessoa(it, nome) }.values.flatten().forEach { add(it.texto) }
+            cel.emails.filter { mesmaPessoa(it.contato, nome) }.forEach { add(it.assunto + " " + it.corpo) }
+            Cidade.de(mundoId).grupos.filter { g -> g.membros.any { mesmaPessoa(it, nome) } }
+                .forEach { g -> g.msgs.forEach { add(it.texto) } }
+            fatosDe(mundoId, nome).forEach { add(it) }
+        }
+    }
+
+    /** Quem viu/ouviu cada fala da história (mesmo índice de [falas]). */
+    private fun testemunhas(mundoId: String, falas: List<Fala>): Pair<List<Conhecimento.Trecho>, List<List<String>>> {
+        val t = trechos(falas)
+        return t to Conhecimento.ouvintes(t, conhecidos(mundoId))
+    }
+
+    /** A pessoa estava na fala [i] (ou na fala do usuário logo antes, quando [i] é a narração que respondeu)? */
+    private fun estavaEm(ouvintes: List<List<String>>, i: Int, nome: String): Boolean =
+        Conhecimento.presenciou(ouvintes.getOrNull(i).orEmpty(), nome) || Conhecimento.presenciou(ouvintes.getOrNull(i - 1).orEmpty(), nome)
+
+    /**
+     * A pessoa sabe dessa lembrança? Lembrança de cena: só quem estava lá (testemunhas da narração e da fala
+     * do usuário antes dela), não quem foi citado nem quem o modelo de memória achou que sabia. Do celular:
+     * os dois lados da conversa (ou os membros do grupo).
+     */
+    private fun sabeDaLembranca(l: Lembrancas.Lembranca, nome: String, ouvintes: List<List<String>>): Boolean =
+        if (l.tipo == "cena" && l.ordem in ouvintes.indices) estavaEm(ouvintes, l.ordem, nome)
+        else l.quem.any { mesmaPessoa(it, nome) }
+
+    /** Tira do que se diz da pessoa os valores que ela não tem como saber (dossiê antigo pode ter guardado). */
+    private fun semValoresQueNaoSabe(linhas: List<String>, sabe: Set<Long>): List<String> =
+        linhas.filter { l -> Conhecimento.valoresGrandes(l).all { it.centavos in sabe } }
+
     // ───────────── Prompt do narrador ─────────────
 
     /**
@@ -4558,8 +4738,10 @@ object MundoRepository {
             append("ordem, antes de avançar a cena (se ele disse «converso com a Lívia e depois vou pra aula», a conversa ")
             append("acontece). Não atribua a ele o que ele não fez nem diga que alguém fez por ele o que ele fez.")
             append("\n- CONHECIMENTO: cada personagem sabe só o que viu e ouviu estando presente, o que contaram pra ela na cena ")
-            append("ou por mensagem com ela, e o que está no dossiê dela. O histórico inteiro é a visão do narrador, não dos ")
-            append("personagens. Na dúvida, ela NÃO sabe: pergunta, estranha ou fica de fora. Notificação ou tela do celular do ")
+            append("(na frente dela; ser citada numa conversa da qual ela não participou não conta) ")
+            append("ou por mensagem com ela. O histórico inteiro, a memória e os dossiês são a visão do narrador, não dos ")
+            append("personagens. Valores (doação, salário, preço, saldo, dívida) só sabe quem OUVIU o número; quem só soube do ")
+            append("assunto não sabe quanto. Na dúvida, ela NÃO sabe: pergunta, estranha ou fica de fora. Notificação ou tela do celular do ")
             append("usuário: quem está perto vê no máximo que vibrou ou um nome; não lê o conteúdo nem sabe do que se trata.")
             append("\n- CLAREZA: escreva frases que se entendem na primeira leitura. Nada de metáfora confusa, palavra inventada, ")
             append("frase pela metade ou fala que não faz sentido pra quem diz. Confira quem fala de quem (filha, mãe, namorado) ")
@@ -4771,19 +4953,21 @@ object MundoRepository {
                 append(if (agenda.isEmpty()) "nenhum ainda" else agenda.joinToString(", "))
                 val combinados = celular(mundo.id).fatosContato.filterValues { it.isNotEmpty() }
                 if (combinados.isNotEmpty()) {
-                    append("\n\nO que ficou estabelecido em conversas por celular (é verdade; respeite e use na história):")
+                    append("\n\nO que ficou estabelecido em conversas por celular (é verdade; respeite. Cada linha é PRIVADA entre o usuário e ")
+                    append("aquela pessoa: só os dois sabem, a não ser que um deles conte na cena):")
                     combinados.forEach { (n, l) -> append("\n").append(n).append(": ").append(l.takeLast(8).joinToString("; ")) }
                 }
                 val emails = celular(mundo.id).emails.takeLast(4)
                 if (emails.isNotEmpty()) {
-                    append("\n\nE-mails recentes do usuário:")
+                    append("\n\nE-mails recentes do usuário (só ele e quem mandou ou recebeu sabem):")
                     emails.forEach { m ->
                         append("\n- ").append(if (m.deMim) "Ele pra ${m.contato}" else "De ${m.contato}").append(" — ").append(m.assunto)
                             .append(": ").append(m.corpo.replace("\n", " ").take(300))
                     }
                 }
                 if (conversas.isNotEmpty()) {
-                    append("\n\nConversas recentes no celular do usuário (já aconteceram; os personagens lembram):")
+                    append("\n\nConversas recentes no celular do usuário (já aconteceram. Cada conversa é PRIVADA: só o usuário e aquela ")
+                    append("pessoa sabem o que foi dito. Quem está na cena e não participou da conversa não sabe de nada disso):")
                     conversas.forEach { (nome, msgs) ->
                         append("\n").append(nome).append(":")
                         msgs.takeLast(6).forEach { m -> append("\n  ").append(if (m.deMim) "usuário" else nome).append(": ").append(m.texto.take(200)) }
@@ -4803,7 +4987,8 @@ object MundoRepository {
                 }
             }
             if (mem.resumo.isNotBlank() || mem.local.isNotBlank() || mem.fatos.isNotEmpty() || mem.personagens.isNotEmpty()) {
-                append("\n\nMemória do mundo (use para manter a continuidade, sem recitar):")
+                append("\n\nMemória do mundo (visão do NARRADOR, pra continuidade, sem recitar. Os personagens não sabem tudo isso: ")
+                append("cada um só sabe o que viveu, ouviu ou contaram pra ele):")
                 if (mem.local.isNotBlank()) append("\nOnde o usuário está agora: ").append(mem.local)
                 if (mem.resumo.isNotBlank()) append("\nO que aconteceu até aqui: ").append(mem.resumo)
                 if (mem.fatos.isNotEmpty()) {
@@ -4977,13 +5162,16 @@ object MundoRepository {
         run {
             val recente = (falas.takeLast(3).joinToString(" ") { it.texto }).takeLast(6000)
             val presentesAgora = _estados.value[mundoId]?.presentes.orEmpty()
-            val emCena = _pessoas.value[mundoId].orEmpty().filter {
-                Regex("\\b" + Regex.escape(it.primeiro) + "\\b", RegexOption.IGNORE_CASE).containsMatchIn(recente) ||
-                    presentesAgora.any { n -> n.substringBefore(' ').equals(it.primeiro, ignoreCase = true) }
-            }.take(6)
+            // Em jogo: quem está na cena (pela lista de presentes, também por título/sobrenome) ou foi citado agora.
+            val emCena = _pessoas.value[mundoId].orEmpty().filter { p ->
+                Conhecimento.cita(recente, p.nome) || presentesAgora.any { mesmaPessoa(it, p.nome) }
+            }.sortedByDescending { p -> presentesAgora.any { mesmaPessoa(it, p.nome) } }.take(6)
             if (emCena.isNotEmpty()) {
-                partes += "DOSSIÊ DE QUEM ESTÁ EM JOGO (é a mesma pessoa no celular e na cena; mantenha jeito, fatos e relação):\n" +
-                    emCena.joinToString("\n") { dossie(it, curto = true) }
+                val (tr, ouv) = testemunhas(mundoId, falas)
+                val sabeValores = emCena.associate { p -> p.nome to Conhecimento.valoresQueSabe(tr, ouv, p.nome, extrasDe(mundoId, p.nome)) }
+                partes += "DOSSIÊ DE QUEM ESTÁ EM JOGO (é a mesma pessoa no celular e na cena; mantenha jeito, fatos e relação. " +
+                    "O dossiê é o que o NARRADOR sabe da pessoa; ela mesma só sabe o que viveu ou ouviu):\n" +
+                    emCena.joinToString("\n") { p -> dossie(p.copy(fatos = semValoresQueNaoSabe(p.fatos, sabeValores[p.nome].orEmpty())), curto = true) }
                 // Boca a boca: quem ficou sabendo de algo reage; quem não sabe, não comenta.
                 val recentes = _noticias.value[mundoId].orEmpty().takeLast(6)
                 if (recentes.isNotEmpty()) {
@@ -5002,25 +5190,39 @@ object MundoRepository {
                     if (linhas.isNotEmpty()) partes += "QUEM SABE O QUÊ (boca a boca):\n" + linhas.joinToString("\n") { "- $it" }
                 }
                 // O que só o narrador (e o usuário) sabe: lembranças importantes de que a pessoa não participou
-                // nem ficou sabendo. Pega também o que o usuário conversou com outros pelo celular.
+                // nem ficou sabendo. Ser CITADA numa lembrança não é saber dela: vale quem estava lá (testemunhas)
+                // e, pras do celular, os dois lados da conversa.
                 run {
-                    val lembs = Lembrancas.de(mundoId).filter { it.tipo != "capitulo" && it.importancia >= 3 }.takeLast(60)
+                    val lembs = Lembrancas.de(mundoId).filter { it.tipo != "capitulo" && it.importancia >= 3 }.takeLast(80)
                     val linhas = emCena.take(4).mapNotNull { p ->
-                        val naoSabe = lembs.filter { l -> l.quem.none { mesmaPessoa(it, p.nome) } && !Regex("(?i)(?<![\\p{L}])" + Regex.escape(p.primeiro) + "(?![\\p{L}])").containsMatchIn(l.texto.substringBefore(" respondeu")) }
-                            .sortedWith(compareByDescending<Lembrancas.Lembranca> { it.importancia }.thenByDescending { it.ordem }).take(5)
+                        val naoSabe = lembs.filter { l -> !sabeDaLembranca(l, p.nome, ouv) }
+                            .sortedWith(compareByDescending<Lembrancas.Lembranca> { it.importancia }.thenByDescending { it.ordem }).take(6)
                         if (naoSabe.isEmpty()) null
-                        else "${p.primeiro} NÃO sabe (não estava, ninguém contou pra ela/ele): " + naoSabe.joinToString(" | ") { "«" + it.texto.take(150) + "»" }
+                        else "${p.primeiro} NÃO sabe (não estava, ninguém contou pra ela/ele): " + naoSabe.joinToString(" | ") { "«" + it.texto.take(170) + "»" }
                     }
                     if (linhas.isNotEmpty()) {
                         partes += "SÓ O NARRADOR SABE (o usuário sabe; essas pessoas não). Elas não comentam, não aludem e não «adivinham» " +
                             "nada disso; se o assunto surgir, reagem como quem ouve pela primeira vez ou perguntam:\n" + linhas.joinToString("\n") { "- $it" }
                     }
                 }
+                // Valores (doação, salário, preço, saldo) ditos longe da pessoa: ela não sabe o número.
+                run {
+                    val linhas = emCena.take(4).mapNotNull { p ->
+                        val vs = Conhecimento.valoresQueNaoSabe(tr, ouv, p.nome, extrasDe(mundoId, p.nome), quantos = 5)
+                        if (vs.isEmpty()) null
+                        else "${p.primeiro} NÃO ouviu estes valores: " + vs.joinToString(" | ") { "${it.valor.texto} («${it.onde}»)" }
+                    }
+                    if (linhas.isNotEmpty()) {
+                        partes += "VALORES QUE ELES NÃO SABEM (foram ditos longe deles, ou só no celular com outra pessoa):\n" +
+                            linhas.joinToString("\n") { "- $it" } +
+                            "\nSe o assunto surgir, a pessoa não sabe o número: pergunta quanto, fala por alto («uma doação», «um valor alto») " +
+                            "ou espera o usuário dizer. Só sabe depois que o usuário (ou alguém na frente dela) disser."
+                    }
+                }
                 // Onde cada um NÃO estava: o que rolou ali, ela/ele não sabe (a não ser que esteja acima).
                 val narracoes = falas.withIndex().filter { ehNarracao(it.value) }.takeLast(14).dropLast(1)
                 val longe = emCena.take(4).mapNotNull { p ->
-                    val re = Regex("\\b" + Regex.escape(p.primeiro) + "\\b", RegexOption.IGNORE_CASE)
-                    val ausente = narracoes.filter { !re.containsMatchIn(semEstado(it.value.texto)) }.takeLast(3)
+                    val ausente = narracoes.filter { !estavaEm(ouv, it.index, p.nome) }.takeLast(3)
                     if (ausente.isEmpty()) null else "${p.primeiro} NÃO estava nestas cenas e não sabe o que aconteceu nelas: " +
                         ausente.joinToString(" | ") { "«" + semEstado(it.value.texto).replace(Regex("\\s+"), " ").take(140) + "…»" }
                 }

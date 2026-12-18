@@ -1528,7 +1528,7 @@ private fun ConferenciaNarrador(id: String) {
         val recentes = d.conferencia.filter { d.turno - it.turno < 30 }
         Text(
             if (recentes.isEmpty()) "Nos últimos 30 turnos o app não pegou nenhum deslize."
-            else "${recentes.size} deslize${if (recentes.size == 1) "" else "s"} nos últimos 30 turnos. Por enquanto o app só anota.",
+            else "${recentes.size} deslize${if (recentes.size == 1) "" else "s"} nos últimos 30 turnos. Quando alguém fala um valor que não tinha como saber, o app corrige a fala sozinho.",
             color = OrbitTokens.textMidN,
             fontSize = 13.sp,
             lineHeight = 18.sp,
