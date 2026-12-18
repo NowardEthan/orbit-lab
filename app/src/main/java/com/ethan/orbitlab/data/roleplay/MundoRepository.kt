@@ -3431,6 +3431,14 @@ object MundoRepository {
         if (horaAntes != null) Corpo.passar(mundoId, minutosEntreHoras(horaAntes, horaDepois), agora)?.let { _aviso.value = it }
         if (novo.comeu.isNotBlank()) Corpo.comeu(mundoId, novo.comeu)
         if (novo.dormiu.isNotBlank()) Corpo.dormiu(mundoId, novo.dormiu)
+        else if (horaAntes != null) {
+            // Pulou 5 h ou mais atravessando a madrugada (ou em casa): ele dormiu, mesmo sem o narrador marcar.
+            val pulo = minutosEntreHoras(horaAntes, horaDepois)
+            val de = minutos(horaAntes) ?: -1
+            val ate = minutos(horaDepois) ?: -1
+            val noite = (de >= 20 * 60 || de in 0 until 5 * 60) && ate in 4 * 60..13 * 60
+            if (pulo >= 5 * 60 && (noite || ehMoradia(novo.local.ifBlank { _estados.value[mundoId]?.local.orEmpty() }))) Corpo.dormiu(mundoId, "${pulo / 60}h")
+        }
         if (novo.ferimentos.isNotEmpty()) Corpo.ferimentos(mundoId, novo.ferimentos, agora)
         if (novo.compras.isNotEmpty()) {
             val cobrancas = novo.compras.mapNotNull { item ->
@@ -4065,9 +4073,41 @@ object MundoRepository {
         return true
     }
 
-    private fun aplicarEstado(mundoId: String, novo: Estado) {
+    /** Nome do dia sem acento, pra achar «terca», «sabado» escritos de qualquer jeito. */
+    private val DIA_NA_AGENDA = Regex("(?i)\\b(domingo|segunda|ter[cç]a|quarta|quinta|sexta|s[aá]bado)(-feira)?\\b,?\\s*")
+
+    /**
+     * O narrador às vezes escreve «amanhã» ou põe o dia de hoje num compromisso de amanhã. Aqui «hoje/amanhã/depois
+     * de amanhã» viram o dia da semana certo, e um compromisso NOVO marcado pra hoje numa hora que já passou vai pra amanhã.
+     */
+    private fun arrumarAgenda(novo: Estado, anterior: Estado?): Estado {
+        val lista = novo.agenda ?: return novo
+        val hora = novo.hora.ifBlank { anterior?.hora.orEmpty() }
+        val hoje = dia(hora) ?: return novo
+        val agora = minutos(hora)
+        val antigos = anterior?.compromissos.orEmpty()
+        fun comDia(c: String, d: Int) = DIAS[d % 7] + " " + DIA_NA_AGENDA.replace(c, "").trim()
+        val arrumada = lista.map { bruto ->
+            var c = bruto.trim()
+            val t = semAcento(c.lowercase())
+            c = when {
+                Regex("depois de amanha").containsMatchIn(t) -> comDia(c.replace(Regex("(?i)depois de amanh[ãa],?\\s*"), ""), hoje + 2)
+                Regex("\\bamanha\\b").containsMatchIn(t) -> comDia(c.replace(Regex("(?i)\\bamanh[ãa]\\b,?\\s*"), ""), hoje + 1)
+                Regex("\\b(hoje|hj)\\b").containsMatchIn(t) -> comDia(c.replace(Regex("(?i)\\b(hoje|hj)\\b,?\\s*"), ""), hoje)
+                else -> c
+            }
+            val m = minutos(c)
+            val d = dia(c)
+            val novoMesmo = !repetida(c, antigos)
+            if (novoMesmo && agora != null && m != null && (d == null || d == hoje) && m < agora - 30) comDia(c, hoje + 1) else c
+        }
+        return if (arrumada == lista) novo else novo.copy(agenda = arrumada)
+    }
+
+    private fun aplicarEstado(mundoId: String, novoBruto: Estado) {
         run {
             val anterior = _estados.value[mundoId]
+            val novo = arrumarAgenda(novoBruto, anterior)
             val junto = novo.sobre(anterior ?: Estado())
             _estados.update { it + (mundoId to sincronizarDinheiro(mundoId, novo, atualizarBaterias(mundoId, junto))) }
             atualizarVida(mundoId, novo, junto, anterior)
@@ -4464,7 +4504,8 @@ object MundoRepository {
                 append("assim: Atributo — dado+modificador=total — resultado (ex.: Carisma — 12+2=14 — dá certo com um custo). ")
                 append("Os atributos são Carisma, Físico, Foco e Esperteza; use o que a ação pede.")
                 append("\n- Relógio e agenda: quando um compromisso com hora for marcado (aula, encontro, trabalho, ")
-                append("festa), ponha em «agenda» com dia e hora. Tire quando for cumprido, cancelado ou perdido. Se ")
+                dia(estado.hora)?.let { d -> append("[hoje é ").append(DIAS[d]).append(", amanhã é ").append(DIAS[(d + 1) % 7]).append("] ") }
+                append("festa), ponha em «agenda» com o DIA DA SEMANA em que vai acontecer (nunca «amanhã») e a hora. Tire quando for cumprido, cancelado ou perdido. Se ")
                 append("a hora de um compromisso passar sem o usuário ir, isso tem consequência: alguém cobra, manda ")
                 append("mensagem, fica chateado, ele perde algo. O tempo anda de verdade.")
                 append("\n- Vida (slice of life): o usuário pode trabalhar, estudar, ganhar e gastar dinheiro, ")
