@@ -170,6 +170,16 @@ import com.ethan.orbitlab.data.roleplay.PapoRegras
 import com.ethan.orbitlab.data.roleplay.Lojas
 import com.ethan.orbitlab.ui.theme.OrbitTokens
 import com.ethan.orbitlab.ui.theme.orbitPressable
+import com.ethan.orbitlab.data.roleplay.abrirMural
+import com.ethan.orbitlab.data.roleplay.atualizarMural
+import com.ethan.orbitlab.data.roleplay.comentarNoMural
+import com.ethan.orbitlab.data.roleplay.curtirPost
+import com.ethan.orbitlab.data.roleplay.gerarFotoDoPost
+import com.ethan.orbitlab.data.roleplay.marcarMuralVisto
+import com.ethan.orbitlab.data.roleplay.perfilMural
+import com.ethan.orbitlab.data.roleplay.postarNoMural
+import com.ethan.orbitlab.data.roleplay.seguirNoMural
+import com.ethan.orbitlab.data.roleplay.usuarioDono
 
 /** Telas do celular do jogo. */
 private sealed interface TelaCel {
