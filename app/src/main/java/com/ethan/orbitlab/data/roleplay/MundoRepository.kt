@@ -367,6 +367,10 @@ object MundoRepository {
         val fatosContato: Map<String, List<String>> = emptyMap(),
         /** Foto de perfil gerada de cada pessoa (nome → arquivo). Serve de rosto de referência. */
         val retratos: Map<String, String> = emptyMap(),
+        /** Conversas (pessoa ou id de grupo) fixadas no topo do Papo. */
+        val fixadas: List<String> = emptyList(),
+        /** Conversas silenciadas: sem aviso na tela e contador cinza. */
+        val silenciadas: List<String> = emptyList(),
     ) {
         /** Soma só o que é dinheiro: limite de cartão não é saldo. */
         val saldoTotal: Long get() = contas.filterNot { ehLimite(it.nome) }.sumOf { it.centavos }
@@ -625,6 +629,8 @@ object MundoRepository {
                     contatos = o.optJSONArray("contatos")?.let { arr -> (0 until arr.length()).map { arr.getString(it) } }
                         ?: conv.keys().asSequence().toList(),
                     retratos = (o.optJSONObject("retratos") ?: JSONObject()).let { r -> r.keys().asSequence().associateWith { r.optString(it) } },
+                    fixadas = lista(o.optJSONArray("fixadas")),
+                    silenciadas = lista(o.optJSONArray("silenciadas")),
                     fatosContato = (o.optJSONObject("fatosContato") ?: JSONObject()).let { fc ->
                         fc.keys().asSequence().associateWith { n ->
                             val arr = fc.getJSONArray(n)
@@ -844,6 +850,7 @@ object MundoRepository {
                                 )
                                 .put("contatos", JSONArray().apply { c.contatos.forEach { put(it) } })
                                 .put("retratos", JSONObject().apply { c.retratos.forEach { (n, a) -> put(n, a) } })
+                                .put("fixadas", JSONArray(c.fixadas)).put("silenciadas", JSONArray(c.silenciadas))
                                 .put(
                                     "fatosContato",
                                     JSONObject().apply {
@@ -1272,6 +1279,22 @@ object MundoRepository {
         gravar()
         usuarioMexeu(mundoId, contato)
         responderPeloCelular(mundoId, contato)
+    }
+
+    /** Fixa ou desafixa uma conversa (nome da pessoa ou id do grupo) no topo do Papo. */
+    fun alternarFixada(mundoId: String, chave: String) {
+        val c = celular(mundoId)
+        val ja = c.fixadas.any { it.equals(chave, ignoreCase = true) }
+        _celulares.update { it + (mundoId to c.copy(fixadas = if (ja) c.fixadas.filterNot { f -> f.equals(chave, ignoreCase = true) } else (c.fixadas + chave).takeLast(5))) }
+        gravar()
+    }
+
+    /** Silencia ou volta o som de uma conversa: silenciada não aparece no aviso da cena. */
+    fun alternarSilenciada(mundoId: String, chave: String) {
+        val c = celular(mundoId)
+        val ja = c.silenciadas.any { it.equals(chave, ignoreCase = true) }
+        _celulares.update { it + (mundoId to c.copy(silenciadas = if (ja) c.silenciadas.filterNot { f -> f.equals(chave, ignoreCase = true) } else c.silenciadas + chave)) }
+        gravar()
     }
 
     /** Último envio ou toque no teclado do usuário em cada conversa (mundo|contato → ms). */
@@ -2317,6 +2340,7 @@ object MundoRepository {
         passarDiasDaVida(mundoId, e.hora, nova, n)
         if (Vida.estaNoTrabalho(Vida.de(mundoId), e2.local, dia(nova), minutos(nova))) Vida.marcarTrabalho(mundoId, null)
         entregarCartas(mundoId)
+        entregarRespostas(mundoId)
         entregarPedidos(mundoId)
         Corpo.passar(mundoId, n, agoraAbsoluto(mundoId))?.let { _aviso.value = it }
         // Agenda: avisa uma vez quando falta pouco.
@@ -2560,6 +2584,7 @@ object MundoRepository {
         }
         if (anterior != null) passarDiasDaVida(mundoId, anterior.hora, horaFinal)
         entregarCartas(mundoId)
+        entregarRespostas(mundoId)
         atualizarCorpo(mundoId, novo, anterior?.hora, horaFinal, mundo?.epocaReal != Epoca.ATUAL && mundo?.epocaReal != Epoca.FUTURO)
         if (mundo?.temCelular != false) novo.grupos.forEach { entrarEmGrupo(mundoId, it) }
         val horas = Regex("(\\d+(?:[.,]\\d+)?)\\s*h").find(novo.expediente.lowercase())?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull()

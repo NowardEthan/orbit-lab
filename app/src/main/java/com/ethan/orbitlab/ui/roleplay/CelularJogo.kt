@@ -115,6 +115,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -167,6 +169,11 @@ import androidx.compose.ui.unit.sp
 import com.ethan.orbitlab.data.roleplay.MundoRepository
 import com.ethan.orbitlab.data.roleplay.Cidade
 import com.ethan.orbitlab.data.roleplay.PapoRegras
+import com.ethan.orbitlab.data.roleplay.MundoVivo
+import com.ethan.orbitlab.data.roleplay.esperarResposta
+import com.ethan.orbitlab.data.roleplay.horaDaResposta
+import com.ethan.orbitlab.data.roleplay.respostaAguardando
+import com.ethan.orbitlab.data.roleplay.presencaDe
 import com.ethan.orbitlab.data.roleplay.Lojas
 import com.ethan.orbitlab.ui.theme.OrbitTokens
 import com.ethan.orbitlab.ui.theme.orbitPressable
@@ -814,6 +821,7 @@ private fun TopoApp(titulo: String, onVoltar: () -> Unit, sub: String? = null, a
 
 // ───────────── Mensagens ─────────────
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun AppMensagens(
     mundoId: String,
@@ -865,6 +873,28 @@ private fun AppMensagens(
         )
     }
     // Mais recente primeiro (minuto do jogo da última mensagem); conversas antigas, sem registro, pelo tamanho.
+    fun fixada(chave: String) = celular.fixadas.any { it.equals(chave, ignoreCase = true) }
+    fun silenciada(chave: String) = celular.silenciadas.any { it.equals(chave, ignoreCase = true) }
+    var opcoesDe by remember { mutableStateOf<String?>(null) }
+    opcoesDe?.let { chave ->
+        val nomeMostrado = grupos.firstOrNull { it.id == chave }?.nome ?: chave
+        AlertDialog(
+            onDismissRequest = { opcoesDe = null },
+            containerColor = OrbitTokens.graphiteRaised,
+            title = { Text(nomeMostrado, color = OrbitTokens.textHiN, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            text = {
+                Column {
+                    ItemMenuMsg(Icons.Rounded.PushPin, if (fixada(chave)) "Desafixar" else "Fixar no topo", {
+                        MundoRepository.alternarFixada(mundoId, chave); opcoesDe = null
+                    })
+                    ItemMenuMsg(Icons.Rounded.NotificationsOff, if (silenciada(chave)) "Ativar avisos" else "Silenciar", {
+                        MundoRepository.alternarSilenciada(mundoId, chave); opcoesDe = null
+                    })
+                }
+            },
+            confirmButton = { TextButton(onClick = { opcoesDe = null }) { Text("Fechar", color = OrbitTokens.textMidN) } },
+        )
+    }
     fun recenteContato(n: String): Long = celular.conversas[n]?.lastOrNull()?.quando ?: -1
     fun recenteGrupo(g: Cidade.Grupo): Long = maxOf(g.ultimaVez, g.msgs.lastOrNull()?.quando ?: -1)
     val ordem = todos
@@ -941,13 +971,13 @@ private fun AppMensagens(
                     }
                 }
                 items(gruposVisiveis, key = { "g" + it.id }) { g ->
-                    LinhaGrupo(g, "$mundoId|grupo|${g.id}" in andando) { onGrupo(g.id) }
+                    LinhaGrupo(g, "$mundoId|grupo|${g.id}" in andando, onLongClick = { opcoesDe = g.id }) { onGrupo(g.id) }
                 }
             } else {
             // «Todas»: grupos e pessoas na mesma lista, quem falou por último em cima.
             val misturada: List<Any> = PapoRegras.ordenar(
-                gruposVisiveis.map { PapoRegras.Linha<Any>(it, it.naoLidas, recenteGrupo(it), it.msgs.size) } +
-                    ordem.map { PapoRegras.Linha<Any>(it, naoLidas(it), recenteContato(it), celular.conversas[it]?.size ?: 0) },
+                gruposVisiveis.map { PapoRegras.Linha<Any>(it, it.naoLidas, recenteGrupo(it), it.msgs.size, fixada(it.id)) } +
+                    ordem.map { PapoRegras.Linha<Any>(it, naoLidas(it), recenteContato(it), celular.conversas[it]?.size ?: 0, fixada(it)) },
             )
             if (ordem.isEmpty() && gruposVisiveis.isEmpty()) {
                 item {
@@ -965,7 +995,7 @@ private fun AppMensagens(
             }
             items(misturada, key = { if (it is Cidade.Grupo) "tg" + it.id else "c" + it }) { item ->
                 if (item is Cidade.Grupo) {
-                    LinhaGrupo(item, "$mundoId|grupo|${item.id}" in andando) { onGrupo(item.id) }
+                    LinhaGrupo(item, "$mundoId|grupo|${item.id}" in andando, onLongClick = { opcoesDe = item.id }) { onGrupo(item.id) }
                     return@items
                 }
                 val nome = item as String
@@ -976,7 +1006,7 @@ private fun AppMensagens(
                     Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
-                        .orbitPressable(onClick = { abrir(nome) })
+                        .combinedClickable(onClick = { abrir(nome) }, onLongClick = { opcoesDe = nome })
                         .padding(vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -1030,10 +1060,19 @@ private fun AppMensagens(
                                     modifier = Modifier.weight(1f),
                                 )
                             }
+                            if (silenciada(nome)) {
+                                Spacer(Modifier.width(6.dp))
+                                Icon(Icons.Rounded.NotificationsOff, contentDescription = "Silenciada", tint = OrbitTokens.textLowN, modifier = Modifier.size(15.dp))
+                            }
+                            if (fixada(nome) && nl == 0) {
+                                Spacer(Modifier.width(6.dp))
+                                Icon(Icons.Rounded.PushPin, contentDescription = "Fixada", tint = OrbitTokens.textLowN, modifier = Modifier.size(15.dp))
+                            }
                             if (nl > 0) {
                                 Spacer(Modifier.width(8.dp))
                                 Box(
-                                    Modifier.height(22.dp).widthIn(min = 22.dp).clip(CircleShape).background(VerdeMsg).padding(horizontal = 6.dp),
+                                    Modifier.height(22.dp).widthIn(min = 22.dp).clip(CircleShape)
+                                        .background(if (silenciada(nome)) OrbitTokens.textLowN else VerdeMsg).padding(horizontal = 6.dp),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(if (nl > 99) "99+" else "$nl", color = Color(0xFF0C1A12), fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -1086,6 +1125,12 @@ private fun AppConversa(
     val sessoes by MundoRepository.sessoes.collectAsState()
     val falasMundo = sessoes[mundoId].orEmpty()
     val perto = remember(falasMundo.size, contato) { MundoRepository.pertoDeVoce(mundoId, contato) }
+    val vivo by MundoVivo.dados.collectAsState()
+    val estadosJogo by MundoRepository.estados.collectAsState()
+    val horaJogo = estadosJogo[mundoId]?.hora.orEmpty()
+    val presenca = remember(horaJogo, vivo, contato) { MundoRepository.presencaDe(mundoId, contato) }
+    val aguardando = remember(horaJogo, vivo, contato) { MundoRepository.respostaAguardando(mundoId, contato) }
+    val gerandoCena by MundoRepository.gerando.collectAsState()
     // Último gesto dela na cena (depois da última narração), pra ver a reação ali do lado.
     val gesto = remember(falasMundo.size, contato) {
         falasMundo.takeLastWhile { it.falanteId == MundoRepository.GESTO || it.falanteId == MundoRepository.CELULAR }
@@ -1109,8 +1154,9 @@ private fun AppConversa(
     }
     val inicioDasNovas = if (novasAoAbrir > 0) (msgs.size - novasAoAbrir).coerceAtLeast(0) else -1
     LaunchedEffect(msgs.size) { MundoRepository.marcarLidas(mundoId, contato) }
-    LaunchedEffect(msgs.size, escrevendo, motivoSemResposta) {
-        val total = msgs.size + (if (escrevendo) 1 else 0) + (if (motivoSemResposta != null) 1 else 0)
+    LaunchedEffect(msgs.size, escrevendo, motivoSemResposta, aguardando) {
+        val total = msgs.size + (if (escrevendo) 1 else 0) + (if (motivoSemResposta != null) 1 else 0) +
+            (if (aguardando != null && !escrevendo) 1 else 0)
         if (total > 0) lista.animateScrollToItem(total - 1)
     }
     Column(Modifier.fillMaxSize().fundoPapo()) {
@@ -1130,6 +1176,8 @@ private fun AppConversa(
                         when {
                             escrevendo -> "digitando…"
                             perto -> "aqui do seu lado · conversa discreta"
+                            presenca.tipo == MundoVivo.Presenca.Tipo.DORMINDO -> "provavelmente dormindo"
+                            presenca.tipo == MundoVivo.Presenca.Tipo.OCUPADA -> "ocupado agora · ${presenca.rotulo}"
                             else -> msgs.lastOrNull { !it.deMim }?.hora?.let { horaCurtaOuVazia(it) }?.takeIf { it.isNotBlank() }
                                 ?.let { "visto por último às $it" } ?: "toque pra ver o perfil"
                         },
@@ -1204,6 +1252,33 @@ private fun AppConversa(
                             .background(Color(0xFF24262B))
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                     ) { PontosEscrevendo() }
+                }
+            }
+            if (aguardando != null && !escrevendo) {
+                item(key = "aguardando") {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(OrbitTokens.graphiteSurf)
+                            .padding(start = 12.dp, top = 6.dp, bottom = 6.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "${aguardando.motivo}. Deve responder por volta das ${MundoRepository.horaDaResposta(aguardando)}.",
+                            color = OrbitTokens.textMidN,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        androidx.compose.material3.TextButton(
+                            onClick = { MundoRepository.esperarResposta(mundoId, contato) },
+                            enabled = gerandoCena == null,
+                        ) {
+                            Text("Esperar", color = Perola, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
                 }
             }
             if (motivoSemResposta != null) {
@@ -4128,11 +4203,14 @@ private fun AvatarGrupo(nome: String, tamanho: Int) {
 }
 
 /** Linha de grupo nas listas do Papo. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun LinhaGrupo(g: Cidade.Grupo, digitando: Boolean, onClick: () -> Unit) {
+private fun LinhaGrupo(g: Cidade.Grupo, digitando: Boolean, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
     val ultima = g.msgs.lastOrNull()
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).orbitPressable(onClick = onClick).padding(vertical = 10.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
+            .then(if (onLongClick != null) Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick) else Modifier.orbitPressable(onClick = onClick))
+            .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AvatarGrupo(g.nome, 54)

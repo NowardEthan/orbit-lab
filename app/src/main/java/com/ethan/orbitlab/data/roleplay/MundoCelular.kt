@@ -431,6 +431,11 @@ internal fun MundoRepository.contextoDoContato(mundo: Mundo, contato: String, em
             },
         )
         append("\n\nQuem você é:\n").append(quemE(mundo, contato, sabe))
+        if (mundo.temCelular && !email) {
+            append("\n\nSeu jeito de digitar (mantenha sempre, é o que te diferencia dos outros contatos): ")
+            append(PapoRegras.jeitoDeDigitar(contato))
+            append(" Se o jeito de falar na ficha disser outra coisa, a ficha vale.")
+        }
         // Mesma pessoa da história: o que a ficha fixa diz dela e como ela fala nas cenas.
         _fichas.value[mundo.id]?.texto?.lines()?.filter { nomeRe.containsMatchIn(it) }?.take(4)?.let { linhas ->
             if (linhas.isNotEmpty()) append("\n\nFicha fixa (vale sempre):\n").append(linhas.joinToString("\n"))
@@ -616,6 +621,23 @@ internal fun MundoRepository.responderPeloCelular(
         MundoVivo.enviarCarta(mundoId, contato, agoraAbsoluto(mundoId), atraso)
         _aviso.value = "Carta enviada pra $contato. A resposta leva uns dias."
         return
+    }
+    // Presença: ocupada (aula, trabalho) ou dormindo, a pessoa só responde quando sair dali, no relógio do jogo.
+    if (!iniciativa && !deNovoAgora && furou == null && !pertoDeVoce(mundoId, contato)) {
+        val hora = _estados.value[mundoId]?.hora.orEmpty()
+        val agora = agoraAbsoluto(mundoId)
+        val pendente = MundoVivo.respostaPendente(mundoId, contato)
+        if (pendente != null && pendente.chegaEm > agora) return
+        val min = minutos(hora)
+        val p = MundoVivo.presenca(mundoId, contato, dia(hora), min)
+        val atraso = if (min == null) 0 else MundoVivo.atrasoDaResposta(p, min, random.nextInt(100))
+        if (atraso >= 5) {
+            val chega = agora + atraso
+            val nome = contato.substringBefore(' ')
+            MundoVivo.agendarResposta(mundoId, contato, chega, "$nome: ${p.rotulo}")
+            return
+        }
+        MundoVivo.cancelarResposta(mundoId, contato)
     }
     // Uma resposta por vez: se já está respondendo, só anota que tem mensagem nova.
     val ocupado = synchronized(respondendoAgora) {
@@ -894,3 +916,30 @@ internal fun MundoRepository.ganharXp(mundoId: String, teste: String) {
 }
 
 internal fun MundoRepository.semAcento(x: String) = java.text.Normalizer.normalize(x, java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}"), "")
+
+// ───────────── Presença e respostas que demoram ─────────────
+
+/** Como o contato está agora pro celular (pela rotina e pela hora do jogo). */
+fun MundoRepository.presencaDe(mundoId: String, contato: String): MundoVivo.Presenca {
+    val hora = _estados.value[mundoId]?.hora.orEmpty()
+    return MundoVivo.presenca(mundoId, contato, dia(hora), minutos(hora))
+}
+
+/** Resposta que ainda vai chegar (a pessoa está ocupada ou dormindo), ou null. */
+fun MundoRepository.respostaAguardando(mundoId: String, contato: String): MundoVivo.Resposta? =
+    MundoVivo.respostaPendente(mundoId, contato)?.takeIf { it.chegaEm > agoraAbsoluto(mundoId) }
+
+/** «07:40»: a hora do jogo em que a resposta chega. */
+fun MundoRepository.horaDaResposta(r: MundoVivo.Resposta): String =
+    "%02d:%02d".format((r.chegaEm % 1440 / 60).toInt(), (r.chegaEm % 60).toInt())
+
+/** Deixa o tempo passar na história até a resposta chegar (vira uma narração curta). */
+fun MundoRepository.esperarResposta(mundoId: String, contato: String) {
+    val r = MundoVivo.respostaPendente(mundoId, contato) ?: return
+    passarTempo(mundoId, "até umas ${horaDaResposta(r)}, esperando a resposta de ${contato.substringBefore(' ')} no celular")
+}
+
+/** Respostas atrasadas cuja hora chegou no relógio do jogo: a pessoa responde agora. */
+internal fun MundoRepository.entregarRespostas(mundoId: String) {
+    MundoVivo.respostasQueChegaram(mundoId, agoraAbsoluto(mundoId)).forEach { responderPeloCelular(mundoId, it, deNovoAgora = true) }
+}

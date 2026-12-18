@@ -23,6 +23,14 @@ object MundoVivo {
 
     data class Carta(val contato: String, val chegaEm: Long)
 
+    /** Resposta de celular que vai demorar: a pessoa está ocupada ou dormindo e só responde em [chegaEm]. */
+    data class Resposta(val contato: String, val chegaEm: Long, val motivo: String)
+
+    /** Como a pessoa está agora pro celular: livre, ocupada (até [ate]) ou dormindo (até [ate]). [ate] em minutos do dia. */
+    data class Presenca(val tipo: Tipo, val rotulo: String, val ate: Int? = null) {
+        enum class Tipo { LIVRE, OCUPADA, DORMINDO }
+    }
+
     data class Dados(
         val rotinas: Map<String, List<Bloco>> = emptyMap(),
         /** Data da história: dia e mês no dia [diaBase] da Vida. null = a história ainda não disse. */
@@ -34,6 +42,7 @@ object MundoVivo {
         val clima: String = "",
         val climaDoDia: Int = 0,
         val cartas: List<Carta> = emptyList(),
+        val respostas: List<Resposta> = emptyList(),
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -251,6 +260,72 @@ object MundoVivo {
         return chegaram.map { it.contato }
     }
 
+    // ───────────── Presença no celular ─────────────
+
+    private val LUGAR_OCUPADO = Regex(
+        "(?i)aula|escola|col[eé]gio|faculdade|universidade|campus|trabalho|escrit[oó]rio|expediente|reuni[aã]o|plant[aã]o|" +
+            "turno|hospital|cl[ií]nica|academia|treino|igreja|culto|missa|prova|ensaio|obra|f[aá]brica|loja|consult[oó]rio",
+    )
+
+    /**
+     * Onde a pessoa está pela rotina diz se ela pega o celular agora. Sem rotina conhecida, só a madrugada conta
+     * (de 0h às 6h59 ela está dormindo).
+     */
+    fun presenca(mundoId: String, nome: String, diaSemana: Int?, minuto: Int?): Presenca {
+        if (minuto == null) return Presenca(Presenca.Tipo.LIVRE, "")
+        val blocos = de(mundoId).rotinas.entries.firstOrNull { primeiro(it.key) == primeiro(nome) }?.value.orEmpty()
+        val b = blocos.firstOrNull { b ->
+            (diaSemana == null || diaSemana in b.dias) &&
+                if (b.fim > b.inicio) minuto in b.inicio until b.fim else minuto >= b.inicio || minuto < b.fim
+        }
+        return presencaPelaRotina(b, minuto)
+    }
+
+    /** Parte pura de [presenca] (testável). */
+    fun presencaPelaRotina(b: Bloco?, minuto: Int): Presenca = when {
+        b != null && LUGAR_OCUPADO.containsMatchIn(b.lugar) -> Presenca(Presenca.Tipo.OCUPADA, "${b.lugar} até ${hm(b.fim)}", b.fim)
+        b != null -> Presenca(Presenca.Tipo.LIVRE, b.lugar)
+        minuto < 7 * 60 -> Presenca(Presenca.Tipo.DORMINDO, "dormindo", 7 * 60)
+        else -> Presenca(Presenca.Tipo.LIVRE, "")
+    }
+
+    /**
+     * Quantos minutos de jogo até a pessoa responder (0 = agora). Ocupada: às vezes responde escondido (1 em 4),
+     * senão quando o bloco acaba, mais um pouco. Dormindo: quando acorda, entre 7h e 8h30. [sorte] de 0 a 99.
+     */
+    fun atrasoDaResposta(p: Presenca, minuto: Int, sorte: Int): Int {
+        val ate = p.ate ?: return 0
+        return when (p.tipo) {
+            Presenca.Tipo.LIVRE -> 0
+            Presenca.Tipo.OCUPADA -> if (sorte < 25) 0 else ((ate - minuto + 1440) % 1440) + sorte % 12
+            Presenca.Tipo.DORMINDO -> ((ate - minuto + 1440) % 1440) + (sorte * 90 / 100)
+        }
+    }
+
+    /** Agenda a resposta; se já tem uma a caminho, fica a que chega antes. */
+    fun agendarResposta(mundoId: String, contato: String, chegaEm: Long, motivo: String) {
+        mexer(mundoId) { d ->
+            val ja = d.respostas.firstOrNull { primeiro(it.contato) == primeiro(contato) }
+            if (ja != null && ja.chegaEm <= chegaEm) d
+            else d.copy(respostas = d.respostas.filterNot { primeiro(it.contato) == primeiro(contato) } + Resposta(contato, chegaEm, motivo))
+        }
+    }
+
+    fun respostaPendente(mundoId: String, contato: String): Resposta? =
+        de(mundoId).respostas.firstOrNull { primeiro(it.contato) == primeiro(contato) }
+
+    fun cancelarResposta(mundoId: String, contato: String) {
+        if (respostaPendente(mundoId, contato) == null) return
+        mexer(mundoId) { d -> d.copy(respostas = d.respostas.filterNot { primeiro(it.contato) == primeiro(contato) }) }
+    }
+
+    fun respostasQueChegaram(mundoId: String, agoraAbs: Long): List<String> {
+        val chegaram = de(mundoId).respostas.filter { it.chegaEm <= agoraAbs }
+        if (chegaram.isEmpty()) return emptyList()
+        mexer(mundoId) { x -> x.copy(respostas = x.respostas - chegaram.toSet()) }
+        return chegaram.map { it.contato }
+    }
+
     // ───────────── Pro narrador ─────────────
 
     fun paraNarrador(mundoId: String, diaVida: Int, diaSemana: Int?, minuto: Int?, presentes: List<String>?, conhecidos: List<String>, atual: Boolean): String {
@@ -311,7 +386,8 @@ object MundoVivo {
                             .put("dataDia", d.dataDia ?: -1).put("dataMes", d.dataMes ?: -1).put("diaBase", d.diaBase)
                             .put("aniversarios", JSONObject(d.aniversarios as Map<*, *>))
                             .put("clima", d.clima).put("climaDoDia", d.climaDoDia)
-                            .put("cartas", JSONArray(d.cartas.map { JSONObject().put("contato", it.contato).put("chegaEm", it.chegaEm) })),
+                            .put("cartas", JSONArray(d.cartas.map { JSONObject().put("contato", it.contato).put("chegaEm", it.chegaEm) }))
+                            .put("respostas", JSONArray(d.respostas.map { JSONObject().put("contato", it.contato).put("chegaEm", it.chegaEm).put("motivo", it.motivo) })),
                     )
                 }
                 f.writeText(raiz.toString())
@@ -340,6 +416,9 @@ object MundoVivo {
             clima = o.optString("clima"),
             climaDoDia = o.optInt("climaDoDia"),
             cartas = cs?.let { a -> (0 until a.length()).map { a.getJSONObject(it).let { c -> Carta(c.optString("contato"), c.optLong("chegaEm")) } } }.orEmpty(),
+            respostas = o.optJSONArray("respostas")?.let { a ->
+                (0 until a.length()).map { a.getJSONObject(it).let { c -> Resposta(c.optString("contato"), c.optLong("chegaEm"), c.optString("motivo")) } }
+            }.orEmpty(),
         )
     }
 }

@@ -102,6 +102,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
@@ -738,7 +740,9 @@ internal fun SessaoMundo(
             // Quem acabou de mandar: a conversa cujo número de não lidas subiu agora.
             val quem = celular.naoLidas.entries.firstOrNull { (k, v) -> v > (porContatoAntes[k] ?: 0) }?.key
             val msg = quem?.let { celular.conversas[it]?.lastOrNull() }
+            val silenciada = quem != null && celular.silenciadas.any { it.equals(quem, ignoreCase = true) }
             notificacao = when {
+                silenciada -> null
                 quem != null && msg != null -> quem to (if (msg.texto.startsWith("📷")) "📷 Mandou uma foto" else msg.texto)
                 email != null -> ("E-mail · " + email.contato) to email.assunto
                 else -> null
@@ -747,8 +751,10 @@ internal fun SessaoMundo(
         naoLidasAntes = agora
         porContatoAntes = celular.naoLidas
     }
-    LaunchedEffect(notificacao) {
-        if (notificacao != null) {
+    // Responder pelo aviso: enquanto você escreve, o aviso não some.
+    var respostaRapida by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(notificacao, respostaRapida) {
+        if (notificacao != null && respostaRapida == null) {
             kotlinx.coroutines.delay(4200)
             notificacao = null
         }
@@ -985,10 +991,32 @@ internal fun SessaoMundo(
                 exit = androidx.compose.animation.slideOutVertically { -it } + androidx.compose.animation.fadeOut(),
             ) {
                 val n = notificacao
-                BannerJogo(Icons.Rounded.PhoneAndroid, n?.second.orEmpty(), n?.first) {
-                    val quem = n?.first.orEmpty()
-                    celularAberto = if (quem.startsWith("E-mail")) "" else quem
-                    notificacao = null
+                val quem = n?.first.orEmpty()
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    BannerJogo(
+                        Icons.Rounded.PhoneAndroid, n?.second.orEmpty(), n?.first,
+                        acao = if (quem.isNotBlank() && !quem.startsWith("E-mail") && respostaRapida == null && mundo?.temCelular != false) {
+                            { respostaRapida = "" }
+                        } else null,
+                    ) {
+                        celularAberto = if (quem.startsWith("E-mail")) "" else quem
+                        notificacao = null
+                        respostaRapida = null
+                    }
+                    val rr = respostaRapida
+                    if (rr != null) {
+                        RespostaRapida(
+                            texto = rr,
+                            para = quem.substringBefore(' '),
+                            onTexto = { respostaRapida = it; MundoRepository.usuarioMexeu(id, quem) },
+                            onEnviar = {
+                                MundoRepository.conversarPeloCelular(id, quem, rr)
+                                respostaRapida = null
+                                notificacao = null
+                            },
+                            onFechar = { respostaRapida = null; notificacao = null },
+                        )
+                    }
                 }
             }
         }
@@ -2234,7 +2262,13 @@ private fun BotaoPassarTempo(onEscolher: (String) -> Unit) {
 
 /** Faixa que desce do topo: conquista, aviso, notificação do celular. */
 @Composable
-private fun BannerJogo(icone: androidx.compose.ui.graphics.vector.ImageVector, texto: String, titulo: String?, onClick: () -> Unit) {
+private fun BannerJogo(
+    icone: androidx.compose.ui.graphics.vector.ImageVector,
+    texto: String,
+    titulo: String?,
+    acao: (() -> Unit)? = null,
+    onClick: () -> Unit,
+) {
     val forma = RoundedCornerShape(18.dp)
     Row(
         Modifier
@@ -2252,6 +2286,60 @@ private fun BannerJogo(icone: androidx.compose.ui.graphics.vector.ImageVector, t
         Column(Modifier.weight(1f)) {
             if (titulo != null) Text(titulo, color = OrbitTokens.textHiN, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
             Text(texto, color = if (titulo != null) OrbitTokens.textMidN else OrbitTokens.textHiN, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        if (acao != null) {
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "Responder",
+                color = OrbitTokens.textHiN,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(99.dp))
+                    .background(OrbitTokens.graphiteSurf)
+                    .orbitPressable(onClick = acao)
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+            )
+        }
+    }
+}
+
+/** Campo de resposta rápida debaixo do aviso de mensagem: responde sem abrir o celular. */
+@Composable
+private fun RespostaRapida(texto: String, para: String, onTexto: (String) -> Unit, onEnviar: () -> Unit, onFechar: () -> Unit) {
+    val forma = RoundedCornerShape(18.dp)
+    val foco = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { foco.requestFocus() } }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(forma)
+            .background(OrbitTokens.graphiteRaised)
+            .border(1.dp, OrbitTokens.graphiteHair, forma)
+            .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.weight(1f)) {
+            if (texto.isEmpty()) Text("Responder $para…", color = OrbitTokens.textLowN, fontSize = 14.sp)
+            androidx.compose.foundation.text.BasicTextField(
+                value = texto,
+                onValueChange = onTexto,
+                textStyle = androidx.compose.ui.text.TextStyle(color = OrbitTokens.textHiN, fontSize = 14.sp),
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(Perola),
+                maxLines = 3,
+                modifier = Modifier.fillMaxWidth().focusRequester(foco),
+            )
+        }
+        IconButton(onClick = onFechar) {
+            Icon(Icons.Rounded.Close, contentDescription = "Fechar", tint = OrbitTokens.textMidN, modifier = Modifier.size(18.dp))
+        }
+        IconButton(onClick = { if (texto.isNotBlank()) onEnviar() }, enabled = texto.isNotBlank()) {
+            Icon(
+                Icons.AutoMirrored.Rounded.Send,
+                contentDescription = "Enviar",
+                tint = if (texto.isNotBlank()) Perola else OrbitTokens.textLowN,
+                modifier = Modifier.size(20.dp),
+            )
         }
     }
 }
