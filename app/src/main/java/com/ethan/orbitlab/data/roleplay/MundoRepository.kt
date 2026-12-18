@@ -2505,6 +2505,17 @@ object MundoRepository {
                 falasNaCena.forEach { append("\n- ").append(it) }
             }
             if (cenas.isNotBlank()) append("\n\nCenas da história em que você apareceu (aconteceram assim; não contradiga):\n").append(cenas)
+            val gruposJuntos = Cidade.de(mundo.id).grupos.filter { g -> g.membros.any { it.substringBefore(' ').equals(primeiro, ignoreCase = true) } }
+            if (!email && mundo.temCelular && gruposJuntos.isNotEmpty()) {
+                append("\n\nGRUPOS em que você e o usuário estão (o que foi dito LÁ, na frente de todo mundo):")
+                gruposJuntos.take(3).forEach { g ->
+                    append("\n- «").append(g.nome).append("»: ")
+                    append(g.msgs.takeLast(5).joinToString(" / ") { (it.autor.ifBlank { "usuário" }) + ": " + it.texto.take(90) })
+                }
+                append("\nESTA conversa é PRIVADA, só você e o usuário. Não responda aqui o que foi dito no grupo como se estivesse ")
+                append("no grupo (nada de falar com a turma, marcar outras pessoas ou continuar o papo coletivo). Se quiser comentar ")
+                append("algo do grupo, fale como conversa particular («vi o que você mandou no grupo…»).")
+            }
             if (lembra.isNotBlank()) {
                 append("\n\nO que você lembra e tem a ver com esta conversa (você viveu ou ficou sabendo; o resto você NÃO sabe):\n")
                 append(lembra)
@@ -4036,6 +4047,15 @@ object MundoRepository {
             if (nome.startsWith("[")) return@forEach
             msgDeGrupo(mundoId, nome, texto)?.let { (g, autor, tx) ->
                 guardarMsgDeGrupo(mundoId, g, autor, tx, hora, naoLida = true)
+                return@forEach
+            }
+            // «O grupo da turma não para: 📱 **Jin-Su:** …» — a pessoa é do grupo e a cena fala do grupo: é mensagem do grupo.
+            run {
+                val antes = narracao.substring(0, m.range.first).takeLast(260).lowercase()
+                if (!Regex("grupo").containsMatchIn(antes)) return@run
+                val g = Cidade.de(mundoId).grupos.filter { gg -> gg.membros.any { it.substringBefore(' ').equals(nome.substringBefore(' '), ignoreCase = true) } }
+                    .maxByOrNull { gg -> if (antes.contains(gg.nome.lowercase().take(10))) Long.MAX_VALUE else gg.ultimaVez } ?: return@run
+                guardarMsgDeGrupo(mundoId, g.nome, nome, texto, hora, naoLida = true)
                 return@forEach
             }
             val minha = nome.lowercase() in setOf("você", "voce", "eu", "usuário", "usuario")
