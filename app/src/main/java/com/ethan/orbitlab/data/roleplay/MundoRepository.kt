@@ -1316,6 +1316,20 @@ object MundoRepository {
         mexerNaConversa(mundoId, contato) { l -> l.map { if (it.deMim && !it.vista) it.copy(vista = true) else it } }
     }
 
+    private val CITACAO_VAZADA = Regex("(?i)^\\s*[(\\[]\\s*(respondendo|em resposta|re:|citando|replying)[^)\\]]*[)\\]]\\s*")
+    private val RUBRICA = Regex("(?<!\\*)\\*(?!\\*)([^*\\n]{1,40}?)(?<!\\*)\\*(?!\\*)")
+
+    /**
+     * O que o modelo escreve na mensagem às vezes não é mensagem: o contexto da citação («(respondendo à mensagem
+     * sua: …)») e rubricas de cena («*pausa*», «*ri*»). Ninguém digita isso no celular: sai.
+     */
+    internal fun limparTextoDeMensagem(t: String): String {
+        var x = t.trim()
+        repeat(2) { x = CITACAO_VAZADA.replace(x, "") }
+        x = RUBRICA.replace(x, " ")
+        return x.replace(Regex("[ \\t]{2,}"), " ").replace(Regex("\\s+([,.!?…])"), "$1").trim()
+    }
+
     /** Como a mensagem aparece pro modelo: com a citação e a reação, se houver. */
     private fun msgParaModelo(m: MsgCel, fotos: List<Foto> = emptyList()): String = buildString {
         if (m.citacao.isNotBlank()) {
@@ -2581,7 +2595,8 @@ object MundoRepository {
             } else {
                 append("\n- Como gente escreve no celular: curto, natural, no seu jeito de falar. De 1 a 3 mensagens, ")
                 append("uma por linha. Gírias e abreviações se forem do seu jeito; emoji só se combinar com você.")
-                append("\n- Nada de narração, aspas, ações entre asteriscos ou seu nome antes da mensagem.")
+                append("\n- Nada de narração, aspas, ações entre asteriscos (nem *pausa*, *ri*) ou seu nome antes da mensagem. ")
+                append("O «(respondendo à mensagem…)» na conversa é só o app mostrando a citação: nunca escreva isso.")
                 append("\n- Se estiver ocupado(a), sem vontade, ou se for algo que você deixaria no vácuo, responda só [visualizou].")
                 append("\n- Se o usuário mandou um Pix (💸) ou uma foto (📷), reaja de forma natural.")
                 append("\n- Se fizer sentido mandar uma foto, escreva numa linha só: [foto: o que aparece nela].")
@@ -2804,7 +2819,7 @@ object MundoRepository {
                 gravar()
             }
             val jaMandou = celular(mundoId).conversas[contato].orEmpty().filter { !it.deMim }.takeLast(12).map { it.texto }
-            val linhas = todas.map { gestoRe.replace(COMBINADO.replace(LEMBRAR.replace(it, ""), ""), "").trim() }
+            val linhas = todas.map { limparTextoDeMensagem(gestoRe.replace(COMBINADO.replace(LEMBRAR.replace(it, ""), ""), "")) }
                 .filter { it.isNotBlank() && !reacao.matches(it) }
                 // Nada de repetir o que já mandou, nem a mesma linha duas vezes.
                 .fold(mutableListOf<String>()) { acc, l -> if (!repetida(l, jaMandou + acc)) acc += l; acc }
@@ -6225,7 +6240,7 @@ object MundoRepository {
                     val h = x.optString("hora").trim().takeIf { modo == "andou" && Regex("^\\d{1,2}:\\d{2}$").matches(it) }
                         ?.let { if (dia != null) "$dia, $it" else it } ?: _estados.value[mundoId]?.hora.orEmpty()
                     if (modo == "resposta" && i > 0) kotlinx.coroutines.delay((900L + tx.length * 30L).coerceAtMost(4000))
-                    Cidade.adicionarMsg(mundoId, grupoId, autor, tx, h, naoLida = true, anexoTipo = anTipo, anexoNome = anNome)
+                    Cidade.adicionarMsg(mundoId, grupoId, autor, limparTextoDeMensagem(tx), h, naoLida = true, anexoTipo = anTipo, anexoNome = anNome)
                     ditas += "$autor: $tx" + if (anNome.isNotBlank()) " [$anNome]" else ""
                 }
                 raiz.optString("combinado").trim().takeIf { it.length > 4 }?.let { adicionarCompromisso(mundoId, it) }
