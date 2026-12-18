@@ -98,6 +98,13 @@ jobs:
             > keystore.properties
           echo "Keystore de release pronta ($(wc -c < orbit-lab-release.keystore) bytes)."
 
+      - name: Testes do roleplay
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testLabDebugUnitTest --no-daemon --tests 'com.ethan.orbitlab.data.roleplay.*' \
+            -PlabVersionCode=${{ inputs.version_code }} \
+            -PlabVersionName=${{ inputs.version_name }}
+
       - name: Build APK labRelease
         env:
           UPDATE_MANIFEST_REPO: ${{ inputs.release_channel == 'debug' && 'NowardEthan/orbit-lab-debug-releases' || 'NowardEthan/orbit-lab-releases' }}

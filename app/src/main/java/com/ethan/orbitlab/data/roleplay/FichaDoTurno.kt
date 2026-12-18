@@ -83,12 +83,10 @@ object FichaDoTurno {
 
     private fun primeiro(nome: String) = nome.trim().substringBefore(' ')
 
-    private fun mesmo(a: String, b: String) = primeiro(a).equals(primeiro(b), ignoreCase = true)
+    /** Mesma pessoa, também por título e sobrenome («Professora Lang» = Eleanor Lang). */
+    private fun mesmo(a: String, b: String) = Conhecimento.mesma(a, b)
 
-    private fun cita(texto: String, nome: String): Boolean {
-        val p = primeiro(nome)
-        return p.length >= 2 && Regex("(?i)(?<![\\p{L}])" + Regex.escape(p) + "(?![\\p{L}])").containsMatchIn(texto)
-    }
+    private fun cita(texto: String, nome: String): Boolean = Conhecimento.cita(texto, nome)
 
     /**
      * Quem deve falar neste turno: quem o usuário citou; senão quem falou por último com ele.
@@ -287,6 +285,13 @@ object FichaDoTurno {
         _dados.update {
             it + (mundoId to d.copy(turno = turno, perguntas = pendentes, conferencia = (d.conferencia + registros).takeLast(60)))
         }
+        gravar()
+    }
+
+    /** Anota um registro solto no turno atual (ex.: um vazamento que o app já corrigiu). */
+    fun registrar(mundoId: String, tipo: String, texto: String) {
+        val d = de(mundoId)
+        _dados.update { it + (mundoId to d.copy(conferencia = (d.conferencia + Registro(d.turno, tipo, texto)).takeLast(60))) }
         gravar()
     }
 

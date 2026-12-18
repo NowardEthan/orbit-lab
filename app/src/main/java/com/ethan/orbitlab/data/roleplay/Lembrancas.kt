@@ -194,10 +194,7 @@ object Lembrancas {
         Lembranca(UUID.randomUUID().toString(), texto.trim().take(if (tipo == "capitulo") 2500 else 400), quem.map { it.trim() }.filter { it.isNotBlank() }.distinct(),
             hora, importancia.coerceIn(1, 5), ordem, tipo)
 
-    private fun sabe(l: Lembranca, pessoa: String): Boolean {
-        val p = pessoa.substringBefore(' ')
-        return l.quem.any { it.substringBefore(' ').equals(p, ignoreCase = true) }
-    }
+    private fun sabe(l: Lembranca, pessoa: String): Boolean = l.quem.any { Conhecimento.mesma(it, pessoa) }
 
     /**
      * As lembranças que mais têm a ver com [consulta].

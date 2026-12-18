@@ -52,20 +52,34 @@ class LinhaDoTempoCelularTest {
         assertTrue(texto.contains("[O usuário]: Pergunto pra Isabella"))
         assertTrue(texto.contains("O Calloway fala rápido demais"))
         assertTrue(texto.contains("[O usuário]: Prometo explicar devagar"))
-        // O agora também entra.
-        assertTrue(texto.contains("O ônibus atrasa."))
+        // Do fim da história, só o que ela presenciou (o ônibus foi longe dela).
+        assertFalse(texto.contains("O ônibus atrasa."))
         // A conversa do celular não vai repetida aqui (ela já é o histórico da conversa).
         assertFalse(texto.contains("📱"))
         assertEquals(1, inicio)
     }
 
     @Test
-    fun semPresencaVaiSoOFimDaHistoria() {
+    fun semPresencaNaoVaiNada() {
+        // Derek não estava em nenhuma cena: não sabe o que o usuário anda fazendo.
         val falas = listOf(narra("Cena antiga."), usuario("Ando."), narra("Rua vazia."), usuario("Paro."), narra("Chove."))
         val (texto, inicio) = MundoRepository.trechoParaContato(falas, "Derek")
-        assertFalse(texto.contains("Cena antiga."))
-        assertTrue(texto.contains("Chove."))
-        assertEquals(1, inicio)
+        assertEquals("", texto)
+        assertEquals(falas.size, inicio)
+    }
+
+    @Test
+    fun citadoLongeNaoRecebeACena() {
+        // O usuário fala da Lang pro Derek, com o Derek presente (bloco de estado); a Lang não estava.
+        val falas = listOf(
+            narra("Você encontra o Derek no café.\n**Derek:** \"Fala.\"\n<estado>\npresentes: Derek\n</estado>"),
+            usuario("Conto pro Derek que vou doar 2 milhões pro laboratório da professora Lang."),
+            narra("**Derek:** \"A Lang vai surtar com 2 milhões.\"\n<estado>\npresentes: Derek\n</estado>"),
+        )
+        val (texto, _) = MundoRepository.trechoParaContato(falas, "Eleanor Lang")
+        assertFalse(texto.contains("2 milhões"))
+        val (doDerek, _) = MundoRepository.trechoParaContato(falas, "Derek")
+        assertTrue(doDerek.contains("2 milhões"))
     }
 
     @Test
