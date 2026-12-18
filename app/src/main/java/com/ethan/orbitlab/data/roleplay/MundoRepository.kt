@@ -3149,6 +3149,23 @@ object MundoRepository {
         }
     }
 
+    private val COMEU_NA_CENA = Regex(
+        "(?i)\\b(com[oei]|comemos|comendo|almo[cç]\\w*|jant\\w*|lanch\\w*|devor\\w*|engol\\w*|mastig\\w*|tom[oa] (o )?caf[eé]|caf[eé] da manh[aã]|belisc\\w*|ceia)\\b"
+    )
+    private val DORMIU_NA_CENA = Regex("(?i)\\b(dorm[eio]\\w*|durm\\w*|adormec\\w*|apag[oa] na cama|cochil\\w*|tir[oa] um cochilo|acord[oa] (na manh[aã]|cedo|no dia seguinte))")
+
+    /**
+     * O narrador nem sempre marca «comeu»/«dormiu» no estado. Se a jogada ou a cena diz que ele comeu (ou dormiu),
+     * o corpo do app acompanha. Só olha frases do usuário ou que falam dele, pra não contar o lanche de outra pessoa.
+     */
+    private fun comerEDormirPelaCena(mundoId: String, narracao: String, jogada: String) {
+        val cena = semEstado(narracao)
+        val frasesCena = cena.split(Regex("(?<=[.!?\n])")).filter { Regex("(?i)\\bvoc[eê]\\b|\\bseu\\b|\\bsua\\b").containsMatchIn(it) }
+        val textos = listOf(jogada) + frasesCena
+        textos.firstOrNull { COMEU_NA_CENA.containsMatchIn(it) && !Regex("(?i)n[aã]o (com|almo|jant)|sem comer|vai comer depois|(quer|pensa em|precisa|vontade de|antes de|pra|para) (comer|almo|jant|lanch)|fome de").containsMatchIn(it) }?.let { Corpo.comeu(mundoId, it) }
+        textos.firstOrNull { DORMIU_NA_CENA.containsMatchIn(it) && !Regex("(?i)n[aã]o (dorm|durm|consegu)|sem dormir|vai dormir depois|(quer|pensa em|precisa|vontade de|antes de|pra|para|tenta) dormir|sono").containsMatchIn(it) }?.let { Corpo.dormiu(mundoId, it) }
+    }
+
     /** Liga ou tira do carregador pelo app, sem gastar uma narração. [modo]: «tomada», «powerbank» ou null (tirar). */
     fun definirCarregando(mundoId: String, item: String, modo: String?) {
         val e = _estados.value[mundoId] ?: return
@@ -3787,6 +3804,7 @@ object MundoRepository {
         val falaUsuario = _sessoes.value[mundoId].orEmpty().lastOrNull { it.doUsuario || ehNarracao(it) }?.takeIf { it.doUsuario }?.texto.orEmpty()
         conferirNarracao(mundoId, t, falaUsuario, antes.estado)
         runCatching { carregarPelaCena(mundoId, t, falaUsuario) }
+        runCatching { if (novo?.comeu.isNullOrBlank() && novo?.dormiu.isNullOrBlank()) comerEDormirPelaCena(mundoId, t, falaUsuario) }
         _sessoes.update { s -> s + (mundoId to s[mundoId].orEmpty() + Fala(falaId, false, t)) }
         atualizarPessoas(mundoId, t, falaUsuario)
         espalharNoticias(mundoId)
