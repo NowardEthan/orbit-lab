@@ -14,12 +14,12 @@ object Groq {
     const val PREFIXO = "groq:"
     const val CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
 
-    /** Sugestões pra tela de ajustes (catálogo de dez/2026; o plano grátis da Groq cobre todos). */
+    /** Sugestões pra tela de ajustes (os modelos de chat que a Groq liberava em dez/2026). */
     val sugestoes: List<Pair<String, String>> = listOf(
-        "groq:llama-3.3-70b-versatile" to "Llama 3.3 70B",
         "groq:openai/gpt-oss-120b" to "GPT-OSS 120B",
         "groq:qwen/qwen3.8-27b" to "Qwen 3.8 27B",
-        "groq:llama-3.1-8b-instant" to "Llama 3.1 8B (rápido)",
+        "groq:openai/gpt-oss-20b" to "GPT-OSS 20B",
+        "groq:qwen/qwen3.6-27b" to "Qwen 3.6 27B",
     )
 
     fun ehGroq(modelo: String): Boolean = modelo.trim().startsWith(PREFIXO, ignoreCase = true)
@@ -48,7 +48,7 @@ object Groq {
 
     /**
      * Traduz os extras do OpenRouter pra Groq: tira o que ela recusa com HTTP 400 (reasoning,
-     * usage, min_p, repetition_penalty, penalidades) e troca «sem raciocínio» pelo jeito da Groq,
+     * usage, min_p, repetition_penalty) e troca «sem raciocínio» pelo jeito da Groq,
      * conforme a família do modelo.
      */
     internal fun extras(modelo: String, extras: Map<String, Any>): Map<String, Any> {
@@ -75,7 +75,7 @@ object Groq {
 
     private val RECUSADOS = setOf(
         "reasoning", "usage", "provider", "transforms", "models", "route",
-        "min_p", "top_a", "repetition_penalty", "frequency_penalty", "presence_penalty",
+        "min_p", "top_a", "repetition_penalty",
     )
 
     /** Mensagem de erro mais útil pro limite do plano grátis. */
