@@ -47,6 +47,7 @@ object PrefsRepository {
     private const val KEY_ROLEPLAY_MODELO_IMAGEM = "orbit.lab.roleplay.modelo.imagem"
     private const val KEY_ROLEPLAY_RITMO = "orbit.lab.roleplay.ritmo"
     private const val KEY_ROLEPLAY_INICIATIVA = "orbit.lab.roleplay.iniciativa"
+    private const val KEY_ROLEPLAY_SYNC = "orbit.lab.roleplay.sync"
     private const val KEY_ROLEPLAY_IMAGENS_DIA = "orbit.lab.roleplay.imagens.dia"
     private const val KEY_ROLEPLAY_IMAGENS_CONTA = "orbit.lab.roleplay.imagens.conta"
     /** Teto de imagens geradas por dia (protege os créditos do dono). */
@@ -160,6 +161,10 @@ object PrefsRepository {
     private val _roleplayIniciativa = MutableStateFlow(true)
     val roleplayIniciativa: StateFlow<Boolean> = _roleplayIniciativa.asStateFlow()
 
+    /** Cópia do roleplay no Firebase Storage do usuário, pra diagnóstico (ligado por padrão, pedido do dono). */
+    private val _roleplaySync = MutableStateFlow(true)
+    val roleplaySync: StateFlow<Boolean> = _roleplaySync.asStateFlow()
+
     private val _bolhaAtiva = MutableStateFlow(false)
     /** Preferência: usuário quer a bolha ligada (o serviço pode estar morto até religar). */
     val bolhaAtiva: StateFlow<Boolean> = _bolhaAtiva.asStateFlow()
@@ -207,6 +212,7 @@ object PrefsRepository {
         _roleplayModeloImagem.value = prefs.getString(KEY_ROLEPLAY_MODELO_IMAGEM, "").orEmpty()
         _roleplayRitmo.value = prefs.getInt(KEY_ROLEPLAY_RITMO, 1)
         _roleplayIniciativa.value = prefs.getBoolean(KEY_ROLEPLAY_INICIATIVA, true)
+        _roleplaySync.value = prefs.getBoolean(KEY_ROLEPLAY_SYNC, true)
         _bolhaAtiva.value = prefs.getBoolean(KEY_BOLHA_ATIVA, false)
         bolhaLadoEsquerdo = prefs.getBoolean(KEY_BOLHA_LADO_ESQ, true)
         bolhaY = prefs.getInt(KEY_BOLHA_Y, BOLHA_Y_DEFAULT)
@@ -438,6 +444,11 @@ object PrefsRepository {
     fun salvarRoleplayIniciativa(ligado: Boolean) {
         _roleplayIniciativa.value = ligado
         if (::prefs.isInitialized) prefs.edit().putBoolean(KEY_ROLEPLAY_INICIATIVA, ligado).apply()
+    }
+
+    fun salvarRoleplaySync(ligado: Boolean) {
+        _roleplaySync.value = ligado
+        if (::prefs.isInitialized) prefs.edit().putBoolean(KEY_ROLEPLAY_SYNC, ligado).apply()
     }
 
     fun salvarRoleplayModeloImagem(modelo: String) {

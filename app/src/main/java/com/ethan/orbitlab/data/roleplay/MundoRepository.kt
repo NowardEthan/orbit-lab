@@ -853,8 +853,12 @@ object MundoRepository {
                 tmp.writeText(raiz.toString())
                 tmp.renameTo(f)
             }
+            RoleplaySync.agendar(f.parentFile)
         }
     }
+
+    /** Pasta onde o roleplay grava os arquivos (pro sync de diagnóstico). */
+    fun pasta(): File? = arquivo?.parentFile
 
     // ───────────── Mundos ─────────────
 

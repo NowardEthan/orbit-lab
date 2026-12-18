@@ -57,6 +57,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.text.style.TextAlign
@@ -457,6 +458,7 @@ private fun ConfigRoleplay(onBack: () -> Unit) {
                     lineHeight = 17.sp,
                 )
             }
+            SecaoSyncDiagnostico()
             BotaoPilula("Salvar", cheio = true) {
                 if (chave.isNotBlank()) PrefsRepository.salvarRoleplayChave(chave)
                 if (chaveGroq.isNotBlank()) PrefsRepository.salvarRoleplayChaveGroq(chaveGroq)
@@ -479,7 +481,8 @@ private fun ConfigRoleplay(onBack: () -> Unit) {
                 Icon(Icons.Rounded.Lock, contentDescription = null, tint = OrbitTokens.textMidN, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(12.dp))
                 Text(
-                    "As chaves e as conversas ficam só neste celular: não vão pro APK, pro Firebase nem pro luna-core. " +
+                    "As chaves ficam só neste celular: não vão pro APK, pro Firebase nem pro luna-core. As conversas também, " +
+                        "a não ser com a cópia pra diagnóstico ligada (aí vão pro seu espaço no Firebase). " +
                         "O que o modelo aceita depende dele e do provedor.",
                     color = OrbitTokens.textMidN,
                     fontSize = 12.5.sp,
@@ -1697,4 +1700,51 @@ internal fun TituloSecao(texto: String) {
         fontWeight = FontWeight.SemiBold,
         letterSpacing = 0.8.sp,
     )
+}
+
+/** Cópia na nuvem pra diagnóstico: ligar/desligar, quando subiu e o link pra mandar pro Claude. */
+@Composable
+private fun SecaoSyncDiagnostico() {
+    val ligado by PrefsRepository.roleplaySync.collectAsState()
+    val st by com.ethan.orbitlab.data.roleplay.RoleplaySync.status.collectAsState()
+    val escopo = androidx.compose.runtime.rememberCoroutineScope()
+    val clip = androidx.compose.ui.platform.LocalClipboardManager.current
+    var msg by remember { mutableStateOf("") }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        TituloSecao("Diagnóstico")
+        CartaoGrupo {
+            LinhaRegra(
+                "Cópia na nuvem",
+                "Depois de cada turno, a história, a memória, os dossiês e o celular vão pro seu espaço no Firebase " +
+                    "(sem fotos e sem chaves). Serve pra investigar erro de narração.",
+                ligado,
+            ) {
+                PrefsRepository.salvarRoleplaySync(it)
+                if (it) com.ethan.orbitlab.data.roleplay.RoleplaySync.agendar(com.ethan.orbitlab.data.roleplay.MundoRepository.pasta())
+            }
+        }
+        val estado = when {
+            st.enviando -> "Enviando…"
+            st.erro != null -> "Não deu pra enviar: ${st.erro}"
+            st.quando > 0 -> "Última cópia: " + java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale("pt", "BR"))
+                .format(java.util.Date(st.quando)) + " · ${(st.bytes / 1024).coerceAtLeast(1)} KB"
+            else -> "Ainda não enviou nesta abertura do app."
+        }
+        Text(estado, color = OrbitTokens.textLowN, fontSize = 12.sp, lineHeight = 17.sp)
+        if (ligado) {
+            BotaoPilula("Enviar agora e copiar link", cheio = false) {
+                msg = "Enviando…"
+                escopo.launch {
+                    val link = com.ethan.orbitlab.data.roleplay.RoleplaySync.link(com.ethan.orbitlab.data.roleplay.MundoRepository.pasta())
+                    msg = if (link != null) {
+                        clip.setText(androidx.compose.ui.text.AnnotatedString(link))
+                        "Link copiado. Quem tiver o link consegue baixar a cópia: mande só pro Claude."
+                    } else {
+                        "Não deu pra gerar o link" + (st.erro?.let { ": $it" } ?: ".")
+                    }
+                }
+            }
+        }
+        if (msg.isNotBlank()) Text(msg, color = OrbitTokens.textMidN, fontSize = 12.5.sp, lineHeight = 17.sp)
+    }
 }
