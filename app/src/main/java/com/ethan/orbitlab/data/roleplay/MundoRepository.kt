@@ -2971,8 +2971,9 @@ object MundoRepository {
 
     private enum class Aparelho(val carga: Double, val cargaPb: Double, val gasto: Double) {
         // % por minuto da história: carregar na tomada, carregar no powerbank, gastar em uso normal.
-        CELULAR(1.1, 0.7, 0.12),
-        NOTEBOOK(0.8, 0.4, 0.35),
+        // Celular: ~70 min pra encher na tomada; uns 25–30 h de uso leve até zerar.
+        CELULAR(1.4, 0.8, 0.06),
+        NOTEBOOK(0.9, 0.45, 0.25),
         POWERBANK(0.45, 0.0, 0.002),
         OUTRO(1.0, 0.7, 0.08),
     }
@@ -3048,6 +3049,16 @@ object MundoRepository {
                 }
             }
         }
+        // Noite (ou várias horas) em casa: todo mundo deixa o celular carregando. Enche sozinho.
+        if (dt >= 300 && (ehMoradia(e.local) || ehMoradia(localAntes))) {
+            itens.keys.toList().forEach { k ->
+                val b = itens[k] ?: return@forEach
+                if (aparelho(k) == Aparelho.CELULAR && b.pct < 95) {
+                    itens[k] = b.copy(pct = 100.0, carregando = false, noPowerbank = false)
+                    _aviso.value = "Seu celular carregou enquanto você estava em casa"
+                }
+            }
+        }
         // 2) O que o narrador disse agora: aparelho novo, ligou/tirou do carregador, evento que gastou.
         val presentes = mutableSetOf<String>()
         val inventario = e.inventario.map { item ->
@@ -3060,8 +3071,9 @@ object MundoRepository {
             val atual = itens[k]
             // Carregar é estado do app: só muda quando alguém liga ou tira (botão ou cena dizendo).
             // Esquecer de escrever «carregando» não desliga; sair do lugar tira da tomada.
+            // Trocar de cômodo no mesmo lugar («quarto» → «sala, apartamento do Ethan») não tira da tomada.
             val saiuDoLugar = atual?.carregando == true && !atual.noPowerbank && localAntes.isNotBlank() && e.local.isNotBlank() &&
-                semAcento(localAntes.lowercase()).substringBefore(',') != semAcento(e.local.lowercase()).substringBefore(',')
+                outroLugar(localAntes, e.local)
             val carregando = when {
                 NAO_CARREGA.containsMatchIn(det) -> false
                 CARREGA.containsMatchIn(det) && !(saiuDoLugar && !Regex("(?i)power ?bank").containsMatchIn(det)) -> true
@@ -3097,6 +3109,44 @@ object MundoRepository {
             else -> "carregando na tomada"
         }
         return "$nome (" + (listOf("${b.inteiro}%") + listOfNotNull(estado) + resto).joinToString(", ") + ")"
+    }
+
+    /** Dois locais são lugares diferentes (não só outro cômodo)? Só se não dividem nenhuma palavra que importa. */
+    private fun outroLugar(a: String, b: String): Boolean {
+        val comodos = setOf("quarto", "sala", "cozinha", "banheiro", "varanda", "corredor", "escritorio", "area", "lavanderia", "garagem", "porta", "cama", "mesa", "sofa")
+        fun palavras(t: String) = semAcento(t.lowercase()).split(Regex("[^a-z0-9]+")).filter { it.length >= 4 && it !in comodos && it !in setOf("dele", "dela", "casa", "perto", "frente") }.toSet()
+        val pa = palavras(a)
+        val pb = palavras(b)
+        if (pa.isEmpty() || pb.isEmpty()) return semAcento(a.lowercase()).substringBefore(',') != semAcento(b.lowercase()).substringBefore(',')
+        return pa.intersect(pb).isEmpty()
+    }
+
+    private val POR_PRA_CARREGAR = Regex(
+        "(p[oô]e|p[oô]s|ponho|coloc\\w*|deix\\w*|lig\\w*|pluga?\\w*|conect\\w*|bot\\w*|encaix\\w*)[^.\n]{0,40}(carreg|tomada|power ?bank|cabo)" +
+            "|(carreg\\w*)[^.\n]{0,25}(celular|telefone|cel\\b|iphone)|(celular|telefone|cel\\b|iphone)[^.\n]{0,40}(carregando|pra carregar|para carregar|na tomada|no carregador)",
+        RegexOption.IGNORE_CASE,
+    )
+    private val TIRAR_DO_CARREGADOR = Regex(
+        "(tir\\w*|desconect\\w*|despluga?\\w*|arranc\\w*|pega?\\w*)[^.\n]{0,30}(do carregador|da tomada|do cabo|do power ?bank)",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /**
+     * A jogada ou a narração diz que ele pôs (ou tirou) o celular pra carregar: o app liga sozinho, sem depender
+     * do narrador escrever «carregando» no inventário.
+     */
+    private fun carregarPelaCena(mundoId: String, narracao: String, jogada: String) {
+        val b = bateriaDoCelular(mundoId) ?: return
+        val k = _baterias.value[mundoId]?.itens?.entries?.firstOrNull { aparelho(it.key) == Aparelho.CELULAR }?.key ?: return
+        val texto = jogada + "\n" + semEstado(narracao)
+        // Só a frase que fala de celular/carregar, pra não pegar «carregou a mochila».
+        val frases = texto.split(Regex("(?<=[.!?\n])")).filter { Regex("(?i)celular|telefone|\\bcel\\b|iphone|carregador|tomada|power ?bank").containsMatchIn(it) }
+        val tirou = frases.any { TIRAR_DO_CARREGADOR.containsMatchIn(it) }
+        val pos = frases.any { POR_PRA_CARREGAR.containsMatchIn(it) && !Regex("(?i)sem carregador|n[aã]o (tem|achou|acha) (carregador|tomada)|esqueceu o carregador").containsMatchIn(it) }
+        when {
+            tirou && b.carregando -> definirCarregando(mundoId, k, null)
+            pos && !tirou && !b.carregando -> definirCarregando(mundoId, k, if (frases.any { Regex("(?i)power ?bank").containsMatchIn(it) }) "powerbank" else "tomada")
+        }
     }
 
     /** Liga ou tira do carregador pelo app, sem gastar uma narração. [modo]: «tomada», «powerbank» ou null (tirar). */
@@ -3728,6 +3778,7 @@ object MundoRepository {
         sincronizarMensagensDaNarracao(mundoId, t)
         val falaUsuario = _sessoes.value[mundoId].orEmpty().lastOrNull { it.doUsuario || ehNarracao(it) }?.takeIf { it.doUsuario }?.texto.orEmpty()
         conferirNarracao(mundoId, t, falaUsuario, antes.estado)
+        runCatching { carregarPelaCena(mundoId, t, falaUsuario) }
         _sessoes.update { s -> s + (mundoId to s[mundoId].orEmpty() + Fala(falaId, false, t)) }
         atualizarPessoas(mundoId, t, falaUsuario)
         espalharNoticias(mundoId)
