@@ -151,7 +151,7 @@ object Lembrancas {
     }
 
     private suspend fun vetores(textos: List<String>): List<FloatArray?> {
-        val chave = PrefsRepository.roleplayChave()
+        val chave = PrefsRepository.roleplayChaveOpenRouter()
         if (chave.isBlank() || textos.isEmpty()) return textos.map { null }
         val r = runCatching {
             withTimeoutOrNull(20_000) { OpenRouterClient.embeddings(chave, MODELO_EMBEDDING, textos) }

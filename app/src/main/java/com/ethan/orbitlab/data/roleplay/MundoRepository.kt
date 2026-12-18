@@ -2105,7 +2105,7 @@ object MundoRepository {
     private fun pastaFotos(): File? = arquivo?.parentFile?.let { File(it, "roleplay_fotos").apply { mkdirs() } }
 
     private fun podeGerarImagem(): Boolean =
-        PrefsRepository.roleplayModeloImagem.value.isNotBlank() && PrefsRepository.roleplayChave().isNotBlank() &&
+        PrefsRepository.roleplayModeloImagem.value.isNotBlank() && PrefsRepository.roleplayChaveOpenRouter().isNotBlank() &&
             PrefsRepository.roleplayImagensRestantes() > 0
 
     private fun aparenciaDe(mundo: Mundo, nome: String): String {
@@ -2162,7 +2162,7 @@ object MundoRepository {
         val bytes = runCatching {
             kotlinx.coroutines.withTimeoutOrNull(90_000) {
                 OpenRouterClient.gerarImagem(
-                    PrefsRepository.roleplayChave(), PrefsRepository.roleplayModeloImagem.value, prompt, proporcao, referencias,
+                    PrefsRepository.roleplayChaveOpenRouter(), PrefsRepository.roleplayModeloImagem.value, prompt, proporcao, referencias,
                 )
             }
         }.getOrNull() ?: return null
