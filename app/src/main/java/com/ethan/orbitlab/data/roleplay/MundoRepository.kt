@@ -170,6 +170,8 @@ object MundoRepository {
         val compras: List<String> = emptyList(),
         /** Grupos de mensagem em que ele entrou neste turno: «Nome — 23 pessoas — Marcus, Rachel». */
         val grupos: List<String> = emptyList(),
+        /** Quanto tempo a cena deste turno levou («20 min»). O app anda o relógio com isso. */
+        val passou: String = "",
     ) {
         val vazio: Boolean get() = local.isBlank() && hora.isBlank() && clima.isBlank() && inventario.isEmpty() && relacoes.isEmpty()
 
@@ -3072,10 +3074,12 @@ object MundoRepository {
         }
         // 2) O que o narrador disse agora: aparelho novo, ligou/tirou do carregador, evento que gastou.
         val presentes = mutableSetOf<String>()
+        val celularAntigo = itens.keys.firstOrNull { aparelho(it) == Aparelho.CELULAR }
         val inventario = e.inventario.map { item ->
             val nome = nomeDoItem(item)
             if (aparelho(nome) == null) return@map item
-            val k = nome.lowercase()
+            // «iPhone», «celular do Ethan», «telefone»: é o mesmo celular, não um aparelho novo com 60%.
+            val k = if (aparelho(nome) == Aparelho.CELULAR && celularAntigo != null) celularAntigo else nome.lowercase()
             presentes += k
             val det = detalheDoItem(item)
             val dito = Regex("(\\d{1,3})\\s*%").find(det)?.groupValues?.get(1)?.toDoubleOrNull()?.coerceIn(0.0, 100.0)
@@ -3102,9 +3106,17 @@ object MundoRepository {
             itens[k] = b
             reescreverBateria(item, b)
         }
+        // O narrador esqueceu o celular na lista: ele continua com você (e com a mesma bateria).
+        val semCelular = celularAntigo != null && celularAntigo !in presentes && e.inventario.isNotEmpty() &&
+            _mundos.value.firstOrNull { it.id == mundoId }?.temCelular != false &&
+            !Regex("(?i)(perd|roub|quebr|esquec|deix)\\w*[^.]{0,30}(celular|telefone)").containsMatchIn(e.inventario.joinToString(" "))
+        val inventarioFinal = if (semCelular) {
+            presentes += celularAntigo!!
+            inventario + reescreverBateria(celularAntigo, itens.getValue(celularAntigo))
+        } else inventario
         itens.keys.retainAll(presentes)
         _baterias.update { it + (mundoId to Baterias(itens, e.hora.ifBlank { antes.hora })) }
-        return e.copy(inventario = inventario)
+        return e.copy(inventario = inventarioFinal)
     }
 
     /** Põe o número e o «carregando» do app no item: «celular (6-7%)» → «celular (31%, carregando na tomada)». */
@@ -3157,6 +3169,28 @@ object MundoRepository {
         when {
             tirou && b.carregando -> definirCarregando(mundoId, k, null)
             pos && !tirou && !b.carregando -> definirCarregando(mundoId, k, if (frases.any { Regex("(?i)power ?bank").containsMatchIn(it) }) "powerbank" else "tomada")
+        }
+    }
+
+    private val TROCOU_NUMERO = Regex(
+        "(?i)(troc\\w*|pass\\w*|anot\\w*|salv\\w*|peg\\w*|d[aáeê]\\w*|digit\\w*|add|adicion\\w*|escrev\\w*)[^.\\n]{0,40}" +
+            "(n[uú]mero|whats|zap|contato|celular dele|celular dela)"
+    )
+
+    /** A cena diz que eles trocaram número: quem está na frase entra nos contatos, sem depender do narrador marcar. */
+    private fun contatosPelaCena(mundoId: String, narracao: String, jogada: String) {
+        if (_mundos.value.firstOrNull { it.id == mundoId }?.temCelular == false) return
+        val texto = jogada + "\n" + semEstado(narracao)
+        val frases = texto.split(Regex("(?<=[.!?\n])")).filter { TROCOU_NUMERO.containsMatchIn(it) && !Regex("(?i)n[aã]o (deu|passou|quis|tem)|recus").containsMatchIn(it) }
+        if (frases.isEmpty()) return
+        val gente = (_pessoas.value[mundoId].orEmpty().map { it.nome } + _estados.value[mundoId]?.presentes.orEmpty())
+            .filter { nomeDeContatoValido(it) && !ehVoce(it) }.distinctBy { it.substringBefore(' ').lowercase() }
+        val presentes = _estados.value[mundoId]?.presentes.orEmpty()
+        frases.forEach { f ->
+            val citados = gente.filter { Regex("\\b" + Regex.escape(it.substringBefore(' ')) + "\\b", RegexOption.IGNORE_CASE).containsMatchIn(f) }
+            // «trocam números» sem nome e só uma pessoa na cena: é ela.
+            val quem = citados.ifEmpty { if (presentes.size == 1) presentes else emptyList() }
+            quem.take(2).forEach { salvarContato(mundoId, it) }
         }
     }
 
@@ -3815,6 +3849,7 @@ object MundoRepository {
         val falaUsuario = _sessoes.value[mundoId].orEmpty().lastOrNull { it.doUsuario || ehNarracao(it) }?.takeIf { it.doUsuario }?.texto.orEmpty()
         conferirNarracao(mundoId, t, falaUsuario, antes.estado)
         runCatching { carregarPelaCena(mundoId, t, falaUsuario) }
+        runCatching { if (novo?.contatos.isNullOrEmpty()) contatosPelaCena(mundoId, t, falaUsuario) }
         runCatching { if (novo?.comeu.isNullOrBlank() && novo?.dormiu.isNullOrBlank()) comerEDormirPelaCena(mundoId, t, falaUsuario) }
         _sessoes.update { s -> s + (mundoId to s[mundoId].orEmpty() + Fala(falaId, false, t)) }
         atualizarPessoas(mundoId, t, falaUsuario)
@@ -3866,6 +3901,7 @@ object MundoRepository {
         if (chave.isBlank() || modelo.isBlank()) { depois(); return }
         val antes = _estados.value[mundoId] ?: Estado()
         val cel = celular(mundoId)
+        val narracoesAntes = _sessoes.value[mundoId].orEmpty().count { ehNarracao(it) }
         val pedido = buildString {
             append("Leia a narração de um jogo e escreva SÓ o bloco de estado atualizado, nada mais. Copie o que não ")
             append("mudou do estado anterior. Valores de dinheiro sempre exatos, com números.")
@@ -3883,8 +3919,10 @@ object MundoRepository {
             append("liste em «movimentos» só gastos/entradas que ACONTECERAM nesta narração (ex.: -38,00 Lanche). ")
             append("«mensagens» só se alguém mandou mensagem de celular nesta narração (Nome: texto). «contatos» só se ")
             append("trocaram número. Use - quando não houver.")
-            append("\n\nFormato:\n<estado>\nlocal:\nhora:\nclima:\ndinheiro:\nmovimentos:\nfotos:\ncontatos:\nenergia:\nhumor:")
-            append("\ninventario:\nrelacoes:\nobjetivos:\nagenda:\nmensagens:\n</estado>")
+            append(" «hora» com dia da semana, nunca antes da anterior; «passou» = quanto tempo a cena levou. «presentes» = quem ")
+            append("está fisicamente com ele no fim. «comeu»/«dormiu»/«compras» só se aconteceu nesta narração.")
+            append("\n\nFormato:\n<estado>\nlocal:\nhora:\npassou:\nclima:\ndinheiro:\nmovimentos:\nfotos:\ncontatos:\nenergia:\nhumor:")
+            append("\npresentes:\ninventario:\nrelacoes:\nobjetivos:\nagenda:\nmensagens:\ncomeu:\ndormiu:\ncompras:\n</estado>")
         }
         scope.launch {
             val resposta = runCatching {
@@ -3897,7 +3935,15 @@ object MundoRepository {
             }.getOrNull().orEmpty()
             val bloco = if (resposta.contains("<estado", ignoreCase = true)) resposta else "<estado>\n$resposta\n</estado>"
             lerEstado(RoleplayRepository.semOutrosAlfabetos(bloco))?.let {
-                aplicarEstado(mundoId, it)
+                // Se a história andou enquanto isto rodava, o estado completo ficou velho: só entra o que é deste turno.
+                val andou = _sessoes.value[mundoId].orEmpty().count { f -> ehNarracao(f) } > narracoesAntes + 1
+                aplicarEstado(
+                    mundoId,
+                    if (!andou) it else it.copy(
+                        local = "", hora = "", passou = "", clima = "", dinheiro = "", energia = null, humor = "",
+                        inventario = emptyList(), relacoes = emptyList(), objetivos = emptyList(), agenda = null, presentes = null,
+                    ),
+                )
                 gravar()
             }
             depois()
@@ -4142,10 +4188,51 @@ object MundoRepository {
         return if (arrumada == lista) novo else novo.copy(agenda = arrumada)
     }
 
+    /** «20 min», «1h30», «2 horas», «meia hora» → minutos. */
+    private fun minutosDe(t: String): Int? {
+        val x = semAcento(t.lowercase())
+        if (Regex("meia hora").containsMatchIn(x)) return 30
+        val h = Regex("(\\d+(?:[.,]\\d+)?)\\s*h").find(x)?.groupValues?.get(1)?.replace(',', '.')?.toDoubleOrNull()
+        val m = Regex("(\\d+)\\s*min").find(x)?.groupValues?.get(1)?.toIntOrNull()
+            ?: Regex("\\dh(\\d{2})").find(x)?.groupValues?.get(1)?.toIntOrNull()
+        if (h == null && m == null) return null
+        return (((h ?: 0.0) * 60).toInt() + (m ?: 0)).takeIf { it in 0..(3 * 24 * 60) }
+    }
+
+    /**
+     * O relógio é do app. A hora do narrador vale quando anda pra frente; quando ele repete a hora antiga mas a cena
+     * levou tempo («passou»), o app soma; quando a hora volta (até 6 h no mesmo dia), fica a do app; quando vem sem o
+     * dia da semana, o app põe o dia certo (virando a meia-noite se for o caso).
+     */
+    private fun arrumarHora(novo: Estado, anterior: Estado?): Estado {
+        val antes = anterior?.hora.orEmpty()
+        val ma = minutos(antes)
+        val passou = minutosDe(novo.passou)
+        if (novo.hora.isBlank()) {
+            return if (ma != null && passou != null && passou > 0) novo.copy(hora = somarMinutos(antes, passou) ?: antes) else novo
+        }
+        val mn = minutos(novo.hora) ?: return novo
+        if (ma == null) return novo
+        val da = dia(antes)
+        var dn = dia(novo.hora)
+        val virou = mn < ma - 6 * 60
+        if (dn == null && da != null) dn = if (virou) (da + 1) % 7 else da
+        val mesmoDia = dn == null || da == null || dn == da
+        val hhmm = "%02d:%02d".format(mn / 60, mn % 60)
+        val comDia = if (dn != null) "${DIAS[dn]}, $hhmm" else novo.hora
+        return when {
+            // Voltou no tempo (no mesmo dia): fica a do app, mais o que a cena levou.
+            mesmoDia && mn < ma && ma - mn <= 6 * 60 -> novo.copy(hora = if (passou != null && passou > 0) somarMinutos(antes, passou) ?: antes else antes)
+            // Repetiu a hora, mas a cena levou tempo.
+            mesmoDia && mn == ma && passou != null && passou > 0 -> novo.copy(hora = somarMinutos(antes, passou) ?: comDia)
+            else -> novo.copy(hora = comDia)
+        }
+    }
+
     private fun aplicarEstado(mundoId: String, novoBruto: Estado) {
         run {
             val anterior = _estados.value[mundoId]
-            val novo = arrumarAgenda(novoBruto, anterior)
+            val novo = arrumarAgenda(arrumarHora(novoBruto, anterior), anterior)
             val junto = novo.sobre(anterior ?: Estado())
             _estados.update { it + (mundoId to sincronizarDinheiro(mundoId, novo, atualizarBaterias(mundoId, junto))) }
             atualizarVida(mundoId, novo, junto, anterior)
@@ -4204,7 +4291,7 @@ object MundoRepository {
                 "presentes|na cena" to "presentes", "rotinas?" to "rotinas", "data" to "data",
                 "anivers[aá]rios?" to "aniversarios", "deslocamento|viagem" to "deslocamento",
                 "comeu" to "comeu", "dormiu" to "dormiu", "ferimentos?" to "ferimentos", "compras?" to "compras",
-                "grupos?" to "grupos",
+                "grupos?" to "grupos", "passou|tempo passado|dura[cç][aã]o" to "passou",
             ),
         )
         if (p.isEmpty()) return null
@@ -4249,6 +4336,7 @@ object MundoRepository {
             ferimentos = l("ferimentos").take(4),
             compras = l("compras").take(10),
             grupos = l("grupos").take(3),
+            passou = v("passou"),
         )
     }
 
@@ -4585,7 +4673,7 @@ object MundoRepository {
                 append("\n- Idioma: português do Brasil. Nome próprio pode ficar em inglês (Marston Library, Ridgeway Apartments), ")
                 append("mas palavra comum não: prédio, não building; bicicleta, não bicycle; dizendo, não saying.")
                 append("\n\nFormato do bloco (sempre no fim, depois da narração):")
-                append("\n<estado>\nlocal: lugar exato\nhora: dia da semana e hora (ex.: terça, 14:52)")
+                append("\n<estado>\nlocal: lugar exato\nhora: dia da semana e hora (ex.: terça, 14:52); nunca antes da hora do estado anterior\npassou: quanto tempo a cena desta narração levou, ex.: 5 min; 40 min; 2 h")
                 if (mundo.temCelular) {
                     append("\nclima: tempo e temperatura\ndinheiro: valores exatos com números, ex.: R$ 1.250,00 (Conta principal); R$ 40,00 (Carteira); se já existe saldo, copie o do estado\nmovimentos: -38,00 o que foi; +100,00 o que foi (ou -)\nfotos: o que aparece na foto (ou -)\ncontatos: SÓ o nome de quem trocou número neste turno, separados por ; e sem observação entre parênteses, ex.: Marina Duarte; Derek (ou -)\nenergia: 0-100")
                 } else {
