@@ -31,6 +31,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Psychology
@@ -379,9 +380,8 @@ private fun ConfigRoleplay(onBack: () -> Unit) {
     val modeloSalvo by PrefsRepository.roleplayModelo.collectAsState()
     var chave by remember { mutableStateOf("") }
     var chaveGroq by remember { mutableStateOf("") }
-    var modelo by remember(modeloSalvo) { mutableStateOf(modeloSalvo) }
     val modeloMemSalvo by PrefsRepository.roleplayModeloMemoria.collectAsState()
-    var modeloMem by remember(modeloMemSalvo) { mutableStateOf(modeloMemSalvo) }
+    val catalogo by PrefsRepository.roleplayCatalogo.collectAsState()
     var aviso by remember { mutableStateOf("") }
     Column(
         Modifier
@@ -435,21 +435,80 @@ private fun ConfigRoleplay(onBack: () -> Unit) {
                 )
             }
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                TituloSecao("Modelos")
+                TituloSecao("Meus modelos")
+                if (catalogo.isEmpty()) {
+                    Text(
+                        "Guarde aqui os modelos que você usa. Depois é só tocar pra trocar, aqui ou no ✦ do topo da cena.",
+                        color = OrbitTokens.textMidN,
+                        fontSize = 13.sp,
+                    )
+                } else {
+                    CartaoGrupo {
+                        catalogo.forEach { m ->
+                            LinhaModelo(
+                                m,
+                                escolhido = m.id == modeloSalvo,
+                                semChave = if (m.groq) !temChaveGroq else !temChaveOr,
+                                acao = {
+                                    IconButton(onClick = { PrefsRepository.removerDoCatalogo(m.id) }) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "Tirar ${m.nome} do catálogo", tint = OrbitTokens.textLowN, modifier = Modifier.size(18.dp))
+                                    }
+                                },
+                            ) {
+                                PrefsRepository.salvarRoleplayModelo(m.id)
+                                aviso = "Narração agora com ${m.nome}."
+                            }
+                        }
+                    }
+                    Text(
+                        "Toque num modelo pra usar na narração e nos personagens.",
+                        color = OrbitTokens.textLowN,
+                        fontSize = 12.sp,
+                    )
+                }
+                var novoApelido by remember { mutableStateOf("") }
+                var novoId by remember { mutableStateOf("") }
                 Campo(
-                    rotulo = "Narração e personagens",
-                    valor = modelo,
-                    onMudar = { modelo = it },
+                    rotulo = "Modelo",
+                    valor = novoId,
+                    onMudar = { novoId = it },
                     placeholder = "fornecedor/modelo do OpenRouter, ou groq:modelo",
                 )
-                if (temChaveGroq || chaveGroq.isNotBlank()) SugestoesGroq { modelo = it }
                 Campo(
-                    rotulo = "Memória (opcional)",
-                    valor = modeloMem,
-                    onMudar = { modeloMem = it },
-                    placeholder = "vazio = o mesmo de cima",
+                    rotulo = "Apelido (opcional)",
+                    valor = novoApelido,
+                    onMudar = { novoApelido = it },
+                    placeholder = "ex.: Narrador bom, Rápido pra memória",
                 )
-                if (temChaveGroq || chaveGroq.isNotBlank()) SugestoesGroq { modeloMem = it }
+                BotaoPilula("Adicionar ao catálogo", cheio = false) {
+                    if (novoId.isNotBlank()) {
+                        PrefsRepository.salvarNoCatalogo(novoId, novoApelido)
+                        if (modeloSalvo.isBlank()) PrefsRepository.salvarRoleplayModelo(novoId)
+                        aviso = "Adicionado."
+                        novoId = ""
+                        novoApelido = ""
+                    }
+                }
+                if (temChaveGroq || chaveGroq.isNotBlank()) {
+                    Text("Da Groq, com um toque:", color = OrbitTokens.textLowN, fontSize = 12.sp)
+                    SugestoesGroq { id ->
+                        val nome = com.ethan.orbitlab.data.openrouter.Groq.sugestoes.firstOrNull { it.first == id }?.second.orEmpty()
+                        PrefsRepository.salvarNoCatalogo(id, nome)
+                        aviso = "$nome no catálogo."
+                    }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                TituloSecao("Memória")
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    PilulaEscolha("Igual à narração", modeloMemSalvo.isBlank()) { PrefsRepository.salvarRoleplayModeloMemoria("") }
+                    catalogo.forEach { m ->
+                        PilulaEscolha(m.nome, modeloMemSalvo == m.id) { PrefsRepository.salvarRoleplayModeloMemoria(m.id) }
+                    }
+                }
                 Text(
                     "A memória é um resumo que o app pede de tempos em tempos. Um modelo bom em seguir " +
                         "formato (ex.: deepseek/deepseek-v4.1-flash-1017) erra menos aqui que um de roleplay.",
@@ -459,11 +518,9 @@ private fun ConfigRoleplay(onBack: () -> Unit) {
                 )
             }
             SecaoSyncDiagnostico()
-            BotaoPilula("Salvar", cheio = true) {
+            BotaoPilula("Salvar chaves", cheio = true) {
                 if (chave.isNotBlank()) PrefsRepository.salvarRoleplayChave(chave)
                 if (chaveGroq.isNotBlank()) PrefsRepository.salvarRoleplayChaveGroq(chaveGroq)
-                PrefsRepository.salvarRoleplayModelo(modelo)
-                PrefsRepository.salvarRoleplayModeloMemoria(modeloMem)
                 chave = ""
                 chaveGroq = ""
                 trocandoChave = false
@@ -1070,6 +1127,7 @@ private fun CabecalhoCena(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+        BotaoTrocarModelo()
         Box {
             IconButton(onClick = { menu = true }) {
                 Icon(Icons.Rounded.MoreVert, contentDescription = "Opções da cena", tint = OrbitTokens.textHiN)

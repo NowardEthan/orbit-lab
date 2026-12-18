@@ -17,6 +17,12 @@ import javax.crypto.spec.GCMParameterSpec
 /**
  * Preferências locais do lab — espelho leve do AsyncStorage do orbit-mobile.
  */
+/** Um modelo guardado no catálogo do roleplay: [id] como o provedor espera («groq:…» = Groq). */
+data class ModeloSalvo(val id: String, val apelido: String) {
+    val nome: String get() = apelido.ifBlank { id.substringAfterLast('/').removePrefix("groq:") }
+    val groq: Boolean get() = id.trim().startsWith("groq:", ignoreCase = true)
+}
+
 object PrefsRepository {
     private const val PREFS = "orbitlab_prefs"
     private const val KEYSTORE_ALIAS = "orbitlab_llm_pessoal"
@@ -47,6 +53,7 @@ object PrefsRepository {
     private const val KEY_ROLEPLAY_MODELO_IMAGEM = "orbit.lab.roleplay.modelo.imagem"
     private const val KEY_ROLEPLAY_RITMO = "orbit.lab.roleplay.ritmo"
     private const val KEY_ROLEPLAY_INICIATIVA = "orbit.lab.roleplay.iniciativa"
+    private const val KEY_ROLEPLAY_CATALOGO = "orbit.lab.roleplay.catalogo"
     private const val KEY_ROLEPLAY_SYNC = "orbit.lab.roleplay.sync"
     private const val KEY_ROLEPLAY_IMAGENS_DIA = "orbit.lab.roleplay.imagens.dia"
     private const val KEY_ROLEPLAY_IMAGENS_CONTA = "orbit.lab.roleplay.imagens.conta"
@@ -158,6 +165,9 @@ object PrefsRepository {
     private val _roleplayRitmo = MutableStateFlow(1)
     val roleplayRitmo: StateFlow<Int> = _roleplayRitmo.asStateFlow()
     /** Pessoas mandam mensagem por conta própria enquanto o tempo passa. */
+    /** Catálogo de modelos salvos (OpenRouter e Groq) pra trocar rápido, nos ajustes ou na cena. */
+    private val _roleplayCatalogo = MutableStateFlow<List<ModeloSalvo>>(emptyList())
+    val roleplayCatalogo: StateFlow<List<ModeloSalvo>> = _roleplayCatalogo.asStateFlow()
     private val _roleplayIniciativa = MutableStateFlow(true)
     val roleplayIniciativa: StateFlow<Boolean> = _roleplayIniciativa.asStateFlow()
 
@@ -212,6 +222,13 @@ object PrefsRepository {
         _roleplayModeloImagem.value = prefs.getString(KEY_ROLEPLAY_MODELO_IMAGEM, "").orEmpty()
         _roleplayRitmo.value = prefs.getInt(KEY_ROLEPLAY_RITMO, 1)
         _roleplayIniciativa.value = prefs.getBoolean(KEY_ROLEPLAY_INICIATIVA, true)
+        _roleplayCatalogo.value = lerCatalogo()
+        // Primeira vez: o catálogo começa com os modelos que já estavam em uso.
+        if (!prefs.contains(KEY_ROLEPLAY_CATALOGO)) {
+            listOf(_roleplayModelo.value, _roleplayModeloMemoria.value)
+                .filter { it.isNotBlank() }.distinct()
+                .forEach { salvarNoCatalogo(it, "") }
+        }
         _roleplaySync.value = prefs.getBoolean(KEY_ROLEPLAY_SYNC, true)
         _bolhaAtiva.value = prefs.getBoolean(KEY_BOLHA_ATIVA, false)
         bolhaLadoEsquerdo = prefs.getBoolean(KEY_BOLHA_LADO_ESQ, true)
@@ -441,6 +458,37 @@ object PrefsRepository {
         if (::prefs.isInitialized) prefs.edit().putInt(KEY_ROLEPLAY_RITMO, ritmo).apply()
     }
 
+    private fun lerCatalogo(): List<ModeloSalvo> = runCatching {
+        val arr = org.json.JSONArray(prefs.getString(KEY_ROLEPLAY_CATALOGO, "[]"))
+        (0 until arr.length()).mapNotNull { i ->
+            val o = arr.optJSONObject(i) ?: return@mapNotNull null
+            val id = o.optString("id").trim()
+            if (id.isBlank()) null else ModeloSalvo(id, o.optString("apelido").trim())
+        }
+    }.getOrDefault(emptyList())
+
+    private fun gravarCatalogo(lista: List<ModeloSalvo>) {
+        _roleplayCatalogo.value = lista
+        if (!::prefs.isInitialized) return
+        val arr = org.json.JSONArray()
+        lista.forEach { arr.put(org.json.JSONObject().put("id", it.id).put("apelido", it.apelido)) }
+        prefs.edit().putString(KEY_ROLEPLAY_CATALOGO, arr.toString()).apply()
+    }
+
+    /** Guarda (ou renomeia) um modelo no catálogo. Mesmo id não duplica. */
+    fun salvarNoCatalogo(id: String, apelido: String) {
+        val limpo = id.trim()
+        if (limpo.isBlank()) return
+        val atual = _roleplayCatalogo.value
+        val i = atual.indexOfFirst { it.id.equals(limpo, ignoreCase = true) }
+        val novo = ModeloSalvo(limpo, apelido.trim())
+        gravarCatalogo(if (i >= 0) atual.toMutableList().also { it[i] = novo.copy(apelido = novo.apelido.ifBlank { atual[i].apelido }) } else atual + novo)
+    }
+
+    fun removerDoCatalogo(id: String) {
+        gravarCatalogo(_roleplayCatalogo.value.filterNot { it.id == id })
+    }
+
     fun salvarRoleplayIniciativa(ligado: Boolean) {
         _roleplayIniciativa.value = ligado
         if (::prefs.isInitialized) prefs.edit().putBoolean(KEY_ROLEPLAY_INICIATIVA, ligado).apply()
@@ -584,6 +632,7 @@ object PrefsRepository {
         _roleplayTemChave.value = false
         _roleplayTemChaveOpenRouter.value = false
         _roleplayTemChaveGroq.value = false
+        _roleplayCatalogo.value = emptyList()
         _roleplayModelo.value = ""
         _roleplayLiberado.value = false
         _roleplayModeloMemoria.value = ""
