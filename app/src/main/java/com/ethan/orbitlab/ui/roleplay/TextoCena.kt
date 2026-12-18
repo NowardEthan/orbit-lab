@@ -40,6 +40,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ethan.orbitlab.ui.theme.OrbitTokens
+import com.ethan.orbitlab.data.roleplay.retrato
 
 /** Cores da cena: narração em pérola, ação recuada, fala acesa. */
 internal object CoresCena {

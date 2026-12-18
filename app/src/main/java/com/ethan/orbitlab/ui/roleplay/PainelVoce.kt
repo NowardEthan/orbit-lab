@@ -80,6 +80,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
+import com.ethan.orbitlab.data.roleplay.pertoDeVoce
 
 private val Coral = Color(0xFFE8968A)
 private val FundoPainel = Color(0xFF1D1F23)

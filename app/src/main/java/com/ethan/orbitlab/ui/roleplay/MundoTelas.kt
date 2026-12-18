@@ -124,6 +124,17 @@ import com.ethan.orbitlab.ui.theme.OrbitMetrics
 import com.ethan.orbitlab.ui.theme.OrbitTokens
 import com.ethan.orbitlab.ui.theme.orbitPressable
 import kotlinx.coroutines.launch
+import com.ethan.orbitlab.data.roleplay.contatoPorNome
+import com.ethan.orbitlab.data.roleplay.esperarAte
+import com.ethan.orbitlab.data.roleplay.lerLinhaCelular
+import com.ethan.orbitlab.data.roleplay.lerMensagem
+import com.ethan.orbitlab.data.roleplay.bateriaDoCelular
+import com.ethan.orbitlab.data.roleplay.definirCarregando
+import com.ethan.orbitlab.data.roleplay.minutosEntre
+import com.ethan.orbitlab.data.roleplay.minutosParaEncher
+import com.ethan.orbitlab.data.roleplay.textoMinutos
+import com.ethan.orbitlab.data.roleplay.atualizarMemoria
+import com.ethan.orbitlab.data.roleplay.reconstruirMemoria
 
 // ───────────── Lista (seção «Mundos») ─────────────
 

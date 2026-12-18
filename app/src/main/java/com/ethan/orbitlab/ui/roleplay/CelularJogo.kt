@@ -196,6 +196,16 @@ import com.ethan.orbitlab.data.roleplay.procurarLojas
 import com.ethan.orbitlab.data.roleplay.abrirAnexo
 import com.ethan.orbitlab.data.roleplay.abrirGrupo
 import com.ethan.orbitlab.data.roleplay.atualizarCelularPelaHistoria
+import com.ethan.orbitlab.data.roleplay.enviarEmail
+import com.ethan.orbitlab.data.roleplay.gerarImagemDeNovo
+import com.ethan.orbitlab.data.roleplay.gerarRetrato
+import com.ethan.orbitlab.data.roleplay.mandarFoto
+import com.ethan.orbitlab.data.roleplay.marcarEmailLido
+import com.ethan.orbitlab.data.roleplay.perfil
+import com.ethan.orbitlab.data.roleplay.pertoDeVoce
+import com.ethan.orbitlab.data.roleplay.salvarAparencia
+import com.ethan.orbitlab.data.roleplay.salvarNotas
+import com.ethan.orbitlab.data.roleplay.tentarDeNovo
 
 /** Telas do celular do jogo. */
 private sealed interface TelaCel {
