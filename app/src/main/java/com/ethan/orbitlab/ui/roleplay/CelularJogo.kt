@@ -115,6 +115,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -808,7 +809,7 @@ private fun AppMensagens(
     val gruposVisiveis = grupos
         .filter { busca.isBlank() || it.nome.contains(busca.trim(), ignoreCase = true) || it.membros.any { m -> m.contains(busca.trim(), ignoreCase = true) } }
         .filter { !soNaoLidas || it.naoLidas > 0 }
-        .sortedWith(compareByDescending<Cidade.Grupo> { it.naoLidas > 0 }.thenByDescending { it.ultimaVez }.thenByDescending { it.msgs.size })
+        .sortedWith(compareByDescending<Cidade.Grupo> { it.naoLidas > 0 }.thenByDescending { maxOf(it.ultimaVez, it.msgs.lastOrNull()?.quando ?: -1) }.thenByDescending { it.msgs.size })
     if (confirmarAtualizar) {
         AlertDialog(
             onDismissRequest = { confirmarAtualizar = false },
@@ -826,8 +827,15 @@ private fun AppMensagens(
             dismissButton = { TextButton(onClick = { confirmarAtualizar = false }) { Text("Cancelar", color = OrbitTokens.textMidN) } },
         )
     }
+    // Mais recente primeiro (minuto do jogo da última mensagem); conversas antigas, sem registro, pelo tamanho.
+    fun recenteContato(n: String): Long = celular.conversas[n]?.lastOrNull()?.quando ?: -1
+    fun recenteGrupo(g: Cidade.Grupo): Long = maxOf(g.ultimaVez, g.msgs.lastOrNull()?.quando ?: -1)
     val ordem = todos
-        .sortedWith(compareByDescending<String> { naoLidas(it) > 0 }.thenByDescending { celular.conversas[it]?.size ?: 0 })
+        .sortedWith(
+            compareByDescending<String> { naoLidas(it) > 0 }
+                .thenByDescending { recenteContato(it) }
+                .thenByDescending { celular.conversas[it]?.size ?: 0 },
+        )
         .filter { busca.isBlank() || it.contains(busca.trim(), ignoreCase = true) }
         .filter { !soNaoLidas || naoLidas(it) > 0 }
     Column(Modifier.fillMaxSize().background(Color(0xFF111214))) {
@@ -899,9 +907,11 @@ private fun AppMensagens(
                     LinhaGrupo(g, "$mundoId|grupo|${g.id}" in andando) { onGrupo(g.id) }
                 }
             } else {
-            items(gruposVisiveis, key = { "tg" + it.id }) { g ->
-                LinhaGrupo(g, "$mundoId|grupo|${g.id}" in andando) { onGrupo(g.id) }
-            }
+            // «Todas»: grupos e pessoas na mesma lista, quem falou por último em cima.
+            val misturada: List<Any> = (gruposVisiveis + ordem).sortedWith(
+                compareByDescending<Any> { if (it is Cidade.Grupo) it.naoLidas > 0 else naoLidas(it as String) > 0 }
+                    .thenByDescending { if (it is Cidade.Grupo) recenteGrupo(it) else recenteContato(it as String) },
+            )
             if (ordem.isEmpty() && gruposVisiveis.isEmpty()) {
                 item {
                     Text(
@@ -916,7 +926,12 @@ private fun AppMensagens(
                     )
                 }
             }
-            items(ordem, key = { it }) { nome ->
+            items(misturada, key = { if (it is Cidade.Grupo) "tg" + it.id else "c" + it }) { item ->
+                if (item is Cidade.Grupo) {
+                    LinhaGrupo(item, "$mundoId|grupo|${item.id}" in andando) { onGrupo(item.id) }
+                    return@items
+                }
+                val nome = item as String
                 val ultima = celular.conversas[nome]?.lastOrNull()
                 val nl = naoLidas(nome)
                 val escrevendo = "$mundoId|$nome" in digitando
@@ -1041,7 +1056,7 @@ private fun AppConversa(
             .lastOrNull { it.texto.contains(contato.substringBefore(' '), ignoreCase = true) }
             ?.texto?.trim('*', ' ')
     }
-    var texto by remember { mutableStateOf("") }
+    var texto by rememberSaveable(contato) { mutableStateOf("") }
     var anexo by remember { mutableStateOf(false) }
     var escolherFoto by remember { mutableStateOf(false) }
     var respondendo by remember { mutableStateOf<MundoRepository.MsgCel?>(null) }
@@ -1051,6 +1066,11 @@ private fun AppConversa(
     val clipboard = LocalClipboardManager.current
     val primeiroNome = contato.substringBefore(' ')
     val lista = rememberLazyListState()
+    // Quantas estavam sem ler quando a conversa abriu: marca onde começam as novas.
+    val novasAoAbrir = remember(contato) {
+        celular.naoLidas.entries.firstOrNull { it.key.equals(contato, ignoreCase = true) }?.value ?: 0
+    }
+    val inicioDasNovas = if (novasAoAbrir > 0) (msgs.size - novasAoAbrir).coerceAtLeast(0) else -1
     LaunchedEffect(msgs.size) { MundoRepository.marcarLidas(mundoId, contato) }
     LaunchedEffect(msgs.size, escrevendo, motivoSemResposta) {
         val total = msgs.size + (if (escrevendo) 1 else 0) + (if (motivoSemResposta != null) 1 else 0)
@@ -1118,9 +1138,14 @@ private fun AppConversa(
             }
             items(msgs.size, key = { msgs[it].id }) { i ->
                 val m = msgs[i]
+                val diaAqui = MundoRepository.rotuloDoDia(mundoId, m.quando)
+                val diaAntes = msgs.getOrNull(i - 1)?.let { MundoRepository.rotuloDoDia(mundoId, it.quando) }
+                val mudouDia = diaAqui != null && diaAqui != diaAntes
+                if (mudouDia) SeparadorCel(diaAqui.orEmpty())
+                if (i == inicioDasNovas && i > 0) SeparadorCel(if (novasAoAbrir == 1) "1 mensagem não lida" else "$novasAoAbrir mensagens não lidas", destaque = true)
                 BolhaCel(
                     m,
-                    juntaComAnterior = msgs.getOrNull(i - 1)?.deMim == m.deMim,
+                    juntaComAnterior = !mudouDia && i != inicioDasNovas && msgs.getOrNull(i - 1)?.deMim == m.deMim,
                     nomeContato = primeiroNome,
                     status = null,
                     onResponder = { respondendo = m },
@@ -1207,7 +1232,7 @@ private fun AppConversa(
                 Icon(Icons.Rounded.Add, contentDescription = "Anexar", tint = if (anexo) VerdeMsg else OrbitTokens.textMidN)
             }
             Box(Modifier.weight(1f)) {
-                LinhaEscrever(texto, { texto = it }, "Mensagem", habilitado = true, cor = VerdeMsg) {
+                LinhaEscrever(texto, { texto = it; if (it.isNotBlank()) MundoRepository.usuarioMexeu(mundoId, contato) }, "Mensagem", habilitado = true, cor = VerdeMsg) {
                     MundoRepository.conversarPeloCelular(mundoId, contato, texto, respondendo)
                     texto = ""
                     respondendo = null
@@ -1275,6 +1300,23 @@ private fun AppConversa(
                 }
             },
             confirmButton = { TextButton(onClick = { escolherFoto = false }) { Text("Fechar", color = OrbitTokens.textHiN) } },
+        )
+    }
+}
+
+/** Pílula no meio da conversa: «Hoje», «Ontem», «3 mensagens não lidas». */
+@Composable
+internal fun SeparadorCel(texto: String, destaque: Boolean = false) {
+    Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+        Text(
+            texto,
+            color = if (destaque) VerdeMsg else OrbitTokens.textMidN,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            modifier = Modifier
+                .clip(RoundedCornerShape(99.dp))
+                .background(OrbitTokens.graphiteRaised)
+                .padding(horizontal = 12.dp, vertical = 5.dp),
         )
     }
 }
@@ -3871,7 +3913,7 @@ private fun AppGrupo(
     val cidade by Cidade.dados.collectAsState()
     val andando by MundoRepository.cidadeAndando.collectAsState()
     val g = cidade[mundoId]?.grupos?.firstOrNull { it.id == grupoId }
-    var texto by remember { mutableStateOf("") }
+    var texto by rememberSaveable(grupoId) { mutableStateOf("") }
     var apagar by remember { mutableStateOf(false) }
     var membro by remember { mutableStateOf<String?>(null) }
     var anexoAberto by remember { mutableStateOf<String?>(null) }
@@ -3968,7 +4010,10 @@ private fun AppGrupo(
             }
             itemsIndexed(g.msgs, key = { _, m -> m.id }) { i, m ->
                 val minha = m.autor.isBlank()
-                val mesmoAutor = i > 0 && g.msgs[i - 1].autor == m.autor
+                val diaAqui = MundoRepository.rotuloDoDia(mundoId, m.quando)
+                val mudouDia = diaAqui != null && diaAqui != g.msgs.getOrNull(i - 1)?.let { MundoRepository.rotuloDoDia(mundoId, it.quando) }
+                if (mudouDia) SeparadorCel(diaAqui.orEmpty())
+                val mesmoAutor = !mudouDia && i > 0 && g.msgs[i - 1].autor == m.autor
                 Row(
                     Modifier.fillMaxWidth().padding(top = if (mesmoAutor) 0.dp else 6.dp),
                     horizontalArrangement = if (minha) Arrangement.End else Arrangement.Start,

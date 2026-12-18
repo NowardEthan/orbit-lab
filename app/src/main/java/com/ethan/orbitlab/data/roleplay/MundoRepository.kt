@@ -249,6 +249,8 @@ object MundoRepository {
         val vista: Boolean = false,
         /** Mensagem que é uma foto da galeria. */
         val fotoId: String = "",
+        /** Minuto absoluto do jogo em que a mensagem chegou ou saiu (-1 = mensagem antiga, sem registro). */
+        val quando: Long = -1,
     )
 
     /** Um e-mail no celular/notebook do personagem. */
@@ -570,6 +572,7 @@ object MundoRepository {
                                 reacao = m.optString("reacao"),
                                 vista = m.optBoolean("vista", true),
                                 fotoId = m.optString("foto"),
+                                quando = m.optLong("q", -1),
                             )
                         }
                     },
@@ -792,7 +795,7 @@ object MundoRepository {
                                         put(
                                             JSONObject().put("eu", it.deMim).put("texto", it.texto).put("hora", it.hora)
                                                 .put("id", it.id).put("cit", it.citacao).put("citEu", it.citacaoDeMim)
-                                                .put("reacao", it.reacao).put("vista", it.vista).put("foto", it.fotoId),
+                                                .put("reacao", it.reacao).put("vista", it.vista).put("foto", it.fotoId).put("q", it.quando),
                                         )
                                     }
                                 },
@@ -1073,7 +1076,8 @@ object MundoRepository {
     /** «[foto: …]», «[Foto - …]», «[imagem: …]», «[selfie: …]» em qualquer lugar da mensagem. */
     private val FOTO_EM_TEXTO = Regex("\\[\\s*(?:foto|imagem|selfie|print|📷)\\s*[:\\-–—]\\s*(.+?)\\s*\\]", RegexOption.IGNORE_CASE)
 
-    private fun registrarMsg(mundoId: String, contato: String, msg: MsgCel, naoLida: Boolean, naLinha: Boolean = true) {
+    private fun registrarMsg(mundoId: String, contato: String, msgOriginal: MsgCel, naoLida: Boolean, naLinha: Boolean = true) {
+        val msg = if (msgOriginal.quando >= 0) msgOriginal else msgOriginal.copy(quando = agoraAbsoluto(mundoId))
         // Foto que a pessoa mandou escrita como texto: vira foto de verdade (e imagem, se as fotos com IA estiverem ligadas).
         if (!msg.deMim && msg.fotoId.isBlank()) {
             FOTO_EM_TEXTO.find(msg.texto)?.let { m ->
@@ -1258,8 +1262,32 @@ object MundoRepository {
         )
         registrarMsg(mundoId, contato, msg, naoLida = false)
         gravar()
+        usuarioMexeu(mundoId, contato)
         responderPeloCelular(mundoId, contato)
     }
+
+    /** Último envio ou toque no teclado do usuário em cada conversa (mundo|contato → ms). */
+    private val ultimoToqueDoUsuario = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /** O usuário mandou ou está digitando: o contato espera ele terminar antes de responder. */
+    fun usuarioMexeu(mundoId: String, contato: String) {
+        ultimoToqueDoUsuario["$mundoId|$contato"] = System.currentTimeMillis()
+    }
+
+    /**
+     * Espera o usuário terminar de mandar (várias mensagens seguidas viram um bloco só): pelo menos
+     * [PAUSA_DO_USUARIO_MS] sem enviar nem digitar, até no máximo 45 s.
+     */
+    private suspend fun esperarUsuarioTerminar(k: String) {
+        val limite = System.currentTimeMillis() + 45_000
+        while (System.currentTimeMillis() < limite) {
+            val desde = System.currentTimeMillis() - (ultimoToqueDoUsuario[k] ?: 0L)
+            if (desde >= PAUSA_DO_USUARIO_MS) return
+            kotlinx.coroutines.delay((PAUSA_DO_USUARIO_MS - desde).coerceIn(200, 1500))
+        }
+    }
+
+    private const val PAUSA_DO_USUARIO_MS = 4_500L
 
     private fun mexerNaConversa(mundoId: String, contato: String, f: (List<MsgCel>) -> List<MsgCel>) {
         val c = celular(mundoId)
@@ -2753,6 +2781,7 @@ object MundoRepository {
         scope.launch {
             try {
             kotlinx.coroutines.delay(1200L + random.nextInt(2500))
+            if (!iniciativa) esperarUsuarioTerminar(k)
         val historico = celular(mundoId).conversas[contato].orEmpty().takeLast(24)
         val lembra = runCatching {
             val falasMundo = _sessoes.value[mundoId].orEmpty()
@@ -3322,6 +3351,25 @@ object MundoRepository {
 
     // ───────────── Relógio ─────────────
 
+    /**
+     * Separador de dia das conversas: «Hoje», «Ontem», «Terça» (até 6 dias) ou a data do jogo.
+     * [quando] é o minuto absoluto da mensagem; null se ela não tem registro.
+     */
+    fun rotuloDoDia(mundoId: String, quando: Long): String? {
+        if (quando < 0) return null
+        val agora = agoraAbsoluto(mundoId)
+        val diaMsg = quando / 1440
+        val diff = (agora / 1440 - diaMsg).toInt()
+        if (diff <= 0) return "Hoje"
+        if (diff == 1) return "Ontem"
+        val semanaHoje = dia(_estados.value[mundoId]?.hora.orEmpty())
+        if (diff < 7 && semanaHoje != null) {
+            return DIAS[((semanaHoje - diff) % 7 + 7) % 7].replaceFirstChar { it.uppercase() }
+        }
+        MundoVivo.hoje(mundoId, diaMsg.toInt())?.let { return MundoVivo.dataPorExtenso(it).replaceFirstChar { c -> c.uppercase() } }
+        return "Há $diff dias"
+    }
+
     private val DIAS = listOf("domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado")
 
     /** «terça, 23:50» + 20 → «quarta, 00:10». Sem dia na hora, só troca o horário. */
@@ -3580,7 +3628,8 @@ object MundoRepository {
     }
 
     /** Minutos absolutos do jogo (dia da Vida + hora), pro correio. */
-    private fun agoraAbsoluto(mundoId: String): Long =
+    /** Minuto absoluto do jogo agora (dia da Vida × 1440 + hora). */
+    fun agoraAbsoluto(mundoId: String): Long =
         Vida.de(mundoId).dia * 1440L + (minutos(_estados.value[mundoId]?.hora.orEmpty()) ?: 720)
 
     /** Cartas cujo tempo de viagem passou: a resposta chega agora. */
@@ -6370,7 +6419,7 @@ object MundoRepository {
     /** O usuário escreve no grupo; quem tem a ver responde (de 0 a 3, cada um no seu jeito). */
     fun falarNoGrupo(mundoId: String, grupoId: String, texto: String) {
         val t = texto.trim().ifBlank { return }
-        Cidade.adicionarMsg(mundoId, grupoId, "", t, _estados.value[mundoId]?.hora.orEmpty(), naoLida = false)
+        Cidade.adicionarMsg(mundoId, grupoId, "", t, _estados.value[mundoId]?.hora.orEmpty(), naoLida = false, quando = agoraAbsoluto(mundoId))
         respostasDoGrupo(mundoId, grupoId, iniciativa = false)
     }
 
@@ -6446,7 +6495,7 @@ object MundoRepository {
                     val h = x.optString("hora").trim().takeIf { modo == "andou" && Regex("^\\d{1,2}:\\d{2}$").matches(it) }
                         ?.let { if (dia != null) "$dia, $it" else it } ?: _estados.value[mundoId]?.hora.orEmpty()
                     if (modo == "resposta" && i > 0) kotlinx.coroutines.delay((900L + tx.length * 30L).coerceAtMost(4000))
-                    Cidade.adicionarMsg(mundoId, grupoId, autor, limparTextoDeMensagem(tx), h, naoLida = true, anexoTipo = anTipo, anexoNome = anNome)
+                    Cidade.adicionarMsg(mundoId, grupoId, autor, limparTextoDeMensagem(tx), h, naoLida = true, anexoTipo = anTipo, anexoNome = anNome, quando = agoraAbsoluto(mundoId))
                     ditas += "$autor: $tx" + if (anNome.isNotBlank()) " [$anNome]" else ""
                 }
                 raiz.optString("combinado").trim().takeIf { it.length > 4 }?.let { adicionarCompromisso(mundoId, it) }
@@ -6691,7 +6740,7 @@ object MundoRepository {
         val (id, novo) = Cidade.garantirGrupo(mundoId, nomeG, 0, listOf(a), "")
         val g = Cidade.grupo(mundoId, id) ?: return false
         if (repetida(t, g.msgs.map { it.texto })) return false
-        Cidade.adicionarMsg(mundoId, id, a, t, hora, naoLida)
+        Cidade.adicionarMsg(mundoId, id, a, t, hora, naoLida, quando = agoraAbsoluto(mundoId))
         if (novo) _aviso.value = "Você está no grupo $nomeG"
         Cidade.mexerGrupo(mundoId, id) { it.copy(ultimaVez = maxOf(it.ultimaVez, agoraAbsoluto(mundoId))) }
         return true

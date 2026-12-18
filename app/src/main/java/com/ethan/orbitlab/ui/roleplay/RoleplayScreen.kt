@@ -57,6 +57,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
@@ -108,6 +109,48 @@ private sealed interface TelaRp {
     data class MemoriaMundo(val id: String) : TelaRp
 }
 
+/** Pra onde o voltar do sistema leva: o mesmo lugar que a seta de voltar de cada tela. */
+private fun telaAnterior(t: TelaRp): TelaRp = when (t) {
+    TelaRp.Lista, TelaRp.Config -> TelaRp.Lista
+    is TelaRp.Editor -> t.depois ?: TelaRp.Lista
+    is TelaRp.Criador -> if (t.idEditando == null && t.depois != null) t.depois else TelaRp.Editor(t.idEditando, null, t.mundoId, t.depois)
+    is TelaRp.Memoria -> TelaRp.Conversa(t.cenaId)
+    is TelaRp.Conversa -> TelaRp.Lista
+    is TelaRp.EditorMundo -> if (t.id != null) TelaRp.Sessao(t.id) else TelaRp.Lista
+    is TelaRp.CriadorMundo -> TelaRp.EditorMundo(t.id, t.base)
+    is TelaRp.Sessao -> TelaRp.Lista
+    is TelaRp.MemoriaMundo -> TelaRp.Sessao(t.id)
+}
+
+/** Guarda só telas que dá pra reabrir pelo id; rascunho de criação não é salvo (volta pra lista). */
+private val TelaRpSaver = androidx.compose.runtime.saveable.Saver<TelaRp, String>(
+    save = { t ->
+        when (t) {
+            TelaRp.Config -> "config"
+            is TelaRp.Conversa -> "conversa:" + t.id
+            is TelaRp.Memoria -> "memoria:" + t.cenaId
+            is TelaRp.Sessao -> "sessao:" + t.id
+            is TelaRp.MemoriaMundo -> "memoriaMundo:" + t.id
+            is TelaRp.EditorMundo -> if (t.id != null && t.rascunho == null) "editorMundo:" + t.id else "lista"
+            is TelaRp.Editor -> if (t.id != null && t.rascunho == null && t.depois == null && t.mundoId == null) "editor:" + t.id else "lista"
+            else -> "lista"
+        }
+    },
+    restore = { v ->
+        val id = v.substringAfter(':', "")
+        when (v.substringBefore(':')) {
+            "config" -> TelaRp.Config
+            "conversa" -> TelaRp.Conversa(id)
+            "memoria" -> TelaRp.Memoria(id)
+            "sessao" -> TelaRp.Sessao(id)
+            "memoriaMundo" -> TelaRp.MemoriaMundo(id)
+            "editorMundo" -> TelaRp.EditorMundo(id)
+            "editor" -> TelaRp.Editor(id)
+            else -> TelaRp.Lista
+        }
+    },
+)
+
 /**
  * Roleplay privado (só para o dono do aparelho): personagens, conversa e configuração da
  * chave/modelo do OpenRouter. Tudo fica local.
@@ -119,12 +162,13 @@ fun RoleplayScreen(onBack: () -> Unit) {
         RoleplayRepository.carregar(context)
         com.ethan.orbitlab.data.roleplay.MundoRepository.carregar(context)
     }
-    var tela by remember { mutableStateOf<TelaRp>(TelaRp.Lista) }
+    // Sobrevive a girar a tela e ao sistema fechar o app em segundo plano (rascunhos de criação voltam pra lista).
+    var tela by rememberSaveable(stateSaver = TelaRpSaver) { mutableStateOf<TelaRp>(TelaRp.Lista) }
     val voltar: () -> Unit = {
         if (tela == TelaRp.Lista) {
             onBack()
         } else {
-            tela = TelaRp.Lista
+            tela = telaAnterior(tela)
         }
     }
     BackHandler(onBack = voltar)

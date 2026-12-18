@@ -102,6 +102,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -650,9 +652,9 @@ internal fun SessaoMundo(
     val estado = estados[id] ?: MundoRepository.Estado()
     val jogo = mundo?.jogo == true
     val local = estado.local.ifBlank { memorias[id]?.local.orEmpty() }
-    var painelAberto by remember { mutableStateOf(false) }
+    var painelAberto by rememberSaveable(id) { mutableStateOf(false) }
     // Celular do jogo: null = fechado, "" = lista de conversas, nome = conversa aberta.
-    var celularAberto by remember { mutableStateOf<String?>(null) }
+    var celularAberto by rememberSaveable(id) { mutableStateOf<String?>(null) }
     val celular = celulares[id] ?: MundoRepository.Celular()
     val jogador = jogadores[id] ?: MundoRepository.Jogador()
     var avisoNaTela by remember { mutableStateOf<String?>(null) }
@@ -682,27 +684,37 @@ internal fun SessaoMundo(
     val locais = remember(falas) { falas.map { if (it.doUsuario) null else MundoRepository.lerEstado(it.texto) } }
     val aqui = gerando?.mundoId == id
     val ocupado = gerando != null
-    var texto by remember { mutableStateOf("") }
+    var texto by rememberSaveable(id) { mutableStateOf("") }
     var falaApagar by remember { mutableStateOf<RoleplayRepository.Fala?>(null) }
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     var confirmarRecomecar by remember { mutableStateOf(false) }
     val lista = rememberLazyListState()
 
+    // Acompanha o fim só enquanto você está lá embaixo. Subiu pra reler? A lista fica parada e aparece «continuar lendo».
+    var seguirFim by remember(id) { mutableStateOf(true) }
+    LaunchedEffect(lista) {
+        androidx.compose.runtime.snapshotFlow { lista.isScrollInProgress }.collect { rolando ->
+            if (!rolando) seguirFim = !lista.canScrollForward
+        }
+    }
     LaunchedEffect(falas.size, aqui) {
+        // Sua própria jogada sempre leva pro fim.
+        if (falas.lastOrNull()?.doUsuario == true) seguirFim = true
         val total = lista.layoutInfo.totalItemsCount
-        if (total > 0) lista.animateScrollToItem(total - 1)
+        if (seguirFim && total > 0) lista.animateScrollToItem(total - 1)
     }
     LaunchedEffect(gerando?.texto?.length) {
         val total = lista.layoutInfo.totalItemsCount
-        if (aqui && total > 0) lista.scrollToItem(total - 1, Int.MAX_VALUE / 2)
+        if (aqui && seguirFim && total > 0) lista.scrollToItem(total - 1, Int.MAX_VALUE / 2)
     }
+    val escopoLista = androidx.compose.runtime.rememberCoroutineScope()
     LaunchedEffect(id) {
         MundoRepository.limparErro()
         MundoRepository.marcarAberto(id)
     }
     // Quem aparece falando nas últimas narrações: vai no topo («Helena e Derek na cena»).
     val naCena = remember(falas) { quemNaCena(falas) }
-    var modoAcao by remember { mutableStateOf(false) }
+    var modoAcao by rememberSaveable(id) { mutableStateOf(false) }
 
     // Notificação de mensagem/e-mail novo com o celular fechado.
     var notificacao by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -880,6 +892,32 @@ internal fun SessaoMundo(
                     .height(28.dp)
                     .background(Brush.verticalGradient(listOf(OrbitTokens.graphiteBg, Color.Transparent))),
             )
+            androidx.compose.animation.AnimatedVisibility(
+                visible = !seguirFim && lista.canScrollForward,
+                enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.slideInVertically { it / 2 },
+                exit = androidx.compose.animation.fadeOut(),
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp),
+            ) {
+                Row(
+                    Modifier
+                        .clip(RoundedCornerShape(99.dp))
+                        .background(OrbitTokens.graphiteRaised)
+                        .border(1.dp, OrbitTokens.graphiteHair, RoundedCornerShape(99.dp))
+                        .orbitPressable(onClick = {
+                            seguirFim = true
+                            escopoLista.launch {
+                                val total = lista.layoutInfo.totalItemsCount
+                                if (total > 0) lista.scrollToItem(total - 1, Int.MAX_VALUE / 2)
+                            }
+                        })
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null, tint = OrbitTokens.textHiN, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (aqui) "Acompanhar a narração" else "Continuar lendo", color = OrbitTokens.textHiN, fontSize = 13.sp)
+                }
+            }
         }
         // Atalhos fixos acima do campo: refazer, esperar, passar o tempo.
         if (!ocupado && falas.isNotEmpty()) {

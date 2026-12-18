@@ -62,6 +62,8 @@ object Cidade {
         val anexoTipo: String = "",
         val anexoNome: String = "",
         val anexoConteudo: String = "",
+        /** Minuto absoluto do jogo (-1 = mensagem antiga). */
+        val quando: Long = -1,
     )
 
     data class Grupo(
@@ -253,13 +255,14 @@ object Cidade {
         naoLida: Boolean,
         anexoTipo: String = "",
         anexoNome: String = "",
+        quando: Long = -1,
     ) {
         mexer(mundoId) { d ->
             d.copy(
                 grupos = d.grupos.map { g ->
                     if (g.id != grupoId) g
                     else g.copy(
-                        msgs = (g.msgs + MsgGrupo(novaId(), autor, texto, hora, anexoTipo, anexoNome)).takeLast(300),
+                        msgs = (g.msgs + MsgGrupo(novaId(), autor, texto, hora, anexoTipo, anexoNome, quando = quando)).takeLast(300),
                         naoLidas = g.naoLidas + if (naoLida) 1 else 0,
                         membros = if (autor.isNotBlank() && g.membros.none { it.substringBefore(' ').equals(autor.substringBefore(' '), true) }) (g.membros + autor).take(40) else g.membros,
                     )
@@ -335,7 +338,7 @@ object Cidade {
             JSONObject().put("id", g.id).put("nome", g.nome).put("membros", JSONArray(g.membros)).put("naoLidas", g.naoLidas)
                 .put("total", g.total).put("ultimaVez", g.ultimaVez).put("sobre", g.sobre)
                 .put("msgs", JSONArray(g.msgs.map {
-                    JSONObject().put("id", it.id).put("autor", it.autor).put("texto", it.texto).put("hora", it.hora)
+                    JSONObject().put("id", it.id).put("autor", it.autor).put("texto", it.texto).put("hora", it.hora).put("q", it.quando)
                         .put("at", it.anexoTipo).put("an", it.anexoNome).put("ac", it.anexoConteudo)
                 }))
         }))
@@ -369,7 +372,7 @@ object Cidade {
             Grupo(
                 g.optString("id"), g.optString("nome"), strs(g.optJSONArray("membros")),
                 objs(g.optJSONArray("msgs")).map {
-                    MsgGrupo(it.optString("id"), it.optString("autor"), it.optString("texto"), it.optString("hora"), it.optString("at"), it.optString("an"), it.optString("ac"))
+                    MsgGrupo(it.optString("id"), it.optString("autor"), it.optString("texto"), it.optString("hora"), it.optString("at"), it.optString("an"), it.optString("ac"), it.optLong("q", -1))
                 },
                 g.optInt("naoLidas"), g.optInt("total"), g.optLong("ultimaVez", -1), g.optString("sobre"),
             )
