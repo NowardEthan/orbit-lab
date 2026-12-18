@@ -101,7 +101,7 @@ jobs:
       - name: Testes do roleplay
         run: |
           chmod +x gradlew
-          ./gradlew :app:testLabReleaseUnitTest --no-daemon --tests 'com.ethan.orbitlab.data.roleplay.*' \
+          ./gradlew :app:testLabDebugUnitTest --no-daemon --tests 'com.ethan.orbitlab.data.roleplay.*' \
             -PlabVersionCode=${{ inputs.version_code }} \
             -PlabVersionName=${{ inputs.version_name }}
 
