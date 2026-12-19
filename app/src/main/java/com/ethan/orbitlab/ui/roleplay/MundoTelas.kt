@@ -105,9 +105,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -137,6 +141,7 @@ import com.ethan.orbitlab.data.roleplay.minutosParaEncher
 import com.ethan.orbitlab.data.roleplay.textoMinutos
 import com.ethan.orbitlab.data.roleplay.atualizarMemoria
 import com.ethan.orbitlab.data.roleplay.reconstruirMemoria
+import com.ethan.orbitlab.data.roleplay.ehNarracao
 
 // ───────────── Lista (seção «Mundos») ─────────────
 
@@ -381,6 +386,7 @@ internal fun EditorMundo(
     var adulto by remember { mutableStateOf(existente?.adulto ?: false) }
     var epoca by remember { mutableStateOf(rascunho?.epoca?.ifBlank { null } ?: existente?.epoca.orEmpty()) }
     var poderes by remember { mutableStateOf(rascunho?.poderes ?: existente?.poderes ?: false) }
+    var tamanho by remember { mutableStateOf(existente?.tamanho.orEmpty()) }
     var desenvolvendo by remember { mutableStateOf(false) }
     var aviso by remember { mutableStateOf<String?>(null) }
     var confirmarApagar by remember { mutableStateOf(false) }
@@ -396,7 +402,7 @@ internal fun EditorMundo(
     ) {
         val salvar = {
             if (titulo.isNotBlank() || premissa.isNotBlank()) {
-                onSalvo(MundoRepository.salvarMundo(id, titulo, premissa, voce, abertura, elenco.toList(), jogo, justo, adulto, epoca, poderes))
+                onSalvo(MundoRepository.salvarMundo(id, titulo, premissa, voce, abertura, elenco.toList(), jogo, justo, adulto, epoca, poderes, tamanho))
             }
         }
         Cabecalho(
@@ -576,6 +582,23 @@ internal fun EditorMundo(
                 )
             }
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                TituloSecao("Tamanho da narração")
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ChipEscolha("Curta", tamanho == "curto") { tamanho = "curto" }
+                    ChipEscolha("Média", tamanho.isBlank()) { tamanho = "" }
+                    ChipEscolha("Longa", tamanho == "longo") { tamanho = "longo" }
+                }
+                Text(
+                    when (tamanho) {
+                        "curto" -> "Um ou dois parágrafos por vez: mais rápido e mais barato, bom pra conversa."
+                        "longo" -> "Até seis parágrafos, com mais ambiente e diálogo. Custa mais por narração."
+                        else -> "De um a quatro parágrafos curtos."
+                    },
+                    color = OrbitTokens.textLowN,
+                    fontSize = 12.sp,
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 TituloSecao("Regras")
                 CartaoGrupo {
                     LinhaRegra(
@@ -654,6 +677,9 @@ internal fun SessaoMundo(
     val custos by MundoRepository.custos.collectAsState()
     val progressos by MundoRepository.progressos.collectAsState()
     val bateriasTodas by MundoRepository.baterias.collectAsState()
+    val versoesTodas by MundoRepository.versoes.collectAsState()
+    val versoes = versoesTodas[id]
+    var direcaoAberta by remember { mutableStateOf(false) }
     val baterias = bateriasTodas[id]?.itens.orEmpty()
     val mundo = mundos.firstOrNull { it.id == id }
     // Relógio do mundo: anda só com a tela aberta e o app na frente.
@@ -879,6 +905,13 @@ internal fun SessaoMundo(
                             }
                             val custo = custos[f.id]
                             if (tudo.isNotEmpty() || custo != null) LinhaMudancas(tudo, custo)
+                            if (versoes != null && versoes.falaId == f.id && versoes.textos.size > 1 &&
+                                falas.lastOrNull { it.doUsuario || MundoRepository.ehNarracao(it) }?.id == f.id
+                            ) {
+                                SeletorVersoes(versoes.atual, versoes.textos.size, habilitado = !ocupado) { n ->
+                                    MundoRepository.trocarVersao(id, n)
+                                }
+                            }
                         }
                     }
                 }
@@ -950,6 +983,7 @@ internal fun SessaoMundo(
                     ChipIcone(Icons.Rounded.AutoStories, "Narrar") { MundoRepository.refazer(id) }
                 } else {
                     ChipIcone(Icons.Rounded.Refresh, "Refazer") { MundoRepository.refazer(id) }
+                    ChipIcone(Icons.Rounded.Tune, "Refazer com nota") { direcaoAberta = true }
                     ChipIcone(Icons.Rounded.Visibility, "Esperar e observar") { MundoRepository.continuar(id) }
                     if (jogo) BotaoPassarTempo { q -> MundoRepository.passarTempo(id, q) }
                 }
@@ -1044,11 +1078,20 @@ internal fun SessaoMundo(
         }
     }
 
+    if (direcaoAberta) {
+        DialogoDirecao(
+            onFechar = { direcaoAberta = false },
+            onRefazer = { nota -> direcaoAberta = false; MundoRepository.refazer(id, nota) },
+        )
+    }
     falaApagar?.let { f ->
         DialogoFala(
             texto = MundoRepository.semEstado(f.texto),
             rotuloApagar = "Apagar este trecho",
             onEditar = { novo -> MundoRepository.editarFala(id, f.id, novo) },
+            onEditarERenarrar = if (MundoRepository.podeRenarrar(id, f.id)) {
+                { novo -> MundoRepository.editarERenarrar(id, f.id, novo) }
+            } else null,
             onApagar = { MundoRepository.apagarFala(id, f.id) },
             onFechar = { falaApagar = null },
         )
@@ -2367,3 +2410,65 @@ private fun MensagemChegou(nome: String, texto: String, onClick: () -> Unit) {
     }
 }
 
+
+
+/** ‹ 2/3 › embaixo da última narração: as versões que o Refazer guardou. */
+@Composable
+private fun SeletorVersoes(atual: Int, total: Int, habilitado: Boolean, onTrocar: (Int) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        val podeVoltar = habilitado && atual > 0
+        val podeIr = habilitado && atual < total - 1
+        Icon(
+            Icons.Rounded.ChevronLeft,
+            contentDescription = "Versão anterior",
+            tint = if (podeVoltar) OrbitTokens.textHiN else OrbitTokens.textLowN.copy(alpha = 0.4f),
+            modifier = Modifier.size(32.dp).clip(RoundedCornerShape(99.dp))
+                .orbitPressable(onClick = { if (podeVoltar) onTrocar(atual - 1) }).padding(6.dp),
+        )
+        Text("${atual + 1}/$total", color = OrbitTokens.textMidN, fontSize = 12.sp)
+        Icon(
+            Icons.Rounded.ChevronRight,
+            contentDescription = "Próxima versão",
+            tint = if (podeIr) OrbitTokens.textHiN else OrbitTokens.textLowN.copy(alpha = 0.4f),
+            modifier = Modifier.size(32.dp).clip(RoundedCornerShape(99.dp))
+                .orbitPressable(onClick = { if (podeIr) onTrocar(atual + 1) }).padding(6.dp),
+        )
+        Spacer(Modifier.width(6.dp))
+        Text("versões desta cena", color = OrbitTokens.textLowN, fontSize = 12.sp)
+    }
+}
+
+/** Refazer com um toque de direção: um ou mais atalhos e/ou um texto livre. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DialogoDirecao(onFechar: () -> Unit, onRefazer: (String) -> Unit) {
+    val atalhos = listOf(
+        "Mais curto", "Mais longo", "Mais diálogo", "Menos drama", "Mais ação",
+        "Mais calmo", "Mais engraçado", "Sem pular o tempo", "Outro rumo",
+    )
+    val escolhidos = remember { mutableStateListOf<String>() }
+    var livre by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onFechar,
+        containerColor = OrbitTokens.graphiteRaised,
+        title = { Text("Refazer com uma nota", color = OrbitTokens.textHiN) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Diz como quer esta versão. A anterior fica guardada.", color = OrbitTokens.textMidN, fontSize = 13.sp)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    atalhos.forEach { a ->
+                        ChipEscolha(a, a in escolhidos) { if (a in escolhidos) escolhidos.remove(a) else escolhidos.add(a) }
+                    }
+                }
+                Campo("Ou escreva", livre, { livre = it }, "Ex.: foco na Helena; ela não aceita fácil", linhas = 2)
+            }
+        },
+        confirmButton = {
+            val nota = (escolhidos.map { it.lowercase() } + listOfNotNull(livre.trim().ifBlank { null })).joinToString("; ")
+            TextButton(onClick = { if (nota.isNotBlank()) onRefazer(nota) }, enabled = nota.isNotBlank()) {
+                Text("Refazer", color = if (nota.isNotBlank()) Perola else OrbitTokens.textLowN)
+            }
+        },
+        dismissButton = { TextButton(onClick = onFechar) { Text("Cancelar", color = OrbitTokens.textHiN) } },
+    )
+}

@@ -50,6 +50,8 @@ object MundoRepository {
         val epoca: String = "",
         /** Tem poderes/magia (mana e habilidades no jogo). */
         val poderes: Boolean = false,
+        /** Tamanho da narração: «curto», «longo» ou vazio (médio). */
+        val tamanho: String = "",
     ) {
         /** A época que vale: a escolhida ou a deduzida pela premissa. */
         val epocaReal: Epoca get() = Epoca.de(epoca) ?: Epoca.deduzir(premissa + " " + titulo)
@@ -492,6 +494,7 @@ object MundoRepository {
                     adulto = o.optBoolean("adulto", false),
                     epoca = o.optString("epoca"),
                     poderes = o.optBoolean("poderes", false),
+                    tamanho = o.optString("tamanho"),
                 )
             }
             val ss = raiz.optJSONObject("sessoes") ?: JSONObject()
@@ -693,7 +696,7 @@ object MundoRepository {
                                 .put("elenco", JSONArray(it.elenco))
                                 .put("jogo", it.jogo)
                                 .put("justo", it.justo).put("adulto", it.adulto)
-                                .put("epoca", it.epoca).put("poderes", it.poderes),
+                                .put("epoca", it.epoca).put("poderes", it.poderes).put("tamanho", it.tamanho),
                         )
                     }
                 },
@@ -892,9 +895,10 @@ object MundoRepository {
         adulto: Boolean = false,
         epoca: String = "",
         poderes: Boolean = false,
+        tamanho: String = "",
     ): String {
         val novoId = id ?: novaId()
-        val m = Mundo(novoId, titulo.trim(), premissa.trim(), voce.trim(), abertura.trim(), elenco.distinct(), jogo, justo, adulto, epoca, poderes)
+        val m = Mundo(novoId, titulo.trim(), premissa.trim(), voce.trim(), abertura.trim(), elenco.distinct(), jogo, justo, adulto, epoca, poderes, tamanho)
         _mundos.update { l -> if (l.any { it.id == novoId }) l.map { if (it.id == novoId) m else it } else l + m }
         if (id == null && m.abertura.isNotBlank()) {
             _sessoes.update { it + (novoId to listOf(Fala(novaId(), false, m.abertura))) }
@@ -967,6 +971,8 @@ object MundoRepository {
 
     /** Zera os controles em memória de um mundo (avisos já dados, ritmo das mensagens do narrador). */
     private fun esquecerControles(id: String) {
+        esquecerVersoes(id)
+        ultimoPedido.remove(id)
         ultimaMsgDoNarrador.remove(id)
         synchronized(avisados) { avisados.removeAll { it.startsWith("$id|") } }
     }
@@ -2642,8 +2648,12 @@ object MundoRepository {
     /** Primeira cena quando o mundo não tem abertura escrita. */
     fun comecar(mundoId: String) {
         if (_gerando.value != null) return
-        narrar(mundoId, pedido = "[Comece a sessão: situe o usuário — onde ele está, que horas são, o que está acontecendo ao redor e quem está por perto. Termine num ponto em que ele possa agir.]")
+        narrar(mundoId, pedido = PEDIDO_COMECAR)
     }
+
+    private const val PEDIDO_COMECAR =
+        "[Comece a sessão: situe o usuário — onde ele está, que horas são, o que está acontecendo ao redor e quem está por perto. Termine num ponto em que ele possa agir.]"
+    private const val MAX_VERSOES = 6
 
     /** O mundo segue sem o usuário fazer nada. */
     fun continuar(mundoId: String) {
@@ -2708,6 +2718,10 @@ object MundoRepository {
         val ultimaNarracao = falas.lastOrNull { ehNarracao(it) }?.id
         if (falaId != ultimaNarracao) return
         val i = instantaneos[mundoId]?.remove(falaId) ?: return
+        aplicarInstantaneo(mundoId, i)
+    }
+
+    private fun aplicarInstantaneo(mundoId: String, i: Instantaneo) {
         _estados.update { m -> if (i.estado != null) m + (mundoId to i.estado) else m - mundoId }
         _celulares.update { m -> m + (mundoId to celular(mundoId).copy(contas = i.contas, extrato = i.extrato)) }
         _baterias.update { m -> if (i.baterias != null) m + (mundoId to i.baterias) else m - mundoId }
@@ -2720,13 +2734,100 @@ object MundoRepository {
         Investimentos.restaurar(mundoId, i.investimentos)
     }
 
-    fun refazer(mundoId: String) {
+    /** O pedido que gerou a última narração (continuar, passar tempo…): Refazer usa de novo. Só em memória. */
+    private val ultimoPedido = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /**
+     * Versões da última narração: cada Refazer guarda a anterior, e dá pra voltar nela (‹ 1/3 ›) com o estado
+     * do jogo daquela versão (hora, dinheiro, bateria…). [falaId] é a narração na tela (o id não muda ao trocar);
+     * [ancora] é a fala que veio antes dela. Só em memória: fechar o app esquece as outras versões.
+     */
+    data class VersoesDaCena(val falaId: String, val ancora: String, val textos: List<String>, val atual: Int)
+
+    private val _versoes = MutableStateFlow<Map<String, VersoesDaCena>>(emptyMap())
+    val versoes: StateFlow<Map<String, VersoesDaCena>> = _versoes.asStateFlow()
+
+    /** Por mundo: índice da versão → como o jogo ficou depois dela. */
+    private val depoisDasVersoes = mutableMapOf<String, MutableMap<Int, Instantaneo>>()
+
+    private fun ancoraDe(falas: List<Fala>, i: Int): String =
+        falas.take(i).lastOrNull { it.doUsuario || ehNarracao(it) }?.id.orEmpty()
+
+    private fun esquecerVersoes(mundoId: String) {
+        _versoes.update { it - mundoId }
+        depoisDasVersoes.remove(mundoId)
+    }
+
+    /** Antes de refazer: a narração [i] entra (ou continua) na lista de versões, com o estado de agora. */
+    private fun guardarVersaoAtual(mundoId: String, i: Int) {
+        val falas = _sessoes.value[mundoId].orEmpty()
+        val narr = falas.getOrNull(i) ?: return
+        val ancora = ancoraDe(falas, i)
+        val v = _versoes.value[mundoId]?.takeIf { it.falaId == narr.id && it.ancora == ancora }
+        val nova = if (v != null) {
+            v.copy(textos = v.textos.toMutableList().also { it[v.atual] = narr.texto })
+        } else {
+            depoisDasVersoes.remove(mundoId)
+            VersoesDaCena(narr.id, ancora, listOf(narr.texto), 0)
+        }
+        depoisDasVersoes.getOrPut(mundoId) { mutableMapOf() }[nova.atual] = tirarInstantaneo(mundoId)
+        _versoes.update { it + (mundoId to nova) }
+    }
+
+    /** A narração nova acabou de entrar: vira mais uma versão se ela refaz a mesma cena; senão, esquece as versões. */
+    private fun anotarVersaoNova(mundoId: String, falaId: String) {
+        val v = _versoes.value[mundoId] ?: return
+        val falas = _sessoes.value[mundoId].orEmpty()
+        val i = falas.indexOfLast { it.id == falaId }
+        if (i < 0 || ancoraDe(falas, i) != v.ancora) return esquecerVersoes(mundoId)
+        val textos = (v.textos + falas[i].texto).takeLast(MAX_VERSOES)
+        val tirou = v.textos.size + 1 - textos.size
+        if (tirou > 0) {
+            depoisDasVersoes[mundoId]?.let { m ->
+                val velho = m.toMap()
+                m.clear()
+                velho.forEach { (k, d) -> if (k - tirou >= 0) m[k - tirou] = d }
+            }
+        }
+        _versoes.update { it + (mundoId to VersoesDaCena(falaId, v.ancora, textos, textos.lastIndex)) }
+    }
+
+    /** Volta pra outra versão da última narração, com o estado do jogo que ela tinha. */
+    fun trocarVersao(mundoId: String, para: Int) {
+        if (_gerando.value != null) return
+        val v = _versoes.value[mundoId] ?: return
+        if (para !in v.textos.indices || para == v.atual) return
+        val falas = _sessoes.value[mundoId].orEmpty()
+        val i = falas.indexOfLast { it.doUsuario || ehNarracao(it) }
+        if (i < 0 || falas[i].id != v.falaId) return
+        val mapa = depoisDasVersoes.getOrPut(mundoId) { mutableMapOf() }
+        mapa[v.atual] = tirarInstantaneo(mundoId)
+        val textos = v.textos.toMutableList().also { it[v.atual] = falas[i].texto }
+        mapa[para]?.let { aplicarInstantaneo(mundoId, it) }
+        desfazerMemoriaDesde(mundoId, i)
+        _sessoes.update { s ->
+            s + (
+                mundoId to s[mundoId].orEmpty().filterIndexed { k, f -> k <= i || f.falanteId != GESTO }
+                    .map { f -> if (f.id == v.falaId) f.copy(texto = textos[para]) else f }
+                )
+        }
+        _versoes.update { it + (mundoId to v.copy(textos = textos, atual = para)) }
+        gravar()
+    }
+
+    /**
+     * Narra de novo a última cena. [direcao] é um toque do usuário pra esta versão («mais curto», «mais diálogo»,
+     * «foco na Helena»); o pedido que gerou a narração (esperar, passar tempo) vale de novo.
+     */
+    fun refazer(mundoId: String, direcao: String? = null) {
         if (_gerando.value != null) return
         val falas = _sessoes.value[mundoId].orEmpty()
         val i = falas.indexOfLast { it.doUsuario || ehNarracao(it) }
         if (i < 0) return comecar(mundoId)
         val ultima = falas[i]
+        val base = if (!ultima.doUsuario) ultimoPedido[mundoId] else null
         if (!ultima.doUsuario) {
+            guardarVersaoAtual(mundoId, i)
             // Sai a narração e os gestos que reagiam a ela. Mensagens de celular ficam: elas aconteceram.
             desfazerEstadoDe(mundoId, ultima.id)
             desfazerMemoriaDesde(mundoId, i)
@@ -2734,7 +2835,47 @@ object MundoRepository {
                 s + (mundoId to s[mundoId].orEmpty().filterIndexed { k, f -> k < i || (k > i && f.falanteId != GESTO) })
             }
         }
-        if (_sessoes.value[mundoId].orEmpty().none { it.doUsuario || ehNarracao(it) }) comecar(mundoId) else narrar(mundoId)
+        val nota = direcao?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            "[Nota do usuário pra esta nova versão da narração: $it. Siga a nota sem comentar sobre ela.]"
+        }
+        val pedido = listOfNotNull(base, nota).joinToString("\n\n").ifBlank { null }
+        if (_sessoes.value[mundoId].orEmpty().none { it.doUsuario || ehNarracao(it) }) {
+            narrar(mundoId, pedido = listOfNotNull(PEDIDO_COMECAR, nota).joinToString("\n\n"), lembrar = false)
+        } else {
+            narrar(mundoId, pedido, lembrar = false)
+        }
+    }
+
+    /** Troca o texto da sua última jogada e narra de novo a partir dela (o estado volta pra antes da narração). */
+    fun editarERenarrar(mundoId: String, falaId: String, texto: String) {
+        val t = texto.trim()
+        if (t.isEmpty() || _gerando.value != null) return
+        val falas = _sessoes.value[mundoId].orEmpty()
+        val u = falas.indexOfFirst { it.id == falaId }
+        if (u < 0 || !falas[u].doUsuario || falas.drop(u + 1).any { it.doUsuario }) return
+        val n = falas.indexOfLast { ehNarracao(it) }
+        if (n > u) {
+            desfazerEstadoDe(mundoId, falas[n].id)
+            desfazerMemoriaDesde(mundoId, n)
+        }
+        _sessoes.update { s ->
+            s + (
+                mundoId to s[mundoId].orEmpty()
+                    .filterIndexed { k, f -> n <= u || k < n || (k > n && f.falanteId != GESTO) }
+                    .map { f -> if (f.id == falaId) f.copy(texto = t) else f }
+                )
+        }
+        esquecerVersoes(mundoId)
+        ultimoPedido.remove(mundoId)
+        gravar()
+        narrar(mundoId)
+    }
+
+    /** Dá pra editar e renarrar esta fala? Só a sua última jogada. */
+    fun podeRenarrar(mundoId: String, falaId: String): Boolean {
+        val falas = _sessoes.value[mundoId].orEmpty()
+        val u = falas.indexOfFirst { it.id == falaId }
+        return u >= 0 && falas[u].doUsuario && falas.drop(u + 1).none { it.doUsuario }
     }
 
     fun parar() {
@@ -2745,8 +2886,9 @@ object MundoRepository {
         if (g.texto.isNotBlank()) anexar(g.mundoId, g.texto)
     }
 
-    private fun narrar(mundoId: String, pedido: String? = null) {
+    private fun narrar(mundoId: String, pedido: String? = null, lembrar: Boolean = true) {
         val mundo = _mundos.value.firstOrNull { it.id == mundoId } ?: return
+        if (lembrar) { if (pedido != null) ultimoPedido[mundoId] = pedido else ultimoPedido.remove(mundoId) }
         val chave = PrefsRepository.roleplayChave()
         val modelo = PrefsRepository.roleplayModelo.value
         if (chave.isBlank() || modelo.isBlank()) {
@@ -2803,7 +2945,7 @@ object MundoRepository {
                     "frequency_penalty" to 0.05,
                     "presence_penalty" to 0.1,
                     "min_p" to 0.05,
-                    "max_tokens" to 2200,
+                    "max_tokens" to if (mundo.tamanho == "longo") 3200 else 2200,
                     "reasoning" to RoleplayRepository.semRaciocinio(),
                     "usage" to JSONObject().put("include", true),
                 ),
@@ -2894,6 +3036,7 @@ object MundoRepository {
         runCatching { if (novo?.contatos.isNullOrEmpty()) contatosPelaCena(mundoId, t, falaUsuario) }
         runCatching { if (novo?.comeu.isNullOrBlank() && novo?.dormiu.isNullOrBlank()) comerEDormirPelaCena(mundoId, t, falaUsuario) }
         _sessoes.update { s -> s + (mundoId to s[mundoId].orEmpty() + Fala(falaId, false, t)) }
+        anotarVersaoNova(mundoId, falaId)
         corrigirVazamentos(mundoId, falaId, vazamentos)
         atualizarPessoas(mundoId, t, falaUsuario)
         espalharNoticias(mundoId)
@@ -3661,6 +3804,13 @@ object MundoRepository {
         return i
     }
 
+    /** Quanto o narrador escreve por vez, conforme o mundo. */
+    internal fun regraTamanho(tamanho: String): String = when (tamanho) {
+        "curto" -> "Seja bem curto: um ou dois parágrafos curtos (umas 4 a 8 linhas no total), com a ação e as falas que importam."
+        "longo" -> "Pode se alongar: de três a seis parágrafos, com mais ambiente, mais diálogo e mais tempo na cena, sem enrolar nem repetir."
+        else -> "Seja conciso: de um a quatro parágrafos curtos."
+    }
+
     private fun montarPrompt(
         mundo: Mundo,
         falas: List<Fala>,
@@ -3694,7 +3844,7 @@ object MundoRepository {
             append("que o usuário mandaria: quem digita por ele é ele.")
             append(" Mensagem num GRUPO leva o nome do grupo entre colchetes: «📱 [Computação 2024/25] **Jin-Su:** alguém tem o slide?». ")
             append("Nunca «Grupo — Pessoa:» nem «O celular vibra no grupo:» como se fosse um contato.")
-            append("\n- Seja conciso: de um a quatro parágrafos curtos. Detalhes concretos e sensoriais, nada de ")
+            append("\n- ").append(regraTamanho(mundo.tamanho)).append(" Detalhes concretos e sensoriais, nada de ")
             append("enrolação. Termine num ponto em que o usuário possa agir — sem listar opções e sem perguntar ")
             append("«o que você faz?» toda vez.")
             append("\n- Mantenha a continuidade: lugares, horários, distâncias, objetos, quem sabe o quê.")

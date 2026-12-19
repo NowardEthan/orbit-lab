@@ -74,6 +74,8 @@ internal fun DialogoFala(
     onApagar: () -> Unit,
     onFechar: () -> Unit,
     onEditar: ((String) -> Unit)? = null,
+    /** Só na sua última jogada: troca o texto e narra de novo dali. */
+    onEditarERenarrar: ((String) -> Unit)? = null,
 ) {
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
@@ -90,13 +92,27 @@ internal fun DialogoFala(
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    if (rascunho.isNotBlank()) onEditar(rascunho)
-                    onFechar()
-                }) { Text("Salvar", color = Perola) }
+                if (onEditarERenarrar != null) {
+                    TextButton(onClick = {
+                        if (rascunho.isNotBlank()) onEditarERenarrar(rascunho)
+                        onFechar()
+                    }) { Text("Salvar e narrar de novo", color = Perola) }
+                } else {
+                    TextButton(onClick = {
+                        if (rascunho.isNotBlank()) onEditar(rascunho)
+                        onFechar()
+                    }) { Text("Salvar", color = Perola) }
+                }
             },
             dismissButton = {
-                TextButton(onClick = onFechar) { Text("Cancelar", color = OrbitTokens.textHiN) }
+                if (onEditarERenarrar != null) {
+                    TextButton(onClick = {
+                        if (rascunho.isNotBlank()) onEditar(rascunho)
+                        onFechar()
+                    }) { Text("Só salvar", color = OrbitTokens.textHiN) }
+                } else {
+                    TextButton(onClick = onFechar) { Text("Cancelar", color = OrbitTokens.textHiN) }
+                }
             },
         )
         return
@@ -113,7 +129,7 @@ internal fun DialogoFala(
                     onFechar()
                 }
                 if (onEditar != null) {
-                    OpcaoFala(Icons.Rounded.Edit, "Editar texto", OrbitTokens.textHiN) { editando = true }
+                    OpcaoFala(Icons.Rounded.Edit, if (onEditarERenarrar != null) "Editar jogada" else "Editar texto", OrbitTokens.textHiN) { editando = true }
                 }
                 OpcaoFala(Icons.Rounded.Delete, rotuloApagar, Color(0xFFE8968A)) {
                     onApagar()
