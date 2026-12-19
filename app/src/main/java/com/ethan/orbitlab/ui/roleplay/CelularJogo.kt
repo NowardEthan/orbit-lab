@@ -2179,6 +2179,34 @@ private fun AppBanco(
             dismissButton = { TextButton(onClick = { MundoRepository.descartarPropostaBanco(mundoId) }) { Text("Deixar como está", color = OrbitTokens.textMidN) } },
         )
     }
+    var movAberto by remember { mutableStateOf<MundoRepository.Movimento?>(null) }
+    movAberto?.let { m ->
+        AlertDialog(
+            onDismissRequest = { movAberto = null },
+            containerColor = OrbitTokens.graphiteRaised,
+            title = {
+                Text(
+                    (if (m.centavos > 0) "+ " else "− ") + MundoRepository.emReais(kotlin.math.abs(m.centavos), moeda),
+                    color = if (m.centavos > 0) VerdeMsg else OrbitTokens.textHiN,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(descricaoDoMovimento(m.descricao), color = OrbitTokens.textHiN, fontSize = 15.sp, lineHeight = 21.sp)
+                    Text(listOf(m.conta, horaDoMovimento(m.hora)).filter { it.isNotBlank() }.joinToString(" · "), color = OrbitTokens.textMidN, fontSize = 13.sp)
+                    if (descricaoDoMovimento(m.descricao) == MundoRepository.ACERTO_DA_HISTORIA) {
+                        Text(
+                            "A história mudou o saldo sem dizer em quê. Se estiver errado, use Atualizar pela história ou Ajustar.",
+                            color = OrbitTokens.textLowN, fontSize = 12.sp, lineHeight = 17.sp,
+                        )
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { movAberto = null }) { Text("Fechar", color = OrbitTokens.textHiN) } },
+        )
+    }
     LazyColumn(Modifier.fillMaxSize().background(Color(0xFF111214))) {
         item {
             Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -2325,10 +2353,21 @@ private fun AppBanco(
                 }
             }
         }
-        items(celular.extrato.asReversed().take(60), key = { it.id }) { m ->
+        val lista = celular.extrato.asReversed().take(80)
+        itemsIndexed(lista, key = { _, m -> m.id }) { n, m ->
             val entrada = m.centavos > 0
+            val dia = diaDoMovimento(m.hora)
+            if (dia.isNotBlank() && (n == 0 || diaDoMovimento(lista[n - 1].hora) != dia)) {
+                Text(
+                    dia.replaceFirstChar { it.uppercase() },
+                    color = OrbitTokens.textLowN,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = if (n == 0) 2.dp else 14.dp, bottom = 2.dp),
+                )
+            }
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 9.dp),
+                Modifier.fillMaxWidth().orbitPressable(onClick = { movAberto = m }).padding(horizontal = 18.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
@@ -2344,9 +2383,9 @@ private fun AppBanco(
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(m.descricao, color = OrbitTokens.textHiN, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(descricaoDoMovimento(m.descricao), color = OrbitTokens.textHiN, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        listOf(m.conta, m.hora).filter { it.isNotBlank() }.joinToString(" · "),
+                        listOf(m.conta, horaDoMovimento(m.hora)).filter { it.isNotBlank() }.joinToString(" · "),
                         color = OrbitTokens.textLowN,
                         fontSize = 11.sp,
                         maxLines = 1,
@@ -4849,3 +4888,17 @@ private fun AppPedidos(mundoId: String, onVoltar: () -> Unit) {
         }
     }
 }
+
+
+/** «sexta, 07:13» → «sexta». */
+private fun diaDoMovimento(hora: String): String = hora.substringBefore(',', "").trim()
+
+/** «quarta, 20h42» → «20:42»; só a hora, o dia vira cabeçalho. */
+private fun horaDoMovimento(hora: String): String {
+    val h = if (hora.contains(',')) hora.substringAfter(',').trim() else hora.trim()
+    return h.replace(Regex("(\\d{1,2})h(\\d{2})"), "$1:$2")
+}
+
+/** Descrição como aparece: sem «(Carteira)» repetido e com o nome novo do acerto. */
+private fun descricaoDoMovimento(d: String): String =
+    if (d == "Movimentação na história") MundoRepository.ACERTO_DA_HISTORIA else MundoRepository.limparDescricao(d)

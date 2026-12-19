@@ -1429,7 +1429,8 @@ object MundoRepository {
 
     /** Só o número, sem o «bilhões»/«B»/«mil» depois dele. */
     internal fun centavosSemMultiplicador(texto: String): Long? {
-        val t = texto.replace(" ", "")
+        // Espaço só junta milhar («1 234,56»); «12,00 2 expressos» NÃO vira 12,002.
+        val t = JUNTA_MILHAR.replace(texto) { it.value.replace(" ", "") }
         val m = Regex("\\d[\\d.,]*").find(t) ?: return null
         val v = m.value.trimEnd('.', ',')
         val ultimoPonto = v.lastIndexOf('.')
@@ -1448,6 +1449,18 @@ object MundoRepository {
     }
 
     private const val FIM_PALAVRA = "(?![\\p{L}])"
+    private val JUNTA_MILHAR = Regex("(?<![\\d.,])\\d{1,3}(?: \\d{3})+(?![\\d])")
+
+    /** O valor vem com sinal de menos na frente («−US$ 11.882,00 (Carteira)»)? */
+    internal fun negativoNaFrente(seg: String): Boolean {
+        val i = seg.indexOfFirst { it.isDigit() }
+        if (i <= 0) return false
+        val antes = seg.substring(0, i).replace(Regex("[A-Za-z]{0,3}\\$|\\s"), "")
+        return antes.endsWith("-") || antes.endsWith("−")
+    }
+
+    /** Saldo com sinal: o app escreve conta negativa como «−R$ 5,00» e o narrador copia. */
+    internal fun saldoDe(seg: String): Long? = centavosDe(seg)?.let { if (negativoNaFrente(seg)) -it else it }
 
     /** O que vem logo depois do primeiro número: «bilhões», «bi», «B», «bn», «milhões», «M», «mil», «k»… */
     internal fun multiplicadorDe(texto: String): Long {
@@ -2005,7 +2018,7 @@ object MundoRepository {
         }
         if (!saldoDefinido(c)) {
             // Saldo ainda não existe: nasce do que a história disser, com números.
-            val nascidas = segmentos.mapNotNull { seg -> centavosDe(seg)?.let { Conta(nomeDaConta(seg), it) } }
+            val nascidas = segmentos.mapNotNull { seg -> saldoDe(seg)?.let { Conta(nomeDaConta(seg), it) } }
                 .distinctBy { it.nome.lowercase() }
             if (nascidas.isEmpty() || nascidas.all { it.centavos == 0L }) return e
             contas = nascidas
@@ -2035,17 +2048,21 @@ object MundoRepository {
                     .ifBlank { if (entrada) "Entrada" else "Gasto" }
                 val alvo = contas.firstOrNull { conta -> descricao.contains(conta.nome, ignoreCase = true) || (CARTEIRA.containsMatchIn(descricao) && conta.nome == "Carteira") }
                     ?: if (CARTEIRA.containsMatchIn(descricao)) null else contas.firstOrNull { it.nome != "Carteira" } ?: contas.first()
-                val nomeAlvo = alvo?.nome ?: "Carteira"
+                var nomeAlvo = alvo?.nome ?: "Carteira"
                 if (alvo == null) contas = contas + Conta("Carteira", 0)
+                // Dinheiro vivo não fica negativo: sem o bastante na carteira, a compra vai no cartão da conta.
+                if (!entrada && nomeAlvo == "Carteira" && (alvo?.centavos ?: 0L) < valor) {
+                    contas.firstOrNull { it.nome != "Carteira" && !ehLimite(it.nome) && it.centavos >= valor }?.let { nomeAlvo = it.nome }
+                }
                 val delta = if (entrada) valor else -valor
                 contas = contas.map { if (it.nome == nomeAlvo) it.copy(centavos = it.centavos + delta) else it }
-                extrato += Movimento(novaId(), nomeAlvo, delta, descricao.replaceFirstChar { it.uppercase() }, novo.hora.ifBlank { e.hora })
+                extrato += Movimento(novaId(), nomeAlvo, delta, limparDescricao(descricao).replaceFirstChar { it.uppercase() }, novo.hora.ifBlank { e.hora })
             }
             // Conta nova que o narrador citou com valor exato.
             if (novo.movimentos.isEmpty()) {
                 segmentos.forEach { seg ->
                     if (APROXIMADO.containsMatchIn(seg)) return@forEach
-                    val v = centavosDe(seg) ?: return@forEach
+                    val v = saldoDe(seg) ?: return@forEach
                     val nome = nomeDaConta(seg)
                     val naoCarteira = segmentos.count { !CARTEIRA.containsMatchIn(it) }
                     val existente = contas.firstOrNull { mesmaConta(it.nome, nome) }
@@ -2057,7 +2074,7 @@ object MundoRepository {
                         if (segmentos.size > contas.size) contas = contas + Conta(nome, v)
                     } else if (existente.centavos != v && novo.dinheiro.isNotBlank()) {
                         // Mudou o saldo sem dizer o movimento: registra como ajuste da história.
-                        extrato += Movimento(novaId(), existente.nome, v - existente.centavos, "Movimentação na história", novo.hora.ifBlank { e.hora })
+                        extrato += Movimento(novaId(), existente.nome, v - existente.centavos, ACERTO_DA_HISTORIA, novo.hora.ifBlank { e.hora })
                         contas = contas.map { if (it.nome == existente.nome) it.copy(centavos = v) else it }
                     }
                 }
@@ -3307,9 +3324,54 @@ object MundoRepository {
 
     fun agoraNoJogo(mundoId: String): Long = agoraAbsoluto(mundoId)
 
+    internal const val ACERTO_DA_HISTORIA = "Acerto pela história"
+
+    /** «2 expressos duplos (Carteira)» → «2 expressos duplos»: a conta já aparece embaixo. */
+    internal fun limparDescricao(d: String): String =
+        d.replace(Regex("^[A-Za-z]{0,3}\\$\\s*[\\d.,]+\\s*"), "").replace(Regex("\\s*\\((?:carteira|conta[^)]*|dinheiro|em esp[ée]cie|cart[ãa]o[^)]*)\\)\\s*", RegexOption.IGNORE_CASE), " ").trim().ifBlank { d }
+
+    /**
+     * Conserto de save (até a 0.78): «-12,00 2 expressos» virava 12.002,00, porque o número do item grudava no valor.
+     * Volta o valor certo e, se depois disso o narrador copiou o saldo negativo sem o sinal (o app somou o dobro
+     * como «Movimentação na história»), tira esse acerto também.
+     */
+    private fun repararValoresGrudados(mundoId: String) {
+        val c = celular(mundoId)
+        val ext = c.extrato.toMutableList()
+        var contas = c.contas
+        var mudou = false
+        var i = 0
+        while (i < ext.size) {
+            val m = ext[i]
+            val lead = Regex("^(\\d{1,3})\\s+\\p{L}").find(m.descricao)?.groupValues?.get(1)
+            val gasto = -m.centavos
+            if (lead != null && gasto > 0 && gasto % 100 == 0L) {
+                val s = (gasto / 100).toString()
+                val bom = if (s.endsWith(lead) && s.length >= lead.length + 3) s.dropLast(lead.length).toLongOrNull() else null
+                if (bom != null && bom > 0 && bom % 100 == 0L) {
+                    val saldoAgora = contas.firstOrNull { it.nome == m.conta }?.centavos ?: 0L
+                    val depois = ext.drop(i + 1).filter { it.conta == m.conta }
+                    val saldoLogoDepois = saldoAgora - depois.sumOf { it.centavos }
+                    ext[i] = m.copy(centavos = -bom)
+                    var volta = gasto - bom
+                    val prox = depois.firstOrNull()
+                    if (prox != null && prox.descricao == "Movimentação na história" && saldoLogoDepois < 0 && prox.centavos == -2 * saldoLogoDepois) {
+                        ext.remove(prox)
+                        volta -= prox.centavos
+                    }
+                    contas = contas.map { if (it.nome == m.conta) it.copy(centavos = it.centavos + volta) else it }
+                    mudou = true
+                }
+            }
+            i++
+        }
+        if (mudou) aplicarBanco(mundoId, contas, ext)
+    }
+
     /** Banco vazio: lê a última narração pra achar quanto ele tem (e cai no estado, se nada). */
     fun atualizarBancoPelaHistoria(mundoId: String) {
         repararSaldosPequenos(mundoId)
+        runCatching { repararValoresGrudados(mundoId) }
         if (saldoDefinido(celular(mundoId)) || mundoId in _buscandoSaldo.value) return
         val ultima = _sessoes.value[mundoId].orEmpty().lastOrNull { ehNarracao(it) }?.texto
         if (ultima == null) {
