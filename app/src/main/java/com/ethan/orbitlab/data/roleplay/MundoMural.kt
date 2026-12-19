@@ -189,7 +189,6 @@ internal fun MundoRepository.contextoDoMural(mundoId: String): String {
     val e = _estados.value[mundoId] ?: Estado()
     val m = mural(mundoId)
     val falas = _sessoes.value[mundoId].orEmpty()
-    val cenas = falas.filter { ehNarracao(it) }.takeLast(2).joinToString("\n---\n") { semEstado(it.texto).take(1400) }
     return buildString {
         append("O mundo: ").append(mundo.titulo).append("\n").append(mundo.premissa.take(1000))
         _fichas.value[mundoId]?.texto?.let { append("\n\nFicha fixa do mundo:\n").append(it.take(1500)) }
@@ -208,7 +207,8 @@ internal fun MundoRepository.contextoDoMural(mundoId: String): String {
         }
         if (e.hora.isNotBlank()) append("\n\nAgora na história: ").append(e.hora)
         if (e.local.isNotBlank()) append(" · o usuário está em ").append(lugarCurto(e.local))
-        if (cenas.isNotBlank()) append("\n\nO que acabou de acontecer com o usuário (só quem estava lá sabe):\n").append(cenas)
+        append(oQueCadaUmViu(mundoId, falas))
+        append(SIGILO_FORA_DA_CENA)
         if (mundo.adulto) append("\n\nMundo adulto (+18): pode haver posts ousados, sem nudez explícita (é uma rede social).")
     }
 }
@@ -483,3 +483,38 @@ internal fun MundoRepository.muralParaContexto(mundoId: String, quem: String? = 
         }
     }
 }
+
+
+/**
+ * Rede social, grupos, buscas e lojas não recebem a cena inteira: só o que cada pessoa viu de verdade (estava lá),
+ * o que já se espalhou e pra quem, e onde o usuário está (isso qualquer um na rua vê).
+ */
+internal fun MundoRepository.oQueCadaUmViu(mundoId: String, falas: List<Fala>): String = runCatching {
+    val e = _estados.value[mundoId] ?: Estado()
+    val (_, ouv) = testemunhas(mundoId, falas)
+    val gente = _pessoas.value[mundoId].orEmpty().takeLast(8)
+    buildString {
+        e.presentes?.takeIf { it.isNotEmpty() }?.let { append("\nCom ele agora (quem passar vê): ").append(it.joinToString(", ")) }
+        val vistas = gente.mapNotNull { p ->
+            val i = falas.indices.lastOrNull { k -> ehNarracao(falas[k]) && Conhecimento.presenciou(ouv.getOrNull(k).orEmpty(), p.nome) }
+                ?: return@mapNotNull null
+            if (falas.size - i > 12) return@mapNotNull null
+            val t = Conhecimento.vistoPor(Conhecimento.Trecho(Conhecimento.Tipo.NARRACAO, semEstado(falas[i].texto)), p.nome)
+            p.nome to t.takeLast(600)
+        }
+        if (vistas.isNotEmpty()) {
+            append("\n\nO que cada pessoa da história VIU com os próprios olhos, por último (cada um só sabe o seu trecho):")
+            vistas.forEach { (n, t) -> append("\n[").append(n).append(" viu]: ").append(t.replace("\n", " ")) }
+        }
+        val boatos = noticias.value[mundoId].orEmpty().takeLast(6).filter { it.sabem.isNotEmpty() }
+        if (boatos.isNotEmpty()) {
+            append("\n\nO que já se espalhou (só quem está listado sabe):")
+            boatos.forEach { b -> append("\n- ").append(b.fato.take(200)).append(" — sabem: ").append(b.sabem.keys.joinToString(", ")) }
+        }
+    }
+}.getOrDefault("")
+
+private const val SIGILO_FORA_DA_CENA = "\n\nSIGILO: ninguém aqui tem acesso à história inteira. Gente de fora (perfis, lojas, páginas, colegas que " +
+    "não estavam junto) só sabe o que é público: o que alguém postou, o que se vê na rua. Uma pessoa da história só fala " +
+    "do usuário o que ELA viu no trecho dela acima ou o que está em «já se espalhou» com o nome dela. Planos, valores, " +
+    "conversas a dois, apresentações e segredos do usuário NÃO aparecem em post, comentário, grupo nem busca. Na dúvida, não sabe."
