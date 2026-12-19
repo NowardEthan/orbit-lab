@@ -30,6 +30,22 @@ object Lojas {
         val estoque: Int = 10,
         val emoji: String = "",
         val categoria: String = "",
+        /** Página do produto numa loja de verdade (vazio = inventado). */
+        val link: String = "",
+        /** Foto do produto (URL https), quando veio de uma loja de verdade. */
+        val imagem: String = "",
+    )
+
+    /** Onde o mundo se passa, se for um lugar de verdade (pra montar lojas reais pelo mapa). */
+    data class Lugar(
+        val real: Boolean,
+        val cidade: String = "",
+        val bairro: String = "",
+        val pais: String = "",
+        val lat: Double = 0.0,
+        val lon: Double = 0.0,
+        /** Nome inventado do lugar na história (ex.: Crestfield), quando a cidade real é só a referência. */
+        val ficticia: String = "",
     )
 
     data class Loja(
@@ -45,6 +61,11 @@ object Lojas {
         val produtos: List<Produto>,
         /** Dia do jogo (minuto absoluto / 1440) em que o catálogo foi montado. */
         val dia: Long,
+        /** Endereço de verdade (lojas tiradas do mapa). */
+        val endereco: String = "",
+        /** Loja que existe de verdade no lugar (OpenStreetMap) ou na internet. */
+        val real: Boolean = false,
+        val site: String = "",
     )
 
     data class Pedido(
@@ -67,6 +88,8 @@ object Lojas {
         /** produtoId → quantidade. */
         val carrinho: Map<String, Int> = emptyMap(),
         val carrinhoLoja: String = "",
+        /** null = ainda não perguntou se o mundo é num lugar real. */
+        val lugar: Lugar? = null,
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -206,9 +229,11 @@ object Lojas {
         .put("lojas", JSONArray(d.lojas.map { l ->
             JSONObject().put("id", l.id).put("nome", l.nome).put("tipo", l.tipo).put("sobre", l.sobre).put("emoji", l.emoji)
                 .put("nota", l.nota).put("entrega", l.entrega).put("frete", l.frete).put("dia", l.dia)
+                .put("endereco", l.endereco).put("real", l.real).put("site", l.site)
                 .put("produtos", JSONArray(l.produtos.map { p ->
                     JSONObject().put("id", p.id).put("nome", p.nome).put("descricao", p.descricao).put("centavos", p.centavos)
                         .put("antes", p.antes).put("estoque", p.estoque).put("emoji", p.emoji).put("categoria", p.categoria)
+                        .put("link", p.link).put("imagem", p.imagem)
                 }))
         }))
         .put("pedidos", JSONArray(d.pedidos.map { p ->
@@ -218,6 +243,11 @@ object Lojas {
         }))
         .put("carrinho", JSONObject(d.carrinho.mapValues { it.value }))
         .put("carrinhoLoja", d.carrinhoLoja)
+        .apply {
+            d.lugar?.let { g ->
+                put("lugar", JSONObject().put("real", g.real).put("cidade", g.cidade).put("bairro", g.bairro).put("pais", g.pais).put("lat", g.lat).put("lon", g.lon).put("ficticia", g.ficticia))
+            }
+        }
 
     private fun objs(a: JSONArray?) = a?.let { arr -> (0 until arr.length()).mapNotNull { arr.optJSONObject(it) } }.orEmpty()
     private fun strs(a: JSONArray?) = a?.let { arr -> (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() } }.orEmpty()
@@ -231,9 +261,10 @@ object Lojas {
                     Produto(
                         p.optString("id"), p.optString("nome"), p.optString("descricao"), p.optLong("centavos"),
                         p.optLong("antes"), p.optInt("estoque", 10), p.optString("emoji"), p.optString("categoria"),
+                        p.optString("link"), p.optString("imagem"),
                     )
                 },
-                l.optLong("dia"),
+                l.optLong("dia"), l.optString("endereco"), l.optBoolean("real"), l.optString("site"),
             )
         },
         pedidos = objs(o.optJSONArray("pedidos")).map { p ->
@@ -245,5 +276,8 @@ object Lojas {
         },
         carrinho = o.optJSONObject("carrinho")?.let { c -> c.keys().asSequence().associateWith { c.optInt(it) }.filterValues { it > 0 } }.orEmpty(),
         carrinhoLoja = o.optString("carrinhoLoja"),
+        lugar = o.optJSONObject("lugar")?.let { g ->
+            Lugar(g.optBoolean("real"), g.optString("cidade"), g.optString("bairro"), g.optString("pais"), g.optDouble("lat", 0.0), g.optDouble("lon", 0.0), g.optString("ficticia"))
+        },
     )
 }
