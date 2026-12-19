@@ -543,6 +543,20 @@ private fun ConfigRoleplay(onBack: () -> Unit) {
                 }
             }
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                TituloSecao("Regras do narrador")
+                val regrasNovas by PrefsRepository.roleplayRegrasNovas.collectAsState()
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PilulaEscolha("Enxutas (novas)", regrasNovas) { PrefsRepository.setRoleplayRegrasNovas(true) }
+                    PilulaEscolha("Antigas", !regrasNovas) { PrefsRepository.setRoleplayRegrasNovas(false) }
+                }
+                Text(
+                    "As enxutas dizem o mesmo em 12 regras, sem repetição, e gastam menos por narração. " +
+                        "Se a narração piorar, volte pras antigas e me conte o que mudou.",
+                    color = OrbitTokens.textLowN,
+                    fontSize = 12.sp,
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 TituloSecao("Memória")
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),

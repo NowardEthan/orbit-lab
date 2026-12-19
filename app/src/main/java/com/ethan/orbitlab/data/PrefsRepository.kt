@@ -30,6 +30,7 @@ object PrefsRepository {
     private const val KEY_VIBRACAO = "orbit.lab.vibracao"
     private const val KEY_PESQUISA_PROFUNDA = "orbit.lab.pesquisa.profunda"
     private const val KEY_CHAT_RAPIDO = "orbit.lab.chat.rapido"
+    private const val KEY_RP_REGRAS_NOVAS = "orbit.lab.roleplay.regras_novas"
     private const val KEY_MODO_TECNICO = "orbit.lab.modo.tecnico"
     private const val KEY_MODO_AGENTICO = "orbit.lab.modo.agentico"
     private const val KEY_SESSAO_UID = "orbit.lab.sessao.uid"
@@ -103,6 +104,10 @@ object PrefsRepository {
      */
     private val _chatRapido = MutableStateFlow(true)
     val chatRapido: StateFlow<Boolean> = _chatRapido.asStateFlow()
+
+    /** Roleplay: regras do narrador enxutas (0.78). Desligado volta pras regras antigas, pra comparar. */
+    private val _roleplayRegrasNovas = MutableStateFlow(true)
+    val roleplayRegrasNovas: StateFlow<Boolean> = _roleplayRegrasNovas.asStateFlow()
 
     /**
      * Modo técnico — opt-in, DESLIGADO por default. A voz calorosa e concisa da Luna é o
@@ -201,6 +206,7 @@ object PrefsRepository {
         _vibracao.value = prefs.getBoolean(KEY_VIBRACAO, true)
         _pesquisaProfunda.value = prefs.getBoolean(KEY_PESQUISA_PROFUNDA, false)
         _chatRapido.value = prefs.getBoolean(KEY_CHAT_RAPIDO, true)
+        _roleplayRegrasNovas.value = prefs.getBoolean(KEY_RP_REGRAS_NOVAS, true)
         // A1: apaga sticky legado do seletor (não volta a forçar agentico/técnico).
         if (prefs.contains(KEY_MODO_TECNICO) || prefs.contains(KEY_MODO_AGENTICO)) {
             prefs.edit().remove(KEY_MODO_TECNICO).remove(KEY_MODO_AGENTICO).apply()
@@ -355,6 +361,11 @@ object PrefsRepository {
     fun setPesquisaProfunda(enabled: Boolean) {
         _pesquisaProfunda.value = enabled
         if (::prefs.isInitialized) prefs.edit().putBoolean(KEY_PESQUISA_PROFUNDA, enabled).apply()
+    }
+
+    fun setRoleplayRegrasNovas(enabled: Boolean) {
+        _roleplayRegrasNovas.value = enabled
+        if (::prefs.isInitialized) prefs.edit().putBoolean(KEY_RP_REGRAS_NOVAS, enabled).apply()
     }
 
     fun setChatRapido(enabled: Boolean) {
@@ -622,6 +633,7 @@ object PrefsRepository {
         _vibracao.value = true
         _pesquisaProfunda.value = false
         _chatRapido.value = true
+        _roleplayRegrasNovas.value = true
         _modoTecnico.value = false
         _modoAgentico.value = false
         _localizacaoAtiva.value = false
