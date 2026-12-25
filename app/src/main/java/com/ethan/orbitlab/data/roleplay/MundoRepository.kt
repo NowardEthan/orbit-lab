@@ -52,6 +52,8 @@ object MundoRepository {
         val poderes: Boolean = false,
         /** Tamanho da narração: «curto», «longo» ou vazio (médio). */
         val tamanho: String = "",
+        /** Tem um «Sistema» de jogo (missões, pontos, recompensas). null = deduz pela premissa e pelos avisos da cena. */
+        val sistema: Boolean? = null,
     ) {
         /** A época que vale: a escolhida ou a deduzida pela premissa. */
         val epocaReal: Epoca get() = Epoca.de(epoca) ?: Epoca.deduzir(premissa + " " + titulo)
@@ -174,6 +176,12 @@ object MundoRepository {
         val grupos: List<String> = emptyList(),
         /** Quanto tempo a cena deste turno levou («20 min»). O app anda o relógio com isso. */
         val passou: String = "",
+        /** Pontos ganhos ou gastos neste turno: «+1 Sorte — Conheça o campus». O app soma. */
+        val pontos: List<String> = emptyList(),
+        /** Missões que mudaram neste turno: «Conheça o campus — concluída». */
+        val missoes: List<String> = emptyList(),
+        /** Atributos novos que a história criou: «Sorte — acaso a favor dele». */
+        val atributos: List<String> = emptyList(),
     ) {
         val vazio: Boolean get() = local.isBlank() && hora.isBlank() && clima.isBlank() && inventario.isEmpty() && relacoes.isEmpty()
 
@@ -216,8 +224,18 @@ object MundoRepository {
         val pontos: Int = 3,
         /** Acertos acumulados por atributo; a cada [XP_POR_NIVEL] o atributo sobe. */
         val xp: Map<String, Int> = emptyMap(),
+        /** Pra que serve cada atributo que a história criou («Sorte» → «acaso a favor»). */
+        val dicas: Map<String, String> = emptyMap(),
     ) {
         fun valor(nome: String) = atributos[nome] ?: 0
+
+        /** O que soma no dado: com teto, pra ponto acumulado não quebrar o d20. */
+        fun bonus(nome: String) = valor(nome).coerceAtMost(ATRIBUTO_MAX)
+
+        /** Atributos que a história criou, além dos quatro de sempre. */
+        val criados: List<String> get() = atributos.keys.filter { n -> ATRIBUTOS.none { it.first == n } }
+
+        val nomes: List<String> get() = ATRIBUTOS.map { it.first } + criados
     }
 
     /** O que fica da sessão: conquistas e lugares que você já conheceu. */
@@ -469,6 +487,7 @@ object MundoRepository {
         MundoVivo.iniciar(context.applicationContext.filesDir)
         Corpo.iniciar(context.applicationContext.filesDir)
         Investimentos.iniciar(context.applicationContext.filesDir)
+        Sistema.iniciar(context.applicationContext.filesDir)
         Cidade.iniciar(context.applicationContext.filesDir)
         Lojas.iniciar(context.applicationContext.filesDir)
         carregarFichas()
@@ -495,6 +514,7 @@ object MundoRepository {
                     epoca = o.optString("epoca"),
                     poderes = o.optBoolean("poderes", false),
                     tamanho = o.optString("tamanho"),
+                    sistema = if (o.has("sistema")) o.optBoolean("sistema") else null,
                 )
             }
             val ss = raiz.optJSONObject("sessoes") ?: JSONObject()
@@ -535,6 +555,7 @@ object MundoRepository {
                     atributos = ATRIBUTOS.associate { it.first to 0 } + mapa(o.optJSONObject("atributos")),
                     pontos = o.optInt("pontos", 0),
                     xp = mapa(o.optJSONObject("xp")),
+                    dicas = o.optJSONObject("dicas")?.let { d -> d.keys().asSequence().associateWith { d.optString(it) } }.orEmpty(),
                 )
             }
             val bs = raiz.optJSONObject("baterias") ?: JSONObject()
@@ -696,7 +717,8 @@ object MundoRepository {
                                 .put("elenco", JSONArray(it.elenco))
                                 .put("jogo", it.jogo)
                                 .put("justo", it.justo).put("adulto", it.adulto)
-                                .put("epoca", it.epoca).put("poderes", it.poderes).put("tamanho", it.tamanho),
+                                .put("epoca", it.epoca).put("poderes", it.poderes).put("tamanho", it.tamanho)
+                                .put("sistema", it.sistema),
                         )
                     }
                 },
@@ -768,7 +790,8 @@ object MundoRepository {
                             JSONObject()
                                 .put("atributos", JSONObject(j.atributos as Map<*, *>))
                                 .put("pontos", j.pontos)
-                                .put("xp", JSONObject(j.xp as Map<*, *>)),
+                                .put("xp", JSONObject(j.xp as Map<*, *>))
+                                .put("dicas", JSONObject(j.dicas as Map<*, *>)),
                         )
                     }
                 },
@@ -896,9 +919,10 @@ object MundoRepository {
         epoca: String = "",
         poderes: Boolean = false,
         tamanho: String = "",
+        sistema: Boolean? = null,
     ): String {
         val novoId = id ?: novaId()
-        val m = Mundo(novoId, titulo.trim(), premissa.trim(), voce.trim(), abertura.trim(), elenco.distinct(), jogo, justo, adulto, epoca, poderes, tamanho)
+        val m = Mundo(novoId, titulo.trim(), premissa.trim(), voce.trim(), abertura.trim(), elenco.distinct(), jogo, justo, adulto, epoca, poderes, tamanho, sistema)
         _mundos.update { l -> if (l.any { it.id == novoId }) l.map { if (it.id == novoId) m else it } else l + m }
         if (id == null && m.abertura.isNotBlank()) {
             _sessoes.update { it + (novoId to listOf(Fala(novaId(), false, m.abertura))) }
@@ -931,6 +955,7 @@ object MundoRepository {
         MundoVivo.apagar(id)
         Corpo.apagar(id)
         Investimentos.apagar(id)
+        Sistema.apagar(id)
         Cidade.apagar(id)
         Lojas.apagar(id)
         esquecerControles(id)
@@ -962,6 +987,7 @@ object MundoRepository {
         MundoVivo.apagar(id)
         Corpo.apagar(id)
         Investimentos.apagar(id)
+        Sistema.apagar(id)
         Cidade.apagar(id)
         Lojas.apagar(id)
         esquecerControles(id)
@@ -1564,7 +1590,8 @@ object MundoRepository {
                         x.optString("relacao"), lista(x.optJSONArray("fatos")), lista(x.optJSONArray("momentos")),
                         x.optString("primeiraVez"), x.optString("ultimaVez"), x.optString("vinculo"),
                     )
-                }
+                    // «[NOVO RUMOR]» já virou gente por engano: aviso do Sistema não é pessoa.
+                }.filterNot { Sistema.ehRotulo(it.nome) }
             }
         }
     }
@@ -1862,7 +1889,7 @@ object MundoRepository {
             for (i in 0 until arr.length()) {
                 val x = arr.optJSONObject(i) ?: continue
                 val nome = RoleplayRepository.semOutrosAlfabetos(x.optString("nome")).trim()
-                if (nome.isBlank() || nome.equals("você", ignoreCase = true) || nome.equals("usuário", ignoreCase = true)) continue
+                if (nome.isBlank() || Sistema.ehRotulo(nome) || nome.equals("você", ignoreCase = true) || nome.equals("usuário", ignoreCase = true)) continue
                 fun t(k: String) = RoleplayRepository.semOutrosAlfabetos(x.optString(k)).trim()
                 // Citada sem estar lá: só o que é dela (quem é, aparência, laço); nada do que ela «saberia».
                 val presente = estava(nome)
@@ -2706,6 +2733,7 @@ object MundoRepository {
         val vivo: MundoVivo.Dados?,
         val corpo: Corpo.Dados?,
         val investimentos: Investimentos.Dados?,
+        val sistema: Sistema.Dados?,
     )
 
     /** Por mundo: id da narração → como estava antes dela. Só as últimas, em memória. */
@@ -2720,6 +2748,7 @@ object MundoRepository {
             MundoVivo.dados.value[mundoId],
             Corpo.dados.value[mundoId],
             Investimentos.dados.value[mundoId],
+            Sistema.dados.value[mundoId],
         )
     }
 
@@ -2749,6 +2778,7 @@ object MundoRepository {
         MundoVivo.restaurar(mundoId, i.vivo)
         Corpo.restaurar(mundoId, i.corpo)
         Investimentos.restaurar(mundoId, i.investimentos)
+        Sistema.restaurar(mundoId, i.sistema)
     }
 
     /** O pedido que gerou a última narração (continuar, passar tempo…): Refazer usa de novo. Só em memória. */
@@ -3044,8 +3074,9 @@ object MundoRepository {
         custoPendente.remove(mundoId)?.let { c -> _custos.update { it + (falaId to c) } }
         guardarInstantaneo(mundoId, falaId, antes)
         val novo = lerEstado(t)
-        if (novo != null) aplicarEstado(mundoId, novo)
-        else if (_mundos.value.firstOrNull { it.id == mundoId }?.jogo == true) completarEstado(mundoId, t)
+        val acerto = runCatching { aplicarSistema(mundoId, t, novo) }.getOrDefault(AcertoSistema())
+        if (novo != null) aplicarEstado(mundoId, comAcerto(novo, acerto))
+        else if (_mundos.value.firstOrNull { it.id == mundoId }?.jogo == true) completarEstado(mundoId, t, acerto)
         sincronizarMensagensDaNarracao(mundoId, t)
         val falaUsuario = _sessoes.value[mundoId].orEmpty().lastOrNull { it.doUsuario || ehNarracao(it) }?.takeIf { it.doUsuario }?.texto.orEmpty()
         val vazamentos = conferirNarracao(mundoId, t, falaUsuario, antes.estado)
@@ -3171,7 +3202,7 @@ object MundoRepository {
      * O narrador às vezes não escreve o bloco <estado> (narração longa, corte por tamanho). Sem ele, o
      * celular, o banco e a agenda não andam. Aí um modelo lê a narração e escreve só o bloco.
      */
-    private fun completarEstado(mundoId: String, narracao: String, depois: () -> Unit = {}) {
+    private fun completarEstado(mundoId: String, narracao: String, acerto: AcertoSistema = AcertoSistema(), depois: () -> Unit = {}) {
         val chave = PrefsRepository.roleplayChave()
         val modelo = PrefsRepository.roleplayModeloMemoria.value.ifBlank { PrefsRepository.roleplayModelo.value }
         if (chave.isBlank() || modelo.isBlank()) { depois(); return }
@@ -3210,7 +3241,7 @@ object MundoRepository {
                 }
             }.getOrNull().orEmpty()
             val bloco = if (resposta.contains("<estado", ignoreCase = true)) resposta else "<estado>\n$resposta\n</estado>"
-            lerEstado(RoleplayRepository.semOutrosAlfabetos(bloco))?.let {
+            lerEstado(RoleplayRepository.semOutrosAlfabetos(bloco))?.let { comAcerto(it, acerto) }?.let {
                 // Se a história andou enquanto isto rodava, o estado completo ficou velho: só entra o que é deste turno.
                 val andou = _sessoes.value[mundoId].orEmpty().count { f -> ehNarracao(f) } > narracoesAntes + 1
                 aplicarEstado(
@@ -3613,6 +3644,7 @@ object MundoRepository {
                 "anivers[aá]rios?" to "aniversarios", "deslocamento|viagem" to "deslocamento",
                 "comeu" to "comeu", "dormiu" to "dormiu", "ferimentos?" to "ferimentos", "compras?" to "compras",
                 "grupos?" to "grupos", "passou|tempo passado|dura[cç][aã]o" to "passou",
+                "pontos" to "pontos", "miss[oõ]es" to "missoes", "atributos novos|atributos" to "atributos",
             ),
         )
         if (p.isEmpty()) return null
@@ -3647,7 +3679,7 @@ object MundoRepository {
             custos = if ("custos" in p) l("custos").take(10) else null,
             expediente = v("expediente"),
             presentes = if ("presentes" in p) l("presentes").map { it.substringBefore(" (").trim() }
-                .filterNot { Regex("(?i)^(ningu[eé]m|sozinh|s[oó] voc[eê]|nenhum)").containsMatchIn(it) }.take(8) else null,
+                .filterNot { Regex("(?i)^(ningu[eé]m|sozinh|s[oó] voc[eê]|nenhum)").containsMatchIn(it) || Sistema.ehRotulo(it) }.take(8) else null,
             rotinas = l("rotinas").take(8),
             data = v("data"),
             aniversarios = l("aniversarios").take(6),
@@ -3658,6 +3690,10 @@ object MundoRepository {
             compras = l("compras").take(10),
             grupos = l("grupos").take(3),
             passou = v("passou"),
+            // Sem tirar o «-» da frente: «-1 Sorte» é ponto gasto.
+            pontos = p["pontos"].orEmpty().split(';', '\n').map { it.trim() }.filter { x -> x.any { it.isDigit() } }.take(6),
+            missoes = l("missoes").take(6),
+            atributos = l("atributos").take(3),
         )
     }
 
@@ -3790,7 +3826,7 @@ object MundoRepository {
             f.doUsuario -> Conhecimento.Trecho(Conhecimento.Tipo.USUARIO, semPensamentos(f.texto))
             f.falanteId == CELULAR -> Conhecimento.Trecho(Conhecimento.Tipo.CELULAR, f.texto)
             f.falanteId == GESTO -> Conhecimento.Trecho(Conhecimento.Tipo.GESTO, f.texto)
-            else -> Conhecimento.Trecho(Conhecimento.Tipo.NARRACAO, semEstado(f.texto), runCatching { lerEstado(f.texto)?.presentes }.getOrNull())
+            else -> Conhecimento.Trecho(Conhecimento.Tipo.NARRACAO, Sistema.semAvisos(semEstado(f.texto)), runCatching { lerEstado(f.texto)?.presentes }.getOrNull())
         }
     }
 
@@ -4069,7 +4105,11 @@ object MundoRepository {
                 append("às vezes algo ousado ou inesperado.")
                 append("\n- «teste» só quando o usuário tentou algo com chance real de dar errado; senão, «-». Escreva ")
                 append("assim: Atributo — dado+modificador=total — resultado (ex.: Carisma — 12+2=14 — dá certo com um custo). ")
-                append("Os atributos são Carisma, Físico, Foco e Esperteza; use o que a ação pede.")
+                append("Os atributos são ").append(jogador(mundo.id).nomes.joinToString(", ")).append("; use o que a ação pede.")
+                append("\n- Atributo novo: quando a história mostrar uma qualidade do usuário que os atuais não cobrem (sorte, magia, ")
+                append("reputação de rua, instinto…), crie em «atributos» com nome de uma palavra e pra que serve. Raro, e nunca um ")
+                append("parecido com os que já existem. A partir daí ele vale nos testes como os outros.")
+                if (temSistema(mundo)) append(regraDoSistema(mundo))
                 append("\n- Relógio e agenda: quando um compromisso com hora for marcado (aula, encontro, trabalho, ")
                 dia(estado.hora)?.let { d -> append("[hoje é ").append(DIAS[d]).append(", amanhã é ").append(DIAS[(d + 1) % 7]).append("] ") }
                 append("festa), ponha em «agenda» com o DIA DA SEMANA em que vai acontecer (nunca «amanhã») e a hora. Tire quando for cumprido, cancelado ou perdido. Se ")
@@ -4143,6 +4183,11 @@ object MundoRepository {
                 append("\nferimentos: machucado novo e gravidade, ex.: Corte no braço — leve (ou -)")
                 if (mundo.temCelular) append("\ngrupos: grupo de mensagens em que ele entrou NESTE turno (alguém adicionou, ele escaneou um QR), ex.: Computação 2024/25 — 23 pessoas — Marcus, Rachel — sobre a turma de Computação (quase sempre -)")
                 append("\nposses: Coisa — detalhe; Coisa — detalhe (ou -)")
+                append("\natributos: atributo NOVO que a história criou neste turno, ex.: Sorte — acaso a favor dele (quase sempre -)")
+                if (temSistema(mundo)) {
+                    append("\npontos: ganhos e gastos DESTE turno, com sinal e motivo, ex.: +1 Sorte — Conheça o campus; -1 Sorte — usado no teste (ou -)")
+                    append("\nmissoes: só as que mudaram NESTE turno, ex.: Conheça o campus — concluída; Ache a chave — ativa — 1 ponto de Sorte (ou -)")
+                }
                 append("\nconquistas: título curto (quase sempre -)")
                 append("\nemails: Remetente — Assunto — texto (quase sempre -)")
                 append("\nmensagens:\nNome: texto da mensagem (uma por linha, ou -)")
@@ -4204,9 +4249,9 @@ object MundoRepository {
                     }
                     if (p.lugares.isNotEmpty()) append("\nLugares que ele já conhece: ").append(p.lugares.takeLast(20).joinToString("; "))
                 }
-                val j = jogador(mundo.id)
                 append("\n\nAtributos do usuário (somam no dado): ")
-                append(ATRIBUTOS.joinToString(", ") { (n, _) -> "$n " + sinal(j.valor(n)) })
+                append(atributosParaNarrador(mundo.id))
+                if (temSistema(mundo)) append(Sistema.paraNarrador(Sistema.de(mundo.id), sistemaPendente(mundo.id)))
                 val conversas = celular(mundo.id).conversas.entries
                     .sortedByDescending { it.value.size }.take(5)
                 val agenda = celular(mundo.id).contatos
@@ -4320,7 +4365,17 @@ object MundoRepository {
         }
     }
 
-    private fun sinal(v: Int) = if (v >= 0) "+$v" else "$v"
+    /** Como o narrador escreve os avisos do Sistema (o app lê, soma e mostra como cartão). */
+    private fun regraDoSistema(mundo: Mundo): String = buildString {
+        append("\n- SISTEMA: este mundo tem um Sistema de jogo que só o usuário vê (os outros não veem nem comentam as telas, a não ")
+        append("ser que a premissa diga). Cada aviso vai SOZINHO numa linha, entre colchetes: [NOVA MISSÃO: título — o que fazer], ")
+        append("[MISSÃO CONCLUÍDA: título], [MISSÃO FALHOU: título], [RECOMPENSA: o que ganhou], [NOVO RUMOR: texto], [SISTEMA: texto]. ")
+        append("Aviso nunca é fala: nada de **Nome:** nem aspas. Use o título da missão sempre igual.")
+        append("\n- Pontos do Sistema: o APP soma. Liste em «pontos» o que ganhou ou gastou neste turno e em «missoes» o que mudou. ")
+        append("Recompensa em dinheiro vai também em «movimentos» (+valor Recompensa: título). Cada missão paga UMA vez, só quando ")
+        append("concluir. Pra gastar um ponto, ele precisa ter; sem ponto, não funciona. Se ele pedir pra ver os números, mostre os do estado.")
+        if (mundo.justo) append(" Modo justo: missão se cumpre na cena, nunca só porque ele disse que cumpriu.")
+    }
 
     internal val random = java.util.Random()
     private val ultimoToque = HashMap<String, Int>()
@@ -4361,10 +4416,9 @@ object MundoRepository {
                 "). Escreva tudo em português do Brasil."
         }
         if (dado != null) {
-            val j = jogador(mundoId)
             partes += "Dado do turno (d20): $dado. Se a ação do usuário tiver chance real de dar errado, escolha o " +
                 "atributo que ela usa e some o modificador (" +
-                ATRIBUTOS.joinToString(", ") { (n, _) -> "$n " + sinal(j.valor(n)) } +
+                atributosParaNarrador(mundoId) +
                 "). Pelo total: até 5 dá errado feio, 6-10 não dá certo, 11-15 dá certo com um custo, 16-19 dá " +
                 "certo, 20 ou mais dá muito certo (um 20 natural é sempre ótimo e um 1 natural, sempre ruim). " +
                 "Narre a consequência e registre em «teste» (ex.: Carisma — $dado+2=${dado + 2} — …). Se não houver risco, ignore."

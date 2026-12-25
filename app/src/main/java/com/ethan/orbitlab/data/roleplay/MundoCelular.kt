@@ -366,7 +366,7 @@ internal fun MundoRepository.trechoParaContato(falas: List<Fala>, contato: Strin
             f.falanteId == CELULAR -> return null
             f.doUsuario -> "[O usuário]: " + f.texto.trim().take(800)
             else -> {
-                val n = MSG_NA_NARRACAO.replace(semEstado(f.texto), "").trim()
+                val n = MSG_NA_NARRACAO.replace(Sistema.semAvisos(semEstado(f.texto)), "").trim()
                 if (n.length <= 1800) n else {
                     // Narração longa: o pedaço em volta dela, se ela aparece; senão o fim.
                     val k = nomeRe.find(n)?.range?.first
@@ -408,7 +408,7 @@ internal fun MundoRepository.contextoDoContato(mundo: Mundo, contato: String, em
     val cenas = falasMundo.take(inicioRecentes).withIndex()
         .filter { (i, f) -> ehNarracao(f) && Conhecimento.presenciou(ouv.getOrNull(i).orEmpty(), contato) }.takeLast(3)
         .joinToString("\n…\n") { (_, f) ->
-            val t = Conhecimento.vistoPor(Conhecimento.Trecho(Conhecimento.Tipo.NARRACAO, semEstado(f.texto)), contato)
+            val t = Conhecimento.vistoPor(Conhecimento.Trecho(Conhecimento.Tipo.NARRACAO, Sistema.semAvisos(semEstado(f.texto))), contato)
             val i = nomeRe.find(t)?.range?.first ?: 0
             t.substring((i - 350).coerceAtLeast(0), (i + 550).coerceAtMost(t.length))
         }
@@ -899,7 +899,7 @@ fun MundoRepository.lerMensagem(linha: String): Pair<String, String>? {
 
 /** Acertos num teste dão experiência no atributo usado; a cada 3, sobe um ponto. */
 internal fun MundoRepository.ganharXp(mundoId: String, teste: String) {
-    val nome = ATRIBUTOS.map { it.first }.firstOrNull { a -> semAcento(teste).contains(semAcento(a), ignoreCase = true) } ?: return
+    val nome = jogador(mundoId).nomes.sortedByDescending { it.length }.firstOrNull { a -> semAcento(teste).contains(semAcento(a), ignoreCase = true) } ?: return
     val total = Regex("=\\s*(\\d{1,2})").find(teste)?.groupValues?.get(1)?.toIntOrNull()
         ?: Regex("(\\d{1,2})\\s*/\\s*20").find(teste)?.groupValues?.get(1)?.toIntOrNull()
         ?: return

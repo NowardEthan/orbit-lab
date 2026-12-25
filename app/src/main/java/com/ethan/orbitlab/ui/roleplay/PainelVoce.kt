@@ -81,6 +81,7 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 import com.ethan.orbitlab.data.roleplay.pertoDeVoce
+import com.ethan.orbitlab.data.roleplay.removerAtributo
 
 private val Coral = Color(0xFFE8968A)
 private val FundoPainel = Color(0xFF1D1F23)
@@ -197,18 +198,36 @@ private fun AbaVoce(
             LinhaDoTempoAgenda(e, onEsperar)
         }
     }
+    SecaoSistema(mundoId)
+    var removendo by remember { mutableStateOf<String?>(null) }
+    removendo?.let { nome ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { removendo = null },
+            containerColor = OrbitTokens.graphiteRaised,
+            title = { Text("Tirar $nome?", color = OrbitTokens.textHiN) },
+            text = { Text("O atributo e os pontos dele somem. O narrador pode criar de novo se a história pedir.", color = OrbitTokens.textMidN) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { MundoRepository.removerAtributo(mundoId, nome); removendo = null }) { Text("Tirar", color = Coral) }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { removendo = null }) { Text("Cancelar", color = OrbitTokens.textHiN) }
+            },
+        )
+    }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         TituloSecao(if (jogador.pontos > 0) "Atributos · ${jogador.pontos} pontos pra distribuir" else "Atributos")
-        MundoRepository.ATRIBUTOS.chunked(2).forEach { par ->
+        (MundoRepository.ATRIBUTOS + jogador.criados.map { it to jogador.dicas[it].orEmpty().ifBlank { "criado pela história" } }).chunked(2).forEach { par ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 par.forEach { (nome, dica) ->
-                    Box(Modifier.weight(1f)) { CartaoAtributo(nome, dica, jogador, onAtributo) }
+                    Box(Modifier.weight(1f)) {
+                        CartaoAtributo(nome, dica, jogador, onAtributo, onRemover = if (nome in jogador.criados) { { removendo = nome } } else null)
+                    }
                 }
                 if (par.size == 1) Spacer(Modifier.weight(1f))
             }
         }
         Text(
-            "Somam no dado quando a ação usa aquele atributo. A cada ${MundoRepository.XP_POR_NIVEL} acertos, ele sobe.",
+            "Somam no dado quando a ação usa aquele atributo. A cada ${MundoRepository.XP_POR_NIVEL} acertos, ele sobe. O bônus no dado vai até +${MundoRepository.ATRIBUTO_MAX}.",
             color = OrbitTokens.textLowN, fontSize = 12.sp, lineHeight = 17.sp,
         )
     }
@@ -414,7 +433,7 @@ private fun LinhaDoTempoAgenda(e: MundoRepository.Estado, onEsperar: ((String) -
 
 /** Um atributo como cartão: valor grande em serifa, barra de experiência até o próximo nível. */
 @Composable
-private fun CartaoAtributo(nome: String, dica: String, jogador: MundoRepository.Jogador, onAtributo: (String, Int) -> Unit) {
+private fun CartaoAtributo(nome: String, dica: String, jogador: MundoRepository.Jogador, onAtributo: (String, Int) -> Unit, onRemover: (() -> Unit)? = null) {
     val forma = RoundedCornerShape(18.dp)
     val valor = jogador.valor(nome)
     val xp = (jogador.xp[nome] ?: 0).coerceIn(0, MundoRepository.XP_POR_NIVEL)
@@ -434,6 +453,12 @@ private fun CartaoAtributo(nome: String, dica: String, jogador: MundoRepository.
                 if (valor >= 0) "+$valor" else "$valor",
                 color = if (valor > 0) Perola else OrbitTokens.textMidN,
                 fontSize = 24.sp, fontFamily = FontFamily.Serif,
+            )
+        }
+        if (onRemover != null) {
+            Text(
+                "Tirar", color = OrbitTokens.textLowN, fontSize = 11.sp,
+                modifier = Modifier.orbitPressable(onClick = onRemover).padding(vertical = 2.dp),
             )
         }
         Text(dica, color = OrbitTokens.textLowN, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)

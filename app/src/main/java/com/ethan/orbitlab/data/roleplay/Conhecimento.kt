@@ -77,7 +77,7 @@ object Conhecimento {
     /** Quem fala na narração (linhas «**Nome:**», fora as de celular). */
     fun falantes(narracao: String): List<String> =
         narracao.lines().filterNot { it.trimStart().startsWith("📱") }.joinToString("\n")
-            .let { t -> FALANTE.findAll(t).map { it.groupValues[1].trim() }.toList() }
+            .let { t -> FALANTE.findAll(t).map { it.groupValues[1].trim() }.filterNot { Sistema.ehRotulo(it) }.toList() }
             .distinctBy { it.lowercase() }
 
     private val LINHA_CELULAR = Regex("^📱\\s*(?:\\[[^\\]]*\\]\\s*)?(.+?)\\s*→\\s*(.+?):\\s*(.*)$")
@@ -297,6 +297,7 @@ object Conhecimento {
             if (l.trimStart().startsWith("📱")) return@forEachIndexed
             val m = FALANTE.find(l) ?: return@forEachIndexed
             val quem = m.groupValues[1].trim()
+            if (Sistema.ehRotulo(quem)) return@forEachIndexed
             val fala = l.substring(m.range.last + 1)
             val grandes = valoresGrandes(fala)
             if (grandes.isEmpty()) return@forEachIndexed

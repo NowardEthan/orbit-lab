@@ -499,7 +499,7 @@ internal fun MundoRepository.oQueCadaUmViu(mundoId: String, falas: List<Fala>): 
             val i = falas.indices.lastOrNull { k -> ehNarracao(falas[k]) && Conhecimento.presenciou(ouv.getOrNull(k).orEmpty(), p.nome) }
                 ?: return@mapNotNull null
             if (falas.size - i > 12) return@mapNotNull null
-            val t = Conhecimento.vistoPor(Conhecimento.Trecho(Conhecimento.Tipo.NARRACAO, semEstado(falas[i].texto)), p.nome)
+            val t = Conhecimento.vistoPor(Conhecimento.Trecho(Conhecimento.Tipo.NARRACAO, Sistema.semAvisos(semEstado(falas[i].texto))), p.nome)
             p.nome to t.takeLast(600)
         }
         if (vistas.isNotEmpty()) {

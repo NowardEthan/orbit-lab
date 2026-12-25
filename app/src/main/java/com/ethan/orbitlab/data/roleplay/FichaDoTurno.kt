@@ -64,13 +64,13 @@ object FichaDoTurno {
     /** Quem falou na narração (linhas «**Nome:**», sem as mensagens de celular). */
     fun falantes(narracao: String): List<String> =
         narracao.lines().filterNot { it.trimStart().startsWith("📱") }.joinToString("\n")
-            .let { t -> FALANTE.findAll(t).map { it.groupValues[1].trim() }.toList() }
+            .let { t -> FALANTE.findAll(t).map { it.groupValues[1].trim() }.filterNot { Sistema.ehRotulo(it) }.toList() }
             .distinctBy { it.lowercase() }
 
     /** As falas de um personagem na narração (o que está entre aspas depois do nome). */
     private fun falasDe(narracao: String): List<Pair<String, String>> =
         narracao.lines().filterNot { it.trimStart().startsWith("📱") }.mapNotNull { l ->
-            val m = FALANTE.find(l) ?: return@mapNotNull null
+            val m = FALANTE.find(l)?.takeUnless { Sistema.ehRotulo(it.groupValues[1]) } ?: return@mapNotNull null
             m.groupValues[1].trim() to l.substring(m.range.last + 1).replace(Regex("\\*[^*]*\\*"), "").trim()
         }
 

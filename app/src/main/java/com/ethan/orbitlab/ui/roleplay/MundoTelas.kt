@@ -125,6 +125,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ethan.orbitlab.data.roleplay.MundoRepository
+import com.ethan.orbitlab.data.roleplay.Sistema
 import com.ethan.orbitlab.data.roleplay.RoleplayRepository
 import com.ethan.orbitlab.ui.theme.OrbitMetrics
 import com.ethan.orbitlab.ui.theme.OrbitTokens
@@ -387,6 +388,8 @@ internal fun EditorMundo(
     var epoca by remember { mutableStateOf(rascunho?.epoca?.ifBlank { null } ?: existente?.epoca.orEmpty()) }
     var poderes by remember { mutableStateOf(rascunho?.poderes ?: existente?.poderes ?: false) }
     var tamanho by remember { mutableStateOf(existente?.tamanho.orEmpty()) }
+    // null = o app decide pela premissa; mexer no interruptor fixa a escolha.
+    var sistema by remember { mutableStateOf(existente?.sistema) }
     var desenvolvendo by remember { mutableStateOf(false) }
     var aviso by remember { mutableStateOf<String?>(null) }
     var confirmarApagar by remember { mutableStateOf(false) }
@@ -402,7 +405,7 @@ internal fun EditorMundo(
     ) {
         val salvar = {
             if (titulo.isNotBlank() || premissa.isNotBlank()) {
-                onSalvo(MundoRepository.salvarMundo(id, titulo, premissa, voce, abertura, elenco.toList(), jogo, justo, adulto, epoca, poderes, tamanho))
+                onSalvo(MundoRepository.salvarMundo(id, titulo, premissa, voce, abertura, elenco.toList(), jogo, justo, adulto, epoca, poderes, tamanho, sistema))
             }
         }
         Cabecalho(
@@ -614,6 +617,14 @@ internal fun EditorMundo(
                             justo,
                             recuo = true,
                         ) { justo = it }
+                        FioGrupo()
+                        val temSistema = sistema ?: (Sistema.noMundo(titulo, premissa) || (existente != null && Sistema.tem(existente.id)))
+                        LinhaRegra(
+                            "Sistema de missões e pontos",
+                            if (temSistema) "O app guarda missões, pontos e recompensas; cada missão paga uma vez." else "Pra histórias em que um Sistema dá missões e recompensas.",
+                            temSistema,
+                            recuo = true,
+                        ) { sistema = it }
                     }
                     FioGrupo()
                     LinhaRegra(
@@ -899,7 +910,10 @@ internal fun SessaoMundo(
                             val tudo = if (jogo && est != null) {
                                 val antes = locais.take(i).lastOrNull { it != null }
                                 val mud = remember(antes, est) { MundoRepository.mudancas(antes, est) }
-                                mud + est.conquistas.map { "🏆 $it" }
+                                val pontos = if (Sistema.avisos(MundoRepository.semEstado(f.texto)).isEmpty()) {
+                                    est.pontos.mapNotNull { Sistema.lerPonto(it) }.map { (if (it.quanto > 0) "+ " else "− ") + "${kotlin.math.abs(it.quanto)} ${it.nome}" }
+                                } else emptyList()
+                                mud + pontos + est.conquistas.map { "🏆 $it" }
                             } else {
                                 emptyList()
                             }
@@ -1232,6 +1246,8 @@ private sealed interface Trecho {
     data class Dito(val nome: String, val texto: String) : Trecho
     /** Mensagens de celular seguidas (nome, texto), mostradas como um mini chat. */
     data class Celular(val msgs: List<Pair<String, String>>) : Trecho
+    /** Avisos do Sistema seguidos (missão, recompensa, rumor): um cartão, nunca um personagem. */
+    data class Avisos(val avisos: List<Sistema.Aviso>) : Trecho
 }
 
 /** «📱 **Nome:** texto» ou «**Nome (mensagem):** texto» → mensagem de celular. */
@@ -1264,7 +1280,21 @@ private fun trechos(texto: String): List<Trecho> {
         if (celular.isNotEmpty()) saida += Trecho.Celular(celular.toList())
         celular.clear()
     }
+    val avisos = mutableListOf<Sistema.Aviso>()
+    fun fecharAvisos() {
+        if (avisos.isNotEmpty()) saida += Trecho.Avisos(avisos.toList())
+        avisos.clear()
+    }
     texto.replace("\r", "").lines().forEach { linha ->
+        val doSistema = Sistema.avisosDaLinha(linha)
+        if (doSistema.isNotEmpty()) {
+            fecharFala()
+            fecharNarrado()
+            fecharCelular()
+            avisos += doSistema
+            return@forEach
+        }
+        if (linha.isNotBlank()) fecharAvisos()
         val m = falaNegrito.find(linha) ?: falaSimples.find(linha)
         val cel = msgCelular.find(linha)?.let { it.groupValues[1].trim() to it.groupValues[2].trim() }
             ?: m?.takeIf { nomeDeMensagem.containsMatchIn(it.groupValues[1]) }?.let {
@@ -1292,6 +1322,7 @@ private fun trechos(texto: String): List<Trecho> {
     fecharFala()
     fecharNarrado()
     fecharCelular()
+    fecharAvisos()
     return saida
 }
 
@@ -1309,6 +1340,7 @@ private fun Narracao(mundoId: String, texto: String, onLongClick: () -> Unit) {
             when (t) {
                 is Trecho.Narrado -> TextoCena(t.texto, cor = CoresCena.Narracao)
                 is Trecho.Celular -> MiniChatCelular(t.msgs)
+                is Trecho.Avisos -> CartaoAvisos(t.avisos)
                 is Trecho.Dito -> Row {
                     RostoPessoa(mundoId, t.nome, tamanho = 30)
                     Spacer(Modifier.width(12.dp))
